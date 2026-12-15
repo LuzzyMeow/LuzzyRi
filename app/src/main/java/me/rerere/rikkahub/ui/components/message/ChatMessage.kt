@@ -101,6 +101,8 @@ import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
+import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingPreset
+import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingText
 import me.rerere.rikkahub.ui.components.message.tools.FileEditSummaryCard
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptRevision
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptTransform
@@ -889,8 +891,17 @@ private fun MessagePartsBlock(
                                         }
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        val luminaPreset = LuminaStreamingPreset.fromKey(
+                                            settings.displaySetting.luminaStreamingPreset
+                                        )
                                         paragraphs.fastForEachIndexed { index, paragraph ->
                                             key(index) {
+                                                val isStreamingParagraph = streamingText && index == paragraphs.lastIndex
+                                                // 代码块/HTML 面板继续走原 Markdown/WebView 渲染，不让流式纯文本接管
+                                                val useLumina = isStreamingParagraph &&
+                                                    settings.displaySetting.luminaStreamingEnabled &&
+                                                    !hasHtmlPanel &&
+                                                    !paragraph.contains("```")
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
@@ -898,40 +909,69 @@ private fun MessagePartsBlock(
                                                         .widthIn(max = (screenWidthDp * 0.9f).dp)
                                                         .animateContentSize(),
                                                 ) {
-                                                    RichTextContent(
-                                                        content = paragraph,
-                                                        streaming = streamingText && index == paragraphs.lastIndex,
-                                                        interactive = true,
-                                                        onClickCitation = handleClickCitation,
-                                                        memoryLabels = memoryLabels,
-                                                        memoryCitationsEnabled = memoryCitationsEnabled,
-                                                        onClickMemory = onClickMemory,
-                                                        enableBracketHighlight = true,
-                                                    )
+                                                    if (useLumina) {
+                                                        LuminaStreamingText(
+                                                            text = paragraph,
+                                                            streaming = true,
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            style = LocalTextStyle.current,
+                                                            preset = luminaPreset,
+                                                        )
+                                                    } else {
+                                                        RichTextContent(
+                                                            content = paragraph,
+                                                            streaming = isStreamingParagraph,
+                                                            interactive = true,
+                                                            onClickCitation = handleClickCitation,
+                                                            memoryLabels = memoryLabels,
+                                                            memoryCitationsEnabled = memoryCitationsEnabled,
+                                                            onClickMemory = onClickMemory,
+                                                            enableBracketHighlight = true,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 } else {
-                                    RichTextContent(
-                                        content = part.text
-                                            .replaceDisplayPlaceholders(displayUserName, displayCharName)
-                                            .replaceCardImagePlaceholders(cardImageAssets, cardImageFallback)
-                                            .replaceRegexes(
-                                                assistant = assistant,
-                                                scope = AssistantAffectScope.ASSISTANT,
-                                                visual = true,
+                                    val transformedContent = part.text
+                                        .replaceDisplayPlaceholders(displayUserName, displayCharName)
+                                        .replaceCardImagePlaceholders(cardImageAssets, cardImageFallback)
+                                        .replaceRegexes(
+                                            assistant = assistant,
+                                            scope = AssistantAffectScope.ASSISTANT,
+                                            visual = true,
+                                        )
+                                    val useLumina = streamingText &&
+                                        settings.displaySetting.luminaStreamingEnabled &&
+                                        !containsHtmlPanel(transformedContent) &&
+                                        !transformedContent.contains("```")
+                                    if (useLumina) {
+                                        LuminaStreamingText(
+                                            text = transformedContent,
+                                            streaming = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateContentSize(),
+                                            style = LocalTextStyle.current,
+                                            preset = LuminaStreamingPreset.fromKey(
+                                                settings.displaySetting.luminaStreamingPreset
                                             ),
-                                        streaming = streamingText,
-                                        interactive = true,
-                                        onClickCitation = handleClickCitation,
-                                        memoryLabels = memoryLabels,
-                                        memoryCitationsEnabled = memoryCitationsEnabled,
-                                        onClickMemory = onClickMemory,
-                                        enableBracketHighlight = true,
-                                        modifier = Modifier
-                                            .animateContentSize()
-                                    )
+                                        )
+                                    } else {
+                                        RichTextContent(
+                                            content = transformedContent,
+                                            streaming = streamingText,
+                                            interactive = true,
+                                            onClickCitation = handleClickCitation,
+                                            memoryLabels = memoryLabels,
+                                            memoryCitationsEnabled = memoryCitationsEnabled,
+                                            onClickMemory = onClickMemory,
+                                            enableBracketHighlight = true,
+                                            modifier = Modifier
+                                                .animateContentSize()
+                                        )
+                                    }
                                 }
                             }
                         }

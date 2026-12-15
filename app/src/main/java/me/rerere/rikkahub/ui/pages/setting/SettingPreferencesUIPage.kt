@@ -64,6 +64,7 @@ import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FileUtils
+import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingPreset
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.resolveBracketHighlightColor
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
@@ -277,6 +278,54 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                                     )
                                 },
                             )
+                        }
+                    }
+                }
+            }
+
+            item {
+                CardGroup(title = { Text(stringResource(R.string.lumina_streaming_title)) }) {
+                    switchItem(
+                        checked = displaySetting.luminaStreamingEnabled,
+                        onCheckedChange = {
+                            updateDisplaySetting(displaySetting.copy(luminaStreamingEnabled = it))
+                        },
+                        supportingContent = {
+                            Text(stringResource(R.string.lumina_streaming_enabled_desc))
+                        },
+                        headlineContent = {
+                            Text(stringResource(R.string.lumina_streaming_enabled_title))
+                        },
+                    )
+                    if (displaySetting.luminaStreamingEnabled) {
+                        formItem(
+                            headlineContent = {
+                                Text(stringResource(R.string.lumina_streaming_preset_title))
+                            },
+                            supportingContent = {
+                                Text(stringResource(R.string.lumina_streaming_preset_desc))
+                            },
+                        ) {
+                            ConnectedChoiceButtons(
+                                options = LuminaStreamingPreset.entries,
+                                selected = LuminaStreamingPreset.fromKey(displaySetting.luminaStreamingPreset),
+                                onSelect = { preset ->
+                                    updateDisplaySetting(
+                                        displaySetting.copy(luminaStreamingPreset = preset.key)
+                                    )
+                                },
+                                minHeight = 48.dp,
+                            ) { preset, _ ->
+                                Text(
+                                    stringResource(
+                                        when (preset) {
+                                            LuminaStreamingPreset.SOFT -> R.string.lumina_streaming_preset_soft
+                                            LuminaStreamingPreset.FLOW -> R.string.lumina_streaming_preset_flow
+                                            LuminaStreamingPreset.VIVID -> R.string.lumina_streaming_preset_vivid
+                                        }
+                                    )
+                                )
+                            }
                         }
                     }
                 }
