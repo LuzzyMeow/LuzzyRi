@@ -9,18 +9,19 @@
 </div>
 
 > [!IMPORTANT]
-> **LuzzyRi 位於 `main` 的 `rikkahub/`，LuzzyRP WebView 版位於同一儲存庫根目錄。**
+> **LuzzyRi 是獨立儲存庫，儲存庫根目錄就是工程根（`gradlew`、`settings.gradle.kts`、`app/` 與 `web-ui/` 均在根目錄）。**
+>
+> LuzzyRi 由 LuzzyRP 單倉拆分而來，LuzzyRP 保留另一產品（RP-Hub WebView 封裝殼），不在本儲存庫建置。
 >
 > `LuzzyRP` 受限於 Android WebView 執行環境，在大體量角色卡、多資源渲染、長對話捲動、本機儲存、檔案匯出與背景生成方面均存在明顯的效能與環境瓶頸。`LuzzyRi` 基於原生 Jetpack Compose 架構建置，具備更流暢的捲動與渲染體驗、原生的角色卡與多資源管理、完整的 RP 記憶與向量檢索、UI 腳本與動態 HTML 渲染能力，並支援從 LuzzyRP / RikkaHub 一鍵無縫遷移。
 
 ## 🚀 下載
 
-前往 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRP/releases) 下載最新的 **`LuzzyRi-*-debug.apk`**。
+前往 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases) 下載最新的 **`LuzzyRi-*-debug.apk`**。
 
-| 原始碼目錄 | 應用名 | 形態 | 推薦度 |
+| 原始碼位置 | 應用名 | 形態 | 推薦度 |
 | --- | --- | --- | --- |
-| `rikkahub/` | **LuzzyRi** | 原生 Android（Jetpack Compose） | **主力版本** |
-| `/` | LuzzyRP | RP-Hub WebView 封裝殼 | 相容維護 |
+| 儲存庫根目錄 | **LuzzyRi** | 原生 Android（Jetpack Compose） | **主力版本** |
 
 > [!NOTE]
 > 本專案僅發布 Debug 建置包（`com.luzzymeow.luzzyrp.rikkahub.debug`），未上架 Google Play，亦不代表上游 RikkaHub 官方版本。

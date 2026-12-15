@@ -7,8 +7,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.EmbeddingGenerationParams
+import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -45,6 +47,87 @@ internal fun rankMemoryFileRecalls(
     .filter { it.score >= minSimilarity }
     .sortedByDescending { it.score }
     .take(limit)
+
+/** 记忆页嵌入召回测试最多返回的条数。 */
+internal const val MEMORY_RECALL_TEST_LIMIT = 5
+internal const val MEMORY_RECALL_TEST_SNIPPET_CHARS = 160
+
+/** 召回测试里单个文件的余弦得分。 */
+internal data class MemoryFileSimilarity(
+    val file: MemoryFile,
+    val score: Float,
+)
+
+/** 纯函数：把查询向量和文件向量逐个算余弦相似度；向量维度不一致时沿用 [cosineSimilarity] 的 -1。 */
+internal fun scoreMemoryFiles(
+    queryVector: FloatArray,
+    files: List<MemoryFile>,
+    fileVectors: List<FloatArray>,
+): List<MemoryFileSimilarity> = files.zip(fileVectors) { file, vector ->
+    MemoryFileSimilarity(file = file, score = cosineSimilarity(queryVector, vector))
+}
+
+/** 纯函数：按得分从高到低取前 [limit] 条，得分相同按路径排序保证结果稳定。 */
+internal fun rankMemoryFileSimilarities(
+    candidates: List<MemoryFileSimilarity>,
+    limit: Int = MEMORY_RECALL_TEST_LIMIT,
+): List<MemoryFileSimilarity> {
+    if (limit <= 0) return emptyList()
+    return candidates
+        .filter { it.score.isFinite() }
+        .sortedWith(compareByDescending<MemoryFileSimilarity> { it.score }.thenBy { it.file.path })
+        .take(limit)
+}
+
+/** 纯函数：召回测试列表里展示的正文片段，压成一行并按长度截断。 */
+internal fun memoryRecallTestSnippet(
+    file: MemoryFile,
+    limit: Int = MEMORY_RECALL_TEST_SNIPPET_CHARS,
+): String {
+    val text = file.displayBody.replace(WHITESPACE_REGEX, " ").trim()
+    return if (text.length <= limit) text else text.take(limit).trimEnd() + "…"
+}
+
+/** 和向量缓存一致的文件向量输入：标题、摘要和正文前段。 */
+internal fun memoryFileEmbeddingText(file: MemoryFile): String = buildString {
+    appendLine(file.title)
+    file.description.takeIf { it.isNotBlank() }?.let { appendLine(it) }
+    append(file.displayBody.take(MAX_EMBEDDING_TEXT_CHARS))
+}
+
+/**
+ * 记忆页的嵌入召回测试：一次请求同时算查询和所有记忆文件的向量，再按余弦相似度取前 5 条。
+ * 只在内存里算，不读写向量缓存。
+ */
+internal suspend fun runMemoryRecallTest(
+    providerManager: ProviderManager,
+    providerSetting: ProviderSetting.OpenAI,
+    model: Model,
+    files: List<MemoryFile>,
+    query: String,
+    limit: Int = MEMORY_RECALL_TEST_LIMIT,
+): List<MemoryFileSimilarity> = withContext(Dispatchers.IO) {
+    require(query.isNotBlank()) { "query must not be blank" }
+    if (files.isEmpty()) return@withContext emptyList()
+    val inputs = listOf(query) + files.map(::memoryFileEmbeddingText)
+    val embeddings = providerManager.getProviderByType(providerSetting)
+        .generateEmbedding(
+            providerSetting = providerSetting,
+            params = EmbeddingGenerationParams(model = model, input = inputs),
+        )
+        .embeddings
+    if (embeddings.size != inputs.size) error("向量接口返回的数据不完整")
+    rankMemoryFileSimilarities(
+        candidates = scoreMemoryFiles(
+            queryVector = embeddings.first().toFloatArray(),
+            files = files,
+            fileVectors = embeddings.drop(1).map { it.toFloatArray() },
+        ),
+        limit = limit,
+    )
+}
+
+private val WHITESPACE_REGEX = Regex("\\s+")
 
 data class MemoryFileRecallTrace(
     val query: String,
@@ -238,11 +321,7 @@ class MemoryFileEmbeddingManager(
         }
     }
 
-    private fun embeddingTextOf(file: MemoryFile): String = buildString {
-        appendLine(file.title)
-        file.description.takeIf { it.isNotBlank() }?.let { appendLine(it) }
-        append(file.displayBody.take(MAX_EMBEDDING_TEXT_CHARS))
-    }
+    private fun embeddingTextOf(file: MemoryFile): String = memoryFileEmbeddingText(file)
 
     private suspend fun requestEmbeddings(
         settings: Settings,

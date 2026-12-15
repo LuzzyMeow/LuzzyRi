@@ -156,8 +156,28 @@ private fun createWriteFileTool(
         val path = params.absolutePath("path")
         val text = params.string("text") ?: error("text is required")
         val overwrite = params["overwrite"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: true
+        // 记录写入前的状态, 供聊天页“撤销”写回; 原本不存在时 beforeContent 为 null, 撤销即删除文件
+        val existedBefore = runCatching {
+            workspaceRepository.absoluteFileSize(workspaceId, path)
+        }.isSuccess
+        val beforeContent = if (existedBefore) {
+            runCatching { workspaceRepository.readTextInRootfs(workspaceId, path) }.getOrNull()
+        } else {
+            null
+        }
         val entry = workspaceRepository.writeAbsoluteText(workspaceId, path, text, overwrite)
-        listOf(UIMessagePart.Text(entry.toJson().toString()))
+        val diff = if (!existedBefore || beforeContent != null) {
+            generateUnifiedDiff(beforeContent.orEmpty(), text, entry.path)
+        } else {
+            null
+        }
+        // 无法确认写入前状态(例如原文件太大读不到)时不写 metadata, 避免撤销误删
+        val metadata = if (!existedBefore || beforeContent != null) {
+            DiffMetadata(diff = diff, beforeContent = beforeContent).toMetadata()
+        } else {
+            null
+        }
+        listOf(UIMessagePart.Text(entry.toJson().toString(), metadata = metadata))
     },
 )
 
@@ -221,8 +241,8 @@ private fun createEditFileTool(
                     put("sizeBytes", entry.sizeBytes)
                     put("updatedAt", entry.updatedAt)
                 }.toString(),
-                // diff 存入 metadata 供 UI 渲染 diff view, 不会随工具结果发送给 API
-                metadata = diff?.let { d -> DiffMetadata(diff = d).toMetadata() },
+                // diff 与编辑前内容存入 metadata 供 UI 渲染 diff view / 撤销, 不会随工具结果发送给 API
+                metadata = DiffMetadata(diff = diff, beforeContent = original).toMetadata(),
             )
         )
     },

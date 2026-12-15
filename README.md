@@ -9,18 +9,19 @@
 </div>
 
 > [!IMPORTANT]
-> **LuzzyRi is the native Android app in `rikkahub/`; LuzzyRP is the WebView app at the repository root. Both are maintained on `main`.**
+> **LuzzyRi is a standalone repository — the repository root is the app project itself (`gradlew`, `settings.gradle.kts`, `app/` and `web-ui/` all live at the root).**
+>
+> LuzzyRi was split out of the former single-repository project `LuzzyRP`; `LuzzyRP` continues as a separate product and is not built from this repository.
 >
 > Due to Android WebView runtime constraints, `LuzzyRP` suffers from noticeable performance and environment limitations on large character cards, multi-asset rendering, long chat histories, local storage, file export, and background generation. `LuzzyRi` is built natively with Jetpack Compose for smoother scrolling and rendering, native character card & asset management, full RP memory with vector recall, UI scripts with animated HTML rendering, and one-click migration from LuzzyRP / RikkaHub.
 
 ## 🚀 Download
 
-Download the latest **`LuzzyRi-*-debug.apk`** from [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRP/releases).
+Download the latest **`LuzzyRi-*-debug.apk`** from [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases).
 
-| Source directory | App Name | Architecture | Recommendation |
+| Source | App Name | Architecture | Recommendation |
 | --- | --- | --- | --- |
-| `rikkahub/` | **LuzzyRi** | Native Android (Jetpack Compose) | **Primary app** |
-| `/` | LuzzyRP | RP-Hub WebView Wrapper | Legacy compatibility |
+| repository root | **LuzzyRi** | Native Android (Jetpack Compose) | **Primary app** |
 
 > [!NOTE]
 > Only Debug APKs (`com.luzzymeow.luzzyrp.rikkahub.debug`) are published here. This is a community fork and is not an official upstream RikkaHub release.

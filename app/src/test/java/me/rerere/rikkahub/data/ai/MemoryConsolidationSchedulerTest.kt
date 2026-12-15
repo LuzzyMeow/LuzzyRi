@@ -12,6 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -98,7 +100,12 @@ class MemoryConsolidationSchedulerTest {
     private var activeHolds = 0
     private var totalHolds = 0
 
-    private fun TestScope.scheduler() = MemoryConsolidationScheduler(
+    private fun TestScope.scheduler(
+        maxPendingTurns: Int = 3,
+        autoRunCooldown: Duration = 5.minutes,
+        maxAutoRunsPerHour: Int = 6,
+        consolidateTimeout: Duration = 120.seconds,
+    ) = MemoryConsolidationScheduler(
         scope = backgroundScope,
         worker = worker,
         keepAlive = {
@@ -108,7 +115,11 @@ class MemoryConsolidationSchedulerTest {
         },
         isAppVisible = { appVisible },
         idleDelay = 2.minutes,
-        maxPendingTurns = 3,
+        maxPendingTurns = maxPendingTurns,
+        autoRunCooldown = autoRunCooldown,
+        maxAutoRunsPerHour = maxAutoRunsPerHour,
+        consolidateTimeout = consolidateTimeout,
+        now = { testScheduler.currentTime.milliseconds },
     )
 
     private fun MemoryConsolidationScheduler.finishTurn(conversation: Conversation, pendingTurns: Int) {
@@ -333,7 +344,8 @@ class MemoryConsolidationSchedulerTest {
         assertFalse(scheduler.statusOf(memoryId).first().running)
         assertEquals(1, scheduler.statusOf(memoryId).first().pendingTurns)
 
-        advanceTimeBy(2.minutes + 1.seconds)
+        // 要等冷却（5 分钟）过去才整理，不然同一个记忆库会被连续调用
+        advanceTimeBy(5.minutes + 1.seconds)
 
         assertEquals(listOf(setOf(chat.id), setOf(otherChat.id)), worker.calls.map { it.conversationIds })
     }
@@ -353,7 +365,7 @@ class MemoryConsolidationSchedulerTest {
         worker.scanGate!!.complete(Unit)
         runCurrent()
         assertEquals(1, scheduler.statusOf(memoryId).first().pendingTurns)
-        advanceTimeBy(2.minutes + 1.seconds)
+        advanceTimeBy(5.minutes + 1.seconds)
 
         assertEquals(listOf(setOf(chat.id), setOf(otherChat.id)), worker.calls.map { it.conversationIds })
     }
@@ -532,21 +544,159 @@ class MemoryConsolidationSchedulerTest {
     }
 
     @Test
-    fun `one finished turn is consolidated without waiting for the idle delay`() = runTest {
-        val scheduler = scheduler()
-
-        // 默认配置下每轮结束就整理，聊天过程中才能立刻看到记忆
+    fun `the default turn threshold is three`() = runTest {
         val immediate = MemoryConsolidationScheduler(
             scope = backgroundScope,
             worker = worker,
             isAppVisible = { true },
+            now = { testScheduler.currentTime.milliseconds },
         )
-        worker.pending[chat.id] = 1
+        // 默认攒够 3 轮才不再等空闲，两轮还继续等
+        worker.pending[chat.id] = 2
         immediate.onTurnFinished(chat)
+        runCurrent()
+        assertTrue(worker.calls.isEmpty())
+
+        worker.pending[chat.id] = 3
+        immediate.onTurnFinished(chat)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+        assertEquals(setOf(chat.id), worker.calls.single().conversationIds)
+    }
+
+    @Test
+    fun `turns below the turn limit wait for the store to go idle`() = runTest {
+        val scheduler = scheduler()
+        scheduler.finishTurn(chat, pendingTurns = 2)
+        runCurrent()
+        assertTrue(worker.calls.isEmpty())
+
+        advanceTimeBy(2.minutes + 1.seconds)
+        assertEquals(1, worker.calls.size)
+    }
+
+    @Test
+    fun `an automatic run that makes no progress is not rescheduled`() = runTest {
+        val scheduler = scheduler()
+        worker.pending[chat.id] = 2
+        worker.stuck = true
+
+        scheduler.onConversationOpened(chat)
         runCurrent()
 
         assertEquals(1, worker.calls.size)
-        assertEquals(setOf(chat.id), worker.calls.single().conversationIds)
+        val status = scheduler.statusOf(memoryId).first()
+        assertFalse(status.running)
+        assertEquals(2, status.pendingTurns)
+
+        // 一批没推进任何对话就不再重排：空闲、切走应用都不该再调用模型
+        advanceTimeBy(30.minutes)
+        assertEquals(1, worker.calls.size)
+        scheduler.onAppHidden()
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+
+        // 下轮对话结束后才重试
+        worker.stuck = false
+        scheduler.finishTurn(chat, pendingTurns = 3)
+        runCurrent()
+        assertEquals(2, worker.calls.size)
+        assertEquals(0, scheduler.statusOf(memoryId).first().pendingTurns)
+    }
+
+    @Test
+    fun `an automatic run that makes progress reschedules the remaining turns`() = runTest {
+        val scheduler = scheduler()
+        worker.pending[chat.id] = 3
+        worker.pending[otherChat.id] = 3
+        worker.perRun = 1
+
+        scheduler.onTurnFinished(chat)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+        scheduler.onTurnFinished(otherChat)
+        runCurrent()
+        // 冷却内的那次触发只排定时器，还不调用模型
+        assertEquals(1, worker.calls.size)
+
+        advanceTimeBy(5.minutes + 1.seconds)
+
+        // 有进展才重排，剩下的对话在冷却结束后接着整理
+        assertEquals(2, worker.calls.size)
+        assertEquals(0, scheduler.statusOf(memoryId).first().pendingTurns)
+    }
+
+    @Test
+    fun `a run that times out counts as failed, releases the keep-alive and is not rescheduled`() = runTest {
+        val scheduler = scheduler(consolidateTimeout = 10.seconds)
+        worker.gate = CompletableDeferred()
+
+        scheduler.finishTurn(chat, pendingTurns = 3)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+        assertEquals(1, activeHolds)
+
+        // 模型一直不返回，到超时时间就按失败处理
+        advanceTimeBy(30.seconds)
+        runCurrent()
+
+        val status = scheduler.statusOf(memoryId).first()
+        assertFalse(status.running)
+        assertTrue(status.lastRun?.error?.contains("超时") == true)
+        assertEquals(3, status.pendingTurns)
+        assertEquals(0, activeHolds)
+
+        // 超时后不重排，空闲过去也不会再调用模型
+        advanceTimeBy(30.minutes)
+        assertEquals(1, worker.calls.size)
+    }
+
+    @Test
+    fun `automatic runs of the same store are spaced by the cooldown`() = runTest {
+        val scheduler = scheduler()
+        worker.pending[chat.id] = 3
+        scheduler.onTurnFinished(chat)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+        assertEquals(0, scheduler.statusOf(memoryId).first().pendingTurns)
+
+        // 冷却内的自动触发不调用模型，只把定时器排到冷却结束
+        worker.pending[otherChat.id] = 1
+        scheduler.onConversationOpened(otherChat)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+
+        advanceTimeBy(5.minutes + 1.seconds)
+
+        assertEquals(2, worker.calls.size)
+        assertEquals(0, scheduler.statusOf(memoryId).first().pendingTurns)
+    }
+
+    @Test
+    fun `automatic runs are capped per hour`() = runTest {
+        val scheduler = scheduler()
+        val chats = (0 until 7).map { Conversation(assistantId = Uuid.random(), messageNodes = emptyList()) }
+
+        // 冷却允许时，一小时内最多自动整理 6 次
+        repeat(6) { index ->
+            worker.pending[chats[index].id] = 1
+            scheduler.onConversationOpened(chats[index])
+            runCurrent()
+            assertEquals(index + 1, worker.calls.size)
+            advanceTimeBy(5.minutes + 1.seconds)
+        }
+
+        // 第 7 次仍在 60 分钟窗口内，被挡下且不排定时器
+        worker.pending[chats[6].id] = 1
+        scheduler.onConversationOpened(chats[6])
+        runCurrent()
+        assertEquals(6, worker.calls.size)
+
+        // 最早那次出了窗口之后又能整理
+        advanceTimeBy(60.minutes)
+        scheduler.onConversationOpened(chats[6])
+        runCurrent()
+        assertEquals(7, worker.calls.size)
     }
 
     @Test

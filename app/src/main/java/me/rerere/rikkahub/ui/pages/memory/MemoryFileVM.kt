@@ -43,6 +43,10 @@ class MemoryFileVM(
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, MemoryFileState.Loading)
 
+    /** 整个记忆库的文件列表，嵌入召回测试要一次给所有文件打分。 */
+    val files: StateFlow<List<MemoryFile>> = memoryRepository.getFilesFlow(memoryId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** 新建文件，路径已被占用时返回 [MemoryWriteResult.Conflict] */
     fun create(path: String, content: String, onResult: (MemoryWriteResult) -> Unit) {
         viewModelScope.launch {

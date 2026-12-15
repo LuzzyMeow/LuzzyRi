@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动时的更新提示弹窗（GitHub releases） -->
+    <string name="update_dialog_title">发现新版本 %1$s</string>
+    <string name="update_dialog_changelog">更新说明</string>
+    <string name="update_dialog_empty_changelog">此版本没有填写更新说明。</string>
+    <string name="update_dialog_download">下载更新</string>
+    <string name="update_dialog_ignore">忽略</string>
+    <string name="update_dialog_cancel">取消</string>
+</resources>

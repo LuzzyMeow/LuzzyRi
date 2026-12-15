@@ -43,6 +43,7 @@ jobs:
         with:
           version: 11
 
+      # 仓库根就是工程根：web-ui/ 是根目录下的前端工程
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -63,26 +64,28 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
 
+      # 仓库根就是工程根，gradlew 在根可直接使用
       - name: Build GitHub debug APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleGithubDebug
+          ./gradlew :app:assembleGithubDebug --no-daemon --console=plain
 
-      # LuzzyRP 只发布 debug APK
+      # LuzzyRi 只发布 debug APK
       - name: Prepare release assets
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/github/debug/app-github-universal-debug.apk \
-            "dist/luzzyrp-rikkahub-${VERSION}-debug.apk"
+            "dist/LuzzyRi-${VERSION}-debug.apk"
           ls -l dist
 
       # 建草稿 Release，填好更新日志后在 GitHub 上手动发布
       - name: Create draft release
         uses: softprops/action-gh-release@v2
+        if: github.repository == 'LuzzyMeow/LuzzyRi'
         with:
           tag_name: ${{ steps.version.outputs.version }}
           name: ${{ steps.version.outputs.version }}
           draft: true
-          files: dist/*
+          files: dist/LuzzyRi-${{ steps.version.outputs.version }}-debug.apk

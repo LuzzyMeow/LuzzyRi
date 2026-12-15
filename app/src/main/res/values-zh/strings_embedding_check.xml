@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <!-- 本地提供商测试（ProviderConnectionTestDialog） -->
+  <string name="embed_check_local_chat_model">聊天模型</string>
+  <string name="embed_check_local_embedding_model">嵌入模型</string>
+  <string name="embed_check_local_chat_missing">未安装 Qwen3.5 2B 本地模型，请先在「设置 → 设备端模型」里安装。</string>
+  <string name="embed_check_local_embedding_missing">未安装 Qwen3 Embedding 0.6B 本地模型，请先在「设置 → 设备端模型」里安装。</string>
+  <string name="embed_check_row_embedding">嵌入测试</string>
+  <string name="embed_check_stream_no_text">本地模型没有生成任何文本。</string>
+  <string name="embed_check_stream_first_text">首个文本：%1$s</string>
+  <string name="embed_check_embedding_dimension_zero">嵌入模型返回了空向量。</string>
+  <string name="embed_check_embedding_norm_failed">嵌入向量的 L2 范数不接近 1：%1$s</string>
+  <string name="embed_check_embedding_cosine_failed">同一文本的余弦相似度过低：%1$s</string>
+  <string name="embed_check_embedding_result">%1$d 维 · L2 范数 %2$s · 余弦 %3$s</string>
+
+  <!-- 记忆页嵌入召回测试 -->
+  <string name="embed_check_recall_title">嵌入召回测试</string>
+  <string name="embed_check_recall_query">查询</string>
+  <string name="embed_check_recall_placeholder">输入查询，给这个记忆库的文件打分</string>
+  <string name="embed_check_recall_action">测试</string>
+  <string name="embed_check_recall_hint">用设备端嵌入模型给这里的记忆文件打分，列出余弦相似度最高的 5 条，不会写入记忆。</string>
+  <string name="embed_check_recall_no_model">没有已安装的嵌入模型，请先在「设置 → 设备端模型」里安装 Qwen3 Embedding 0.6B。</string>
+  <string name="embed_check_recall_no_files">这个记忆库还没有可打分的记忆文件。</string>
+  <string name="embed_check_recall_failed">召回测试失败：%1$s</string>
+  <string name="embed_check_recall_score">相似度 %1$s</string>
+</resources>

@@ -118,6 +118,8 @@ data class GoogleInteractionsMetadata(
 @Serializable
 data class DiffMetadata(
     val diff: String? = null,
+    /** 写入前的完整文件内容; 为 null 表示写入前文件不存在(撤销时删除该文件) */
+    val beforeContent: String? = null,
 ) : PartMetadata
 
 /**

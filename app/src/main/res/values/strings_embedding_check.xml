@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <!-- 本地提供商测试（ProviderConnectionTestDialog） -->
+  <string name="embed_check_local_chat_model">Chat model</string>
+  <string name="embed_check_local_embedding_model">Embedding model</string>
+  <string name="embed_check_local_chat_missing">Qwen3.5 2B is not installed. Install it from Settings → On-device models first.</string>
+  <string name="embed_check_local_embedding_missing">Qwen3 Embedding 0.6B is not installed. Install it from Settings → On-device models first.</string>
+  <string name="embed_check_row_embedding">Embedding test</string>
+  <string name="embed_check_stream_no_text">The local model produced no text.</string>
+  <string name="embed_check_stream_first_text">First text: %1$s</string>
+  <string name="embed_check_embedding_dimension_zero">The embedding model returned an empty vector.</string>
+  <string name="embed_check_embedding_norm_failed">Embedding L2 norm is not close to 1: %1$s</string>
+  <string name="embed_check_embedding_cosine_failed">Cosine similarity of identical text is too low: %1$s</string>
+  <string name="embed_check_embedding_result">%1$d dims · L2 norm %2$s · cosine %3$s</string>
+
+  <!-- 记忆页嵌入召回测试 -->
+  <string name="embed_check_recall_title">Embedding recall test</string>
+  <string name="embed_check_recall_query">Query</string>
+  <string name="embed_check_recall_placeholder">Type a query to score this library\'s memory files</string>
+  <string name="embed_check_recall_action">Test</string>
+  <string name="embed_check_recall_hint">Runs on-device embeddings over the memory files here and lists the top 5 by cosine similarity. Nothing is written to memory.</string>
+  <string name="embed_check_recall_no_model">No embedding model is installed. Install Qwen3 Embedding 0.6B from Settings → On-device models first.</string>
+  <string name="embed_check_recall_no_files">This library has no memory files to score yet.</string>
+  <string name="embed_check_recall_failed">Recall test failed: %1$s</string>
+  <string name="embed_check_recall_score">similarity %1$s</string>
+</resources>

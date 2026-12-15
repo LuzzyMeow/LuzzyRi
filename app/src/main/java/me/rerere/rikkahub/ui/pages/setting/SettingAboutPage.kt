@@ -204,15 +204,15 @@ fun SettingAboutPage() {
                     val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     CardGroup {
                         item(
-                            onClick = { context.openUrl("https://github.com/LuzzyMeow/LuzzyRP") },
+                            onClick = { context.openUrl("https://github.com/LuzzyMeow/LuzzyRi") },
                             leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("https://github.com/LuzzyMeow/LuzzyRP") },
+                            supportingContent = { Text("https://github.com/LuzzyMeow/LuzzyRi") },
                             headlineContent = { Text(stringResource(R.string.about_page_github)) },
                         )
                         item(
-                            onClick = { context.openUrl("https://github.com/LuzzyMeow/LuzzyRP/blob/main/LICENSE") },
+                            onClick = { context.openUrl("https://github.com/LuzzyMeow/LuzzyRi/blob/main/LICENSE") },
                             leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("https://github.com/LuzzyMeow/LuzzyRP/blob/main/LICENSE") },
+                            supportingContent = { Text("https://github.com/LuzzyMeow/LuzzyRi/blob/main/LICENSE") },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },
                         )
                     }

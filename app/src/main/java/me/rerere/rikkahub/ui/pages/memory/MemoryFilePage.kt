@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -30,26 +32,40 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import me.rerere.ui.toast.ToastType
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ProviderBackend
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.local.InstalledLocalModel
+import me.rerere.ai.provider.providers.local.InstalledLocalModelResolver
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.MemoryFileSimilarity
+import me.rerere.rikkahub.data.ai.memoryRecallTestSnippet
+import me.rerere.rikkahub.data.ai.runMemoryRecallTest
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.MemoryWriteResult
@@ -59,13 +75,17 @@ import me.rerere.rikkahub.ui.components.richtext.SelectableContent
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.hooks.rememberUserSettingsState
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.toLocalDateTime
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
 import java.time.Instant
+import java.util.Locale
 
 /**
  * 记忆文件的详情页：查看时按「更新时间 / 摘要 / 别名 / 正文」分段展示，编辑时也是这几项各填各的，
@@ -82,6 +102,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
         }
     )
     val state by vm.state.collectAsStateWithLifecycle()
+    val files by vm.files.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val toaster = LocalToaster.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -239,7 +260,11 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                 contentValid = draftContentValid,
             )
 
-            file != null -> MemoryFileDetail(innerPadding = innerPadding, file = file)
+            file != null -> MemoryFileDetail(
+                innerPadding = innerPadding,
+                file = file,
+                recallContent = { MemoryRecallTestCard(files = files) },
+            )
 
             state is MemoryFileState.Missing -> Box(
                 modifier = Modifier
@@ -277,6 +302,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
 private fun MemoryFileDetail(
     innerPadding: PaddingValues,
     file: MemoryFile,
+    recallContent: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -285,6 +311,7 @@ private fun MemoryFileDetail(
             .padding(innerPadding)
             .padding(horizontal = 16.dp)
             .padding(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         CardGroup {
             item(
@@ -318,6 +345,159 @@ private fun MemoryFileDetail(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                    }
+                }
+            }
+        }
+        recallContent()
+    }
+}
+
+private const val MEMORY_RECALL_EMBEDDING_MODEL_ID = "qwen3-embedding-0.6b-gguf"
+
+/** 优先用内置的 Qwen3 Embedding 0.6B，其他已安装的嵌入模型也能用来测试。 */
+internal fun pickInstalledEmbeddingModel(models: List<InstalledLocalModel>): InstalledLocalModel? =
+    models.firstOrNull {
+        it.type == ModelType.EMBEDDING && it.id == MEMORY_RECALL_EMBEDDING_MODEL_ID
+    } ?: models.firstOrNull { it.type == ModelType.EMBEDDING }
+
+private fun formatSimilarity(value: Float): String = String.format(Locale.US, "%.3f", value)
+
+/**
+ * 记忆页的嵌入召回测试：输入查询，用已安装的本地嵌入模型给这个记忆库的所有文件打分，
+ * 列出相似度最高的 5 条（路径、得分、正文片段）。只是本地计算，不写入向量缓存。
+ */
+@Composable
+private fun MemoryRecallTestCard(files: List<MemoryFile>) {
+    val providerManager = koinInject<ProviderManager>()
+    val resolver = koinInject<InstalledLocalModelResolver>()
+    val settings by rememberUserSettingsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val localProvider = remember(settings.providers) {
+        settings.providers.filterIsInstance<ProviderSetting.OpenAI>()
+            .firstOrNull { it.backend == ProviderBackend.LOCAL_LLAMA_CPP }
+    }
+
+    var query by rememberSaveable { mutableStateOf("") }
+    var embeddingModel by remember { mutableStateOf<InstalledLocalModel?>(null) }
+    var embeddingModelChecked by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var hits by remember { mutableStateOf<List<MemoryFileSimilarity>>(emptyList()) }
+
+    LaunchedEffect(resolver) {
+        embeddingModel = runCatching { pickInstalledEmbeddingModel(resolver.listInstalled()) }.getOrNull()
+        embeddingModelChecked = true
+    }
+
+    CardGroup {
+        formItem(
+            headlineContent = { Text(stringResource(R.string.embed_check_recall_title)) },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.embed_check_recall_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(stringResource(R.string.embed_check_recall_query)) },
+                    placeholder = { Text(stringResource(R.string.embed_check_recall_placeholder)) },
+                    enabled = !loading,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        enabled = !loading && query.isNotBlank() && embeddingModel != null && files.isNotEmpty(),
+                        onClick = {
+                            val embedding = embeddingModel ?: return@TextButton
+                            loading = true
+                            error = null
+                            hits = emptyList()
+                            scope.launch {
+                                runCatching {
+                                    runMemoryRecallTest(
+                                        providerManager = providerManager,
+                                        providerSetting = localProvider ?: ProviderSetting.OpenAI(
+                                            name = "Local",
+                                            backend = ProviderBackend.LOCAL_LLAMA_CPP,
+                                        ),
+                                        model = Model(
+                                            modelId = embedding.id,
+                                            displayName = embedding.displayName,
+                                            type = ModelType.EMBEDDING,
+                                        ),
+                                        files = files,
+                                        query = query,
+                                    )
+                                }.onSuccess { hits = it }
+                                    .onFailure { failure ->
+                                        error = context.getString(
+                                            R.string.embed_check_recall_failed,
+                                            failure.message ?: failure.javaClass.simpleName,
+                                        )
+                                    }
+                                loading = false
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.embed_check_recall_action))
+                    }
+                    if (loading) {
+                        LinearWavyProgressIndicator(modifier = Modifier.weight(1f))
+                    }
+                }
+
+                if (embeddingModelChecked && embeddingModel == null) {
+                    Text(
+                        text = stringResource(R.string.embed_check_recall_no_model),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.extendColors.red6,
+                    )
+                } else if (files.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.embed_check_recall_no_files),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.extendColors.red6,
+                    )
+                }
+
+                hits.forEach { hit ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = hit.file.path,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetbrainsMono),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.embed_check_recall_score,
+                                formatSimilarity(hit.score),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = memoryRecallTestSnippet(hit.file),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
             }

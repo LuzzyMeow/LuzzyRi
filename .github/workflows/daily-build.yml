@@ -79,15 +79,16 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
 
+      # 仓库根就是工程根，gradlew、settings.gradle.kts、web-ui/ 均在根目录
       - name: Gradle Build
         run: |
           chmod +x gradlew
-          ./gradlew assembleGithubDebug
+          ./gradlew :app:assembleGithubDebug --no-daemon --console=plain
 
-      # LuzzyRP 只发布 debug APK
+      # LuzzyRi 只发布 debug APK，且只在本仓库发布
       - name: Publish nightly prerelease
         uses: softprops/action-gh-release@v2
-        if: success()
+        if: github.repository == 'LuzzyMeow/LuzzyRi' && success()
         with:
           tag_name: nightly            # 固定 tag，每晚覆盖同一个「最新每日构建」
           name: Nightly Build

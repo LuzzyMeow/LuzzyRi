@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="file_edit_edited_files">Edited %1$d files</string>
+    <string name="file_edit_undo">Undo</string>
+    <string name="file_edit_view_changes">View changes</string>
+    <string name="file_edit_collapse">Collapse</string>
+    <string name="file_edit_expand">Expand</string>
+    <string name="file_edit_undo_confirm_title">Undo file edits?</string>
+    <string name="file_edit_undo_confirm_message">Restore %1$d file(s) to their previous content. Files created in this turn will be deleted.</string>
+    <string name="file_edit_undo_done">Undone %1$d file(s)</string>
+    <string name="file_edit_undo_failed">Undo failed: %1$s</string>
+    <string name="file_edit_undo_unavailable">This message has no undo data</string>
+    <string name="file_edit_changes_title">File changes</string>
+    <string name="file_edit_no_changes">No changes recorded</string>
+</resources>

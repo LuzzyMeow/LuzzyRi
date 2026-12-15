@@ -15,9 +15,13 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.isActive
 import me.rerere.rikkahub.data.model.Conversation
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
@@ -104,6 +108,12 @@ fun interface MemoryDreamKeepAlive {
     fun acquire(): AutoCloseable
 }
 
+// 默认的自动整理时钟：真实时间。测试里换成虚拟时间
+private fun monotonicClock(): () -> Duration {
+    val base = TimeSource.Monotonic.markNow()
+    return { base.elapsedNow() }
+}
+
 /**
  * 决定什么时候整理记忆：对话空闲一段时间后、攒够轮数时、用户离开对话或切走应用时，或者用户手动触发。
  * 助手关了自动整理时，它的对话只在用户手动触发时整理。
@@ -117,9 +127,19 @@ class MemoryConsolidationScheduler(
     // 应用是否有界面在前台
     private val isAppVisible: () -> Boolean = { true },
     private val idleDelay: Duration = 2.minutes,
-    // 和 RP-Hub 一样每轮结束就整理：等攒够几轮再整理的话，聊天过程中一直看不到记忆
-    private val maxPendingTurns: Int = 1,
+    // 攒够这么多轮就不用再等空闲，立刻整理；顶住整轮结束后每轮都触发一次整理
+    private val maxPendingTurns: Int = 3,
+    // 同一个记忆库两次自动整理至少隔这么久，免得切走应用、开关对话把整理排成一串
+    private val autoRunCooldown: Duration = 5.minutes,
+    // 一小时窗口内最多自动整理这么多次
+    private val maxAutoRunsPerHour: Int = 6,
+    // 一次整理最多跑这么久：模型卡住时按失败处理，不让保活和整理锁一直被占着
+    private val consolidateTimeout: Duration = 120.seconds,
+    // 算冷却和每小时次数用的时钟，测试里换成虚拟时间
+    private val now: () -> Duration = monotonicClock(),
 ) {
+    private val autoRunWindow: Duration = 60.minutes
+
     private val lock = Any()
 
     // memoryId -> (conversationId -> 待整理的对话)
@@ -127,8 +147,11 @@ class MemoryConsolidationScheduler(
     private val timers = mutableMapOf<String, Job>()
     private val runLocks = mutableMapOf<String, Mutex>()
 
-    // 上次整理失败、之后还没有新轮次的记忆库
+    // 上次整理失败（含超时、一批没推进任何对话）、之后还没有新轮次的记忆库
     private val failed = mutableSetOf<String>()
+
+    // memoryId -> 最近几次自动整理的开始时间，用来算冷却和每小时次数
+    private val automaticRuns = mutableMapOf<String, List<Duration>>()
 
     private val status = MutableStateFlow<Map<String, MemoryConsolidationStatus>>(emptyMap())
 
@@ -242,6 +265,20 @@ class MemoryConsolidationScheduler(
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
         if (!manual && synchronized(lock) { memoryId in failed }) return null
         if (!manual && pendingOf(memoryId, manual).isEmpty()) return null
+        if (!manual) {
+            val at = now()
+            val wait = cooldownLeft(memoryId, at)
+            if (wait > Duration.ZERO) {
+                // 冷却没过：把定时器排到冷却结束，不白白调用模型
+                restartTimer(memoryId, after = wait)
+                return null
+            }
+            if (automaticRunsInWindow(memoryId, at) >= maxAutoRunsPerHour) {
+                // 这一小时已经整理够次数了：不排定时器，等下次对话结束、切走应用或用户手动触发
+                return null
+            }
+            recordAutomaticRun(memoryId, at)
+        }
 
         updateStatus(memoryId) { it.copy(running = true) }
         var run: MemoryConsolidationRun? = null
@@ -254,9 +291,19 @@ class MemoryConsolidationScheduler(
                 if (pass?.error != null) break
                 // 有对话可能因为超出长度预算被留到下一次，从数据库里再找一遍
                 val automaticLeft = mergePending(memoryId, worker.findPending(memoryId))
-                // 一批没推进任何对话（进度写不进数据库）就停下，否则同一批会一直被交给模型
+                // 一批没推进任何对话（进度写不进数据库、整批超出长度预算被丢掉）就停下，
+                // 否则同一批会每两分钟重新交给模型一次，进度永远不推进
                 val advanced = pass?.advancedConversations.orEmpty().isNotEmpty()
-                if (!manual || !advanced || pendingOf(memoryId, manual).isEmpty()) {
+                if (!manual) {
+                    if (!advanced) {
+                        // 没有进展当成失败，等下一轮对话结束或用户手动触发才重试
+                        synchronized(lock) { failed += memoryId }
+                    } else if (automaticLeft) {
+                        restartTimer(memoryId)
+                    }
+                    break
+                }
+                if (!advanced || pendingOf(memoryId, manual).isEmpty()) {
                     if (automaticLeft) restartTimer(memoryId)
                     break
                 }
@@ -277,7 +324,17 @@ class MemoryConsolidationScheduler(
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
-            worker.consolidate(memoryId, ids, fullReview)
+            // 外层超时：模型或网络卡住时不能一直占着保活和这个记忆库的整理锁
+            withTimeout(consolidateTimeout) { worker.consolidate(memoryId, ids, fullReview) }
+        } catch (e: TimeoutCancellationException) {
+            // 调度器自己被取消时照常往外传，只有真正超时才当成一次失败
+            if (!currentCoroutineContext().isActive) throw e
+            MemoryConsolidationRun(
+                memoryId = memoryId,
+                finishedAt = System.currentTimeMillis(),
+                fullReview = fullReview,
+                error = "整理超时（超过 $consolidateTimeout）",
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -303,9 +360,9 @@ class MemoryConsolidationScheduler(
         synchronized(lock) { pending[memoryId].orEmpty().filterValues { manual || it.automatic } }
 
     // [hold] 交给定时器管：占到整理结束，定时器被取消或被新的顶掉时放开
-    private fun restartTimer(memoryId: String, hold: AutoCloseable? = null) {
+    private fun restartTimer(memoryId: String, hold: AutoCloseable? = null, after: Duration = idleDelay) {
         val timer = scope.launch(start = CoroutineStart.LAZY) {
-            delay(idleDelay)
+            delay(after)
             // 整理开始时会取消还在等的定时器，先把自己摘出来，免得被自己取消
             val self = currentCoroutineContext().job
             synchronized(lock) { if (timers[memoryId] === self) timers.remove(memoryId) }
@@ -323,6 +380,29 @@ class MemoryConsolidationScheduler(
     private fun markPending(item: PendingMemoryConversation) {
         synchronized(lock) { failed -= item.memoryId }
         mergePending(item.memoryId, listOf(item))
+    }
+
+    /** 自动整理还要等多久：冷却已过时返回 [Duration.ZERO] */
+    private fun cooldownLeft(memoryId: String, at: Duration): Duration {
+        val last = recentAutomaticRuns(memoryId, at).lastOrNull() ?: return Duration.ZERO
+        val left = autoRunCooldown - (at - last)
+        return if (left > Duration.ZERO) left else Duration.ZERO
+    }
+
+    /** 一小时窗口内已经自动整理了几次 */
+    private fun automaticRunsInWindow(memoryId: String, at: Duration): Int =
+        recentAutomaticRuns(memoryId, at).size
+
+    private fun recordAutomaticRun(memoryId: String, at: Duration) {
+        synchronized(lock) {
+            automaticRuns[memoryId] = (automaticRuns[memoryId].orEmpty() + at).sorted()
+        }
+    }
+
+    private fun recentAutomaticRuns(memoryId: String, at: Duration): List<Duration> = synchronized(lock) {
+        val runs = automaticRuns[memoryId].orEmpty().filter { at - it < autoRunWindow }.sorted()
+        automaticRuns[memoryId] = runs
+        runs
     }
 
     /**

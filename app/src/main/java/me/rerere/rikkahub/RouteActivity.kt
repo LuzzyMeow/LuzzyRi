@@ -33,17 +33,24 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import me.rerere.rikkahub.ui.components.LuzzyLaunchExperience
+import me.rerere.rikkahub.ui.components.ui.UpdateAvailableDialog
+import me.rerere.rikkahub.utils.UpdateChecker
+import me.rerere.rikkahub.utils.UpdateInfo
 import me.rerere.rikkahub.ui.pages.bilibili.BilibiliLoginPage
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -160,6 +167,12 @@ private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "me.rerere.rikkahub.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
 
+/** 弹窗“忽略”暂停更新的时长，与设置页的暂停更新语义一致（到期后自动重新检查）。 */
+private const val UPDATE_IGNORE_MILLIS = 24L * 60 * 60 * 1000
+
+/** 更新提示在每次进程生命周期里只检查一次，避免旋转屏幕或恢复 Activity 时重复请求 GitHub。 */
+private var updatePromptedInProcess = false
+
 /** 打开指定会话的聊天页 */
 fun conversationIntent(context: Context, conversationId: String): Intent =
     Intent(context, RouteActivity::class.java).apply {
@@ -172,6 +185,7 @@ class RouteActivity : ComponentActivity() {
     private val settingsStore by inject<SettingsStore>()
     private var explicitConversationId: String? = null
     private val mediaCreationRepository by inject<MediaCreationRepository>()
+    private val updateChecker by inject<UpdateChecker>()
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
 
@@ -296,6 +310,20 @@ class RouteActivity : ComponentActivity() {
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
         val conversationRepository = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+        val context = LocalContext.current
+        val updateScope = rememberCoroutineScope()
+        var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+        // 启动后检测一次更新：Play 版交给商店，用户忽略期间不检查；无更新或检查失败时保持不弹窗
+        LaunchedEffect(Unit) {
+            if (updatePromptedInProcess) return@LaunchedEffect
+            updatePromptedInProcess = true
+            if (BuildConfig.IS_PLAY_STORE) return@LaunchedEffect
+            val loaded = settingsStore.awaitLoaded()
+            if (loaded.displaySetting.updateCheckDisabledUntilEpochMillis > System.currentTimeMillis()) {
+                return@LaunchedEffect
+            }
+            availableUpdate = updateChecker.checkForUpdate()
+        }
         LaunchedEffect(tts) {
             eventBus.events.collect { event ->
                 when (event) {
@@ -706,6 +734,33 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
+                    availableUpdate?.let { update ->
+                        UpdateAvailableDialog(
+                            version = update.version,
+                            changelog = update.changelog,
+                            onDownload = {
+                                availableUpdate = null
+                                update.downloads.firstOrNull()?.let { download ->
+                                    updateChecker.downloadUpdate(context, download)
+                                }
+                            },
+                            onIgnore = {
+                                availableUpdate = null
+                                // 与设置页“暂停更新提醒”一致：写入解禁时间，设置页可立即重新启用
+                                updateScope.launch {
+                                    settingsStore.update { current ->
+                                        current.copy(
+                                            displaySetting = current.displaySetting.copy(
+                                                updateCheckDisabledUntilEpochMillis =
+                                                    System.currentTimeMillis() + UPDATE_IGNORE_MILLIS,
+                                            )
+                                        )
+                                    }
+                                }
+                            },
+                            onDismissRequest = { availableUpdate = null },
+                        )
                     }
                     Toaster(
                         state = toastState,

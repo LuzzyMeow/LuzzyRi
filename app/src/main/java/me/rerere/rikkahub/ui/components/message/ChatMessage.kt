@@ -100,6 +100,8 @@ import me.rerere.rikkahub.data.model.isUiOnlyMemoryEmbedding
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
+import me.rerere.rikkahub.ui.components.message.tools.FileEditSummaryCard
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptRevision
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptTransform
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
@@ -715,21 +717,47 @@ private fun MessagePartsBlock(
     }
     val renderParts = scriptParts ?: displayParts
     val groupedParts = remember(renderParts) { renderParts.groupMessageParts() }
-    groupedParts.fastForEach { block ->
+    // 同一条助手消息内的写入/编辑文件调用聚合成一张卡片, 不再逐条显示默认工具行
+    val fileEditTools = remember(renderParts) {
+        renderParts.filterIsInstance<UIMessagePart.Tool>()
+            .filter { it.toolName in WorkspaceFileWriteToolNames && it.isExecuted }
+    }
+    val fileEditCardAnchor = remember(groupedParts, fileEditTools) {
+        if (fileEditTools.isEmpty()) {
+            -1
+        } else {
+            groupedParts.indexOfFirst { block ->
+                block is MessagePartBlock.ThinkingBlock && block.steps.any { step ->
+                    step is ThinkingStep.ToolStep &&
+                        step.tool.toolName in WorkspaceFileWriteToolNames &&
+                        step.tool.isExecuted
+                }
+            }
+        }
+    }
+    groupedParts.fastForEachIndexed { blockIndex, block ->
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {
-                if (block.steps.isNotEmpty()) {
-                    val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
+                // 已聚合进文件卡片的工具步骤不再在思考链里重复显示
+                val visibleSteps = remember(block.steps) {
+                    block.steps.filterNot { step ->
+                        step is ThinkingStep.ToolStep &&
+                            step.tool.toolName in WorkspaceFileWriteToolNames &&
+                            step.tool.isExecuted
+                    }
+                }
+                if (visibleSteps.isNotEmpty()) {
+                    val isReasoningOnlyBlock = visibleSteps.fastAll { it is ThinkingStep.ReasoningStep }
                     // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
-                    val firstPendingIndex = block.steps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
+                    val firstPendingIndex = visibleSteps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
                     val collapsedVisibleCount = if (firstPendingIndex == -1) {
                         COLLAPSED_VISIBLE_STEPS
                     } else {
-                        maxOf(COLLAPSED_VISIBLE_STEPS, block.steps.size - firstPendingIndex)
+                        maxOf(COLLAPSED_VISIBLE_STEPS, visibleSteps.size - firstPendingIndex)
                     }
                     ChainOfThought(
                         modifier = Modifier.animateContentSize(),
-                        steps = block.steps,
+                        steps = visibleSteps,
                         collapsedVisibleCount = collapsedVisibleCount,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         cardColors = CardDefaults.cardColors(
@@ -997,6 +1025,13 @@ private fun MessagePartsBlock(
                     }
                 }
             }
+        }
+        // 文件编辑聚合卡片紧跟在首个包含写/编辑工具调用的思考块之后
+        if (blockIndex == fileEditCardAnchor) {
+            FileEditSummaryCard(
+                tools = fileEditTools,
+                modifier = Modifier.animateContentSize(),
+            )
         }
     }
 
