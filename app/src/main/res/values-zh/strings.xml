@@ -146,6 +146,7 @@
   <string name="assistant_page_local_tools_bilibili_login_not_found">未检测到 B站登录，请完成登录后重试</string>
   <string name="assistant_page_local_tools_knowledge_title">知识库</string>
   <string name="assistant_page_local_tools_knowledge_desc">让该角色检索你绑定给它的知识库：kb_search 找片段、kb_read 读整篇、kb_list 看有哪些内容</string>
+  <string name="assistant_page_local_tools_knowledge_locked">内置鹿溪固定启用知识库工具，无法关闭</string>
   <string name="assistant_page_local_tools_knowledge_bind">绑定的知识库</string>
   <string name="assistant_page_local_tools_knowledge_bound_count">已绑定 %1$d 个</string>
   <string name="assistant_page_tab_mcp">MCP</string>

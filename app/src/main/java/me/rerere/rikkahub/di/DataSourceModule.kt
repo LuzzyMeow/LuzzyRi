@@ -290,6 +290,7 @@ val dataSourceModule = module {
             .addInterceptor(AIRequestInterceptor())
             .addInterceptor(HttpLoggingInterceptor().apply {
                 redactHeader("Proxy-Authorization")
+                redactHeader("Authorization")
                 level = HttpLoggingInterceptor.Level.HEADERS
             })
             .build()

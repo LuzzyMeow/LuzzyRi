@@ -147,11 +147,12 @@ fun <T> ChainOfThought(
                 visibleSteps.fastForEachIndexed { index, step ->
                     val isFirst = index == 0
                     val isLast = index == visibleSteps.lastIndex
-                    val scope = remember(isFirst, isLast, lineColor) {
+                    val scope = remember(isFirst, isLast, lineColor, expanded) {
                         ChainOfThoughtScopeImpl(
                             isFirst = isFirst,
                             isLast = isLast,
                             lineColor = lineColor,
+                            isExpanded = expanded,
                         )
                     }
                     scope.content(step)
@@ -168,6 +169,9 @@ fun <T> ChainOfThought(
  * 并复用统一的时间线布局与交互行为。
  */
 interface ChainOfThoughtScope {
+    /** 整个思考卡片是否处于展开状态。 */
+    val isExpanded: Boolean
+
     /**
      * 声明一个非受控步骤，由组件内部管理展开/折叠状态。
      *
@@ -221,6 +225,7 @@ private class ChainOfThoughtScopeImpl(
     private val isFirst: Boolean,
     private val isLast: Boolean,
     private val lineColor: Color,
+    override val isExpanded: Boolean,
 ) : ChainOfThoughtScope {
     @Composable
     override fun ChainOfThoughtStep(

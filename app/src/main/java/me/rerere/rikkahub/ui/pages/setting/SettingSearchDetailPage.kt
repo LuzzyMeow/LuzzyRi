@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -56,6 +57,9 @@ import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.plus
 import me.rerere.search.DoubaoSearchMode
+import me.rerere.search.AnysearchKeyCheckIssue
+import me.rerere.search.AnysearchKeyCheckResult
+import me.rerere.search.AnysearchSearchService
 import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchResult
 import me.rerere.search.SearchService
@@ -80,9 +84,13 @@ fun SettingSearchDetailPage(
 
     fun save(updated: SearchServiceOptions) {
         options = updated
-        val newServices = settings.searchServices.toMutableList()
-        newServices[serviceIndex] = updated
-        vm.updateSettings { it.copy(searchServices = newServices) }
+        vm.updateSettings { latest ->
+            latest.copy(
+                searchServices = latest.searchServices.map { service ->
+                    if (service.id == updated.id) updated else service
+                }
+            )
+        }
     }
 
     Scaffold(
@@ -613,6 +621,10 @@ internal fun AnysearchOptions(
     options: SearchServiceOptions.AnysearchOptions,
     onUpdateOptions: (SearchServiceOptions.AnysearchOptions) -> Unit
 ) {
+    var testing by remember(options.id) { mutableStateOf(false) }
+    var checkResult by remember(options.id) { mutableStateOf<AnysearchKeyCheckResult?>(null) }
+    val scope = rememberCoroutineScope()
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(SearchR.string.anysearch_desc))
         FormItem(
@@ -623,13 +635,96 @@ internal fun AnysearchOptions(
             OutlinedTextField(
                 value = options.apiKey,
                 onValueChange = {
+                    checkResult = null
                     onUpdateOptions(options.copy(apiKey = it))
                 },
                 modifier = Modifier.fillMaxWidth(),
+                enabled = !testing,
                 placeholder = {
                     Text(stringResource(SearchR.string.anysearch_api_key_hint))
                 },
                 singleLine = true,
+            )
+        }
+        Text(
+            text = stringResource(SearchR.string.anysearch_key_test_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FilledTonalButton(
+            onClick = {
+                if (!testing && options.apiKey.isNotBlank()) {
+                    testing = true
+                    checkResult = null
+                    val selectedOptions = options
+                    scope.launch {
+                        checkResult = AnysearchSearchService.checkApiKey(selectedOptions)
+                        testing = false
+                    }
+                }
+            },
+            enabled = options.apiKey.isNotBlank() && !testing,
+        ) {
+            Text(
+                stringResource(
+                    if (testing) SearchR.string.anysearch_key_test_running
+                    else SearchR.string.anysearch_key_test
+                )
+            )
+        }
+        checkResult?.let { result ->
+            val message = when (result) {
+                AnysearchKeyCheckResult.Success -> {
+                    stringResource(SearchR.string.anysearch_key_test_success)
+                }
+
+                is AnysearchKeyCheckResult.Failure -> when (result.issue) {
+                    AnysearchKeyCheckIssue.MISSING_KEY -> {
+                        stringResource(SearchR.string.anysearch_key_test_missing_key)
+                    }
+
+                    AnysearchKeyCheckIssue.UNAUTHORIZED -> {
+                        stringResource(SearchR.string.anysearch_key_test_unauthorized)
+                    }
+
+                    AnysearchKeyCheckIssue.FORBIDDEN -> {
+                        stringResource(SearchR.string.anysearch_key_test_forbidden)
+                    }
+
+                    AnysearchKeyCheckIssue.RATE_LIMITED -> {
+                        stringResource(SearchR.string.anysearch_key_test_rate_limited)
+                    }
+
+                    AnysearchKeyCheckIssue.NETWORK -> {
+                        stringResource(SearchR.string.anysearch_key_test_network)
+                    }
+
+                    AnysearchKeyCheckIssue.SERVER -> {
+                        stringResource(SearchR.string.anysearch_key_test_server)
+                    }
+
+                    AnysearchKeyCheckIssue.INVALID_RESPONSE -> {
+                        stringResource(SearchR.string.anysearch_key_test_invalid_response)
+                    }
+
+                    else -> {
+                        val statusCode = result.statusCode
+                        if (statusCode != null) {
+                            stringResource(SearchR.string.anysearch_key_test_failed_http, statusCode)
+                        } else {
+                            stringResource(SearchR.string.anysearch_key_test_failed)
+                        }
+                    }
+                }
+            }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (result is AnysearchKeyCheckResult.Success) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
             )
         }
     }

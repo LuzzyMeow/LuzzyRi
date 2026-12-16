@@ -401,6 +401,7 @@ private fun AssistantLocalToolContent(
 
     val codeOptions = listOf(
         LocalToolOption.JavascriptEngine,
+        LocalToolOption.KnowledgeBase,
         LocalToolOption.TimeInfo,
         LocalToolOption.Clipboard,
         LocalToolOption.Tts,
@@ -410,10 +411,15 @@ private fun AssistantLocalToolContent(
         LocalToolOption.ChartDisplay,
         LocalToolOption.PhoneUse,
     )
-    val codeEnabled = codeOptions.count { it in assistant.localTools }
+    val knowledgeEnabled = assistant.id == DefaultAssistant.id ||
+        LocalToolOption.KnowledgeBase in assistant.localTools
+    val codeEnabled = codeOptions.count { option ->
+        if (option == LocalToolOption.KnowledgeBase) knowledgeEnabled else option in assistant.localTools
+    }
     val codeSearchEntries = codeOptions.map { option ->
         option to when (option) {
             LocalToolOption.JavascriptEngine -> stringResource(R.string.assistant_page_local_tools_javascript_engine_title) to stringResource(R.string.assistant_page_local_tools_javascript_engine_desc)
+            LocalToolOption.KnowledgeBase -> stringResource(R.string.assistant_page_local_tools_knowledge_title) to stringResource(R.string.assistant_page_local_tools_knowledge_desc)
             LocalToolOption.TimeInfo -> stringResource(R.string.assistant_page_local_tools_time_info_title) to stringResource(R.string.assistant_page_local_tools_time_info_desc)
             LocalToolOption.Clipboard -> stringResource(R.string.assistant_page_local_tools_clipboard_title) to stringResource(R.string.assistant_page_local_tools_clipboard_desc)
             LocalToolOption.Tts -> stringResource(R.string.assistant_page_local_tools_tts_title) to stringResource(R.string.assistant_page_local_tools_tts_desc)
@@ -513,11 +519,8 @@ private fun AssistantLocalToolContent(
             stringResource(R.string.assistant_page_local_tools_bilibili_title),
             stringResource(R.string.assistant_page_local_tools_bilibili_desc),
         )
-        val showKnowledge = groupAllowed("Media") && matches(
-            stringResource(R.string.assistant_page_local_tools_knowledge_title),
-            stringResource(R.string.assistant_page_local_tools_knowledge_desc),
-        )
         val showCode = groupAllowed("Code") && codeMatches.isNotEmpty()
+        val showKnowledge = groupAllowed("Code") && LocalToolOption.KnowledgeBase in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpMatches = rpOptions.filter { option ->
             val title = when(option) {
@@ -529,7 +532,7 @@ private fun AssistantLocalToolContent(
             matches(title, null)
         }.toSet()
         val showRp = groupAllowed("RP") && rpMatches.isNotEmpty()
-        val anyResults = showStrategy || showSearch || showBilibili || showKnowledge || showCode || showCraft || showRp ||
+        val anyResults = showStrategy || showSearch || showBilibili || showCode || showCraft || showRp ||
             showPresets || showLorebooks || showQuickMessages || showSkills
         if ((searchFilter.isNotBlank() || selectedToolGroup != null) && !anyResults) {
             Text(
@@ -540,12 +543,12 @@ private fun AssistantLocalToolContent(
             )
         }
 
-        if (showStrategy || showSearch) ToolCatalogSection(
+        if (showStrategy) ToolCatalogSection(
             icon = HugeIcons.AiMagic,
             title = stringResource(R.string.assistant_page_tool_strategy_title),
             summary = stringResource(R.string.assistant_page_tool_strategy_desc),
         ) {
-            if (showStrategy) ToolFormRow(
+            ToolFormRow(
                 icon = HugeIcons.AiMagic,
                 title = stringResource(R.string.assistant_page_tool_strategy_label),
                 dividerBefore = false,
@@ -578,14 +581,27 @@ private fun AssistantLocalToolContent(
                     }
                 }
             }
+        }
+
+        if (showSearch) ToolCatalogSection(
+            icon = HugeIcons.GlobalSearch,
+            title = stringResource(R.string.assistant_detail_web_search),
+            summary = stringResource(
+                R.string.assistant_detail_search_desc,
+                settings.searchServices
+                    .getOrNull(settings.searchServiceSelected)
+                    ?.displayName
+                    ?: stringResource(R.string.setting_page_search_service),
+            ),
+        ) {
             ToolSwitchRow(
                 icon = HugeIcons.GlobalSearch,
                 title = stringResource(R.string.assistant_detail_web_search),
                 checked = assistant.enableWebSearch,
                 enabled = !assistant.isBuiltIn,
                 onCheckedChange = { enabled -> onUpdate(assistant.copy(enableWebSearch = enabled)) },
-                dividerBefore = !showStrategy,
-                visible = showSearch,
+                dividerBefore = false,
+                visible = true,
                 description = {
                     Text(
                         text = stringResource(
@@ -638,54 +654,6 @@ private fun AssistantLocalToolContent(
             }
         }
 
-        if (showKnowledge) {
-            ToolCatalogSection(
-                icon = HugeIcons.Book01,
-                title = stringResource(R.string.assistant_page_local_tools_knowledge_title),
-                summary = stringResource(R.string.assistant_page_local_tools_knowledge_desc),
-            ) {
-                ToolSwitchRow(
-                    icon = HugeIcons.Book01,
-                    title = stringResource(R.string.assistant_page_local_tools_knowledge_title),
-                    checked = LocalToolOption.KnowledgeBase in assistant.localTools,
-                    enabled = true,
-                    onCheckedChange = { toggleLocalTool(LocalToolOption.KnowledgeBase, it) },
-                    dividerBefore = false,
-                    description = {
-                        Text(stringResource(R.string.assistant_page_local_tools_knowledge_desc))
-                    },
-                )
-                // 只有开启后才展示绑定入口：工具关着时绑定没有意义，留着只会让用户困惑
-                if (LocalToolOption.KnowledgeBase in assistant.localTools) {
-                    ToolSwitchRow(
-                        icon = HugeIcons.Folder01,
-                        title = stringResource(R.string.assistant_page_local_tools_knowledge_bind),
-                        checked = true,
-                        enabled = true,
-                        onCheckedChange = {},
-                        onClick = { showKnowledgeBindingSheet = true },
-                        description = {
-                            Text(
-                                text = stringResource(
-                                    R.string.assistant_page_local_tools_knowledge_bound_count,
-                                    boundKnowledgeCount,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                        trailing = {
-                            Icon(
-                                imageVector = HugeIcons.ArrowRight01,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                    )
-                }
-            }
-        }
-
         if (showCode) ToolCatalogSection(
             icon = HugeIcons.Code,
             title = stringResource(R.string.assistant_page_tool_group_code),
@@ -701,6 +669,54 @@ private fun AssistantLocalToolContent(
                 description = { Text(stringResource(R.string.assistant_page_local_tools_javascript_engine_desc)) },
                 visible = LocalToolOption.JavascriptEngine in codeMatches,
             )
+            ToolSwitchRow(
+                icon = HugeIcons.Book01,
+                title = stringResource(R.string.assistant_page_local_tools_knowledge_title),
+                checked = knowledgeEnabled,
+                enabled = assistant.id != DefaultAssistant.id,
+                onCheckedChange = { toggleLocalTool(LocalToolOption.KnowledgeBase, it) },
+                dividerBefore = LocalToolOption.JavascriptEngine in codeMatches,
+                description = {
+                    Text(
+                        stringResource(
+                            if (assistant.id == DefaultAssistant.id) {
+                                R.string.assistant_page_local_tools_knowledge_locked
+                            } else {
+                                R.string.assistant_page_local_tools_knowledge_desc
+                            }
+                        )
+                    )
+                },
+                visible = showKnowledge,
+            )
+            // 只有开启后才展示绑定入口：工具关着时绑定没有意义，留着只会让用户困惑
+            if (showKnowledge && knowledgeEnabled) {
+                ToolSwitchRow(
+                    icon = HugeIcons.Folder01,
+                    title = stringResource(R.string.assistant_page_local_tools_knowledge_bind),
+                    checked = true,
+                    enabled = true,
+                    onCheckedChange = {},
+                    onClick = { showKnowledgeBindingSheet = true },
+                    description = {
+                        Text(
+                            text = stringResource(
+                                R.string.assistant_page_local_tools_knowledge_bound_count,
+                                boundKnowledgeCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailing = {
+                        Icon(
+                            imageVector = HugeIcons.ArrowRight01,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
             ToolSwitchRow(
                 icon = HugeIcons.Clock01,
                 title = stringResource(R.string.assistant_page_local_tools_time_info_title),

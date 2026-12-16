@@ -146,6 +146,7 @@
   <string name="assistant_page_local_tools_bilibili_login_not_found">No Bilibili sign-in detected. Finish signing in and try again</string>
   <string name="assistant_page_local_tools_knowledge_title">Knowledge base</string>
   <string name="assistant_page_local_tools_knowledge_desc">Let this character search the libraries you bind to it: kb_search for passages, kb_read for a whole item, kb_list to see what is available</string>
+  <string name="assistant_page_local_tools_knowledge_locked">Built-in Luxi keeps the knowledge base tool enabled</string>
   <string name="assistant_page_local_tools_knowledge_bind">Bound libraries</string>
   <string name="assistant_page_local_tools_knowledge_bound_count">%1$d bound</string>
   <string name="assistant_page_tab_mcp">MCP</string>

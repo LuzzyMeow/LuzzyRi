@@ -23,6 +23,8 @@ import me.rerere.rikkahub.utils.computeAIIconByName
 import me.rerere.rikkahub.utils.LOCAL_MODEL_APP_ICON
 import me.rerere.rikkahub.utils.toCssHex
 
+private val BARE_BRAND_ICONS = setOf("anysearch.svg")
+
 @Composable
 private fun AIIcon(
     path: String,
@@ -45,19 +47,30 @@ private fun AIIcon(
         }
         return
     }
+    val isBareBrandIcon = path in BARE_BRAND_ICONS
     val contentColor = LocalContentColor.current
     val context = LocalContext.current
-    val model = remember(path, contentColor, context) {
-        ImageRequest.Builder(context)
+    val model = remember(path, contentColor, context, isBareBrandIcon) {
+        val builder = ImageRequest.Builder(context)
             .data("file:///android_asset/icons/$path")
-            .css(
+        if (!isBareBrandIcon) {
+            builder.css(
                 """
                 svg {
                   fill: ${contentColor.toCssHex()};
                 }
             """.trimIndent()
             )
-            .build()
+        }
+        builder.build()
+    }
+    if (isBareBrandIcon) {
+        AsyncImage(
+            model = model,
+            contentDescription = name,
+            modifier = modifier.padding(2.dp),
+        )
+        return
     }
     Surface(
         modifier = modifier.size(24.dp),

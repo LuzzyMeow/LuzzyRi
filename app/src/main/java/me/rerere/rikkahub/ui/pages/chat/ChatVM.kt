@@ -251,13 +251,6 @@ class ChatVM(
         }
     }
 
-    // 切换搜索方式
-    fun updateSearch(enableWebSearch: Boolean, builtInSearch: Boolean) {
-        viewModelScope.launch {
-            chatService.updateChatSearch(_conversationId, enableWebSearch, builtInSearch)
-        }
-    }
-
     // Update checker
     val updateState = settingsStore.settingsFlow
         .map { settings ->

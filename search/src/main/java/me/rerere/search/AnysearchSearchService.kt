@@ -6,6 +6,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -21,6 +22,7 @@ import me.rerere.search.SearchService.Companion.json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.time.LocalDateTime
 
 object AnysearchSearchService : SearchService<SearchServiceOptions.AnysearchOptions> {
@@ -129,6 +131,62 @@ object AnysearchSearchService : SearchService<SearchServiceOptions.AnysearchOpti
         }
     }
 
+    /**
+     * 用当前 Anysearch 服务里填写的 Key 发送一次轻量能力探测。
+     *
+     * 只向固定的官方端点发一次 GET，不重试、不跟随重定向，也不消耗搜索额度。
+     */
+    suspend fun checkApiKey(
+        serviceOptions: SearchServiceOptions.AnysearchOptions,
+    ): AnysearchKeyCheckResult = withContext(Dispatchers.IO) {
+        val apiKey = normalizeApiKey(serviceOptions.apiKey)
+        if (apiKey.isEmpty()) {
+            return@withContext AnysearchKeyCheckResult.Failure(AnysearchKeyCheckIssue.MISSING_KEY)
+        }
+        val request = Request.Builder()
+            .url("$BASE_URL$KEY_CHECK_PATH")
+            .get()
+            .applyAnysearchHeaders(apiKey)
+            .build()
+        val probeClient = httpClient.newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        try {
+            probeClient.newCall(request).await().use { response ->
+                if (!response.isSuccessful) {
+                    return@use AnysearchKeyCheckResult.Failure(
+                        issue = keyCheckIssueForStatus(response.code),
+                        statusCode = response.code,
+                    )
+                }
+                val parsed = runCatching {
+                    json.decodeFromString<AnysearchProbeResponse>(response.body.string())
+                }.getOrNull()
+                when {
+                    parsed == null -> AnysearchKeyCheckResult.Failure(
+                        issue = AnysearchKeyCheckIssue.INVALID_RESPONSE,
+                        statusCode = response.code,
+                    )
+
+                    parsed.code != 0 -> AnysearchKeyCheckResult.Failure(
+                        issue = AnysearchKeyCheckIssue.API_ERROR,
+                        statusCode = response.code,
+                    )
+
+                    else -> AnysearchKeyCheckResult.Success
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: IOException) {
+            AnysearchKeyCheckResult.Failure(AnysearchKeyCheckIssue.NETWORK)
+        } catch (_: Exception) {
+            AnysearchKeyCheckResult.Failure(AnysearchKeyCheckIssue.UNKNOWN)
+        }
+    }
+
     private fun executeRequest(
         path: String,
         body: JsonObject,
@@ -137,27 +195,48 @@ object AnysearchSearchService : SearchService<SearchServiceOptions.AnysearchOpti
         val request = Request.Builder()
             .url("$BASE_URL$path")
             .post(json.encodeToString(body).toRequestBody(JSON_MEDIA_TYPE))
-            .addHeader("X-Anysearch-Client", "LuzzyRP/1.0.0")
-            .apply {
-                apiKey.trim()
-                    .replace("\r", "")
-                    .replace("\n", "")
-                    .take(512)
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { addHeader("Authorization", "Bearer $it") }
-            }
+            .applyAnysearchHeaders(apiKey)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
             val raw = response.body.string()
             if (!response.isSuccessful) {
-                error("Anysearch request failed #${response.code}: ${raw.take(300)}")
+                error("Anysearch request failed #${response.code}: ${redactKey(raw.take(300), apiKey)}")
             }
             return raw
         }
     }
 
+    private fun Request.Builder.applyAnysearchHeaders(apiKey: String): Request.Builder = apply {
+        header("Accept", "application/json")
+        header("X-Anysearch-Client", CLIENT_HEADER)
+        normalizeApiKey(apiKey)
+            .takeIf { it.isNotEmpty() }
+            ?.let { header("Authorization", "Bearer $it") }
+    }
+
+    private fun normalizeApiKey(apiKey: String): String =
+        apiKey.trim()
+            .replace("\r", "")
+            .replace("\n", "")
+            .take(512)
+
+    private fun redactKey(text: String, apiKey: String): String {
+        val normalized = normalizeApiKey(apiKey)
+        return if (normalized.isEmpty()) text else text.replace(normalized, "██")
+    }
+
+    private fun keyCheckIssueForStatus(statusCode: Int): AnysearchKeyCheckIssue = when (statusCode) {
+        401 -> AnysearchKeyCheckIssue.UNAUTHORIZED
+        403 -> AnysearchKeyCheckIssue.FORBIDDEN
+        429 -> AnysearchKeyCheckIssue.RATE_LIMITED
+        in 500..599 -> AnysearchKeyCheckIssue.SERVER
+        else -> AnysearchKeyCheckIssue.HTTP_ERROR
+    }
+
     private const val BASE_URL = "https://api.anysearch.com"
+    private const val CLIENT_HEADER = "LuzzyRP/1.0.0"
+    private const val KEY_CHECK_PATH = "/v1/sub-domains?domain=general"
     private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
     @Serializable
@@ -195,4 +274,31 @@ object AnysearchSearchService : SearchService<SearchServiceOptions.AnysearchOpti
         val title: String = "",
         val content: String = "",
     )
+
+    @Serializable
+    private data class AnysearchProbeResponse(
+        val code: Int,
+    )
+}
+
+enum class AnysearchKeyCheckIssue {
+    MISSING_KEY,
+    UNAUTHORIZED,
+    FORBIDDEN,
+    RATE_LIMITED,
+    NETWORK,
+    SERVER,
+    API_ERROR,
+    INVALID_RESPONSE,
+    HTTP_ERROR,
+    UNKNOWN,
+}
+
+sealed interface AnysearchKeyCheckResult {
+    data object Success : AnysearchKeyCheckResult
+
+    data class Failure(
+        val issue: AnysearchKeyCheckIssue,
+        val statusCode: Int? = null,
+    ) : AnysearchKeyCheckResult
 }
