@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryEmbeddingRepository
 import me.rerere.rikkahub.data.repository.MemoryFactSourceRepository
+import me.rerere.rikkahub.data.repository.NoteRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -75,6 +76,10 @@ val repositoryModule = module {
 
     single {
         FavoriteRepository(get())
+    }
+
+    single {
+        NoteRepository(context = get(), dao = get())
     }
 
     single {

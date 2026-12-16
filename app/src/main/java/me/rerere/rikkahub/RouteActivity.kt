@@ -118,7 +118,9 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeBaseDetailPage
 import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeBaseListPage
-import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeNoteEditorPage
+import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeNoteViewerPage
+import me.rerere.rikkahub.ui.pages.note.NoteEditorPage
+import me.rerere.rikkahub.ui.pages.note.NoteListPage
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
@@ -436,6 +438,18 @@ class RouteActivity : ComponentActivity() {
                                 FavoritePage()
                             }
 
+                            entry<Screen.NoteList> {
+                                NoteListPage()
+                            }
+
+                            entry<Screen.NoteEditor> { key ->
+                                NoteEditorPage(
+                                    noteId = key.noteId,
+                                    folderId = key.folderId,
+                                    initialTitle = key.initialTitle,
+                                )
+                            }
+
                             entry<Screen.Assistant> {
                                 AssistantPage()
                             }
@@ -708,11 +722,10 @@ class RouteActivity : ComponentActivity() {
                                 KnowledgeBaseDetailPage(baseId = key.id)
                             }
 
-                            entry<Screen.KnowledgeNoteEditor> { key ->
-                                KnowledgeNoteEditorPage(
+                            entry<Screen.KnowledgeNoteViewer> { key ->
+                                KnowledgeNoteViewerPage(
                                     baseId = key.baseId,
                                     itemId = key.itemId,
-                                    parentId = key.parentId,
                                 )
                             }
                         }
@@ -803,6 +816,16 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Favorite : Screen
+
+    @Serializable
+    data object NoteList : Screen
+
+    @Serializable
+    data class NoteEditor(
+        val noteId: String? = null,
+        val folderId: String? = null,
+        val initialTitle: String? = null,
+    ) : Screen
 
     @Serializable
     data object Assistant : Screen
@@ -987,11 +1010,9 @@ sealed interface Screen : NavKey {
     @Serializable
     data class KnowledgeBaseDetail(val id: String) : Screen
 
-    /** [itemId] 为 null 表示新建笔记；[parentId] 是新建时归属的目录。 */
     @Serializable
-    data class KnowledgeNoteEditor(
+    data class KnowledgeNoteViewer(
         val baseId: String,
-        val itemId: String? = null,
-        val parentId: String? = null,
+        val itemId: String,
     ) : Screen
 }

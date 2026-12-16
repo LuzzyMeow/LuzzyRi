@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.dao.MemoryEmbeddingDAO
 import me.rerere.rikkahub.data.db.dao.MemoryFactSourceDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
+import me.rerere.rikkahub.data.db.dao.NoteDao
 import me.rerere.rikkahub.data.db.dao.RpMemoryDAO
 import me.rerere.rikkahub.data.db.dao.TranslationHistoryDAO
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
@@ -54,6 +55,11 @@ import me.rerere.rikkahub.data.db.entity.MemoryEmbeddingEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFactSourceEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
+import me.rerere.rikkahub.data.db.entity.NoteAttachmentEntity
+import me.rerere.rikkahub.data.db.entity.NoteEntity
+import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
+import me.rerere.rikkahub.data.db.entity.NoteLinkEntity
+import me.rerere.rikkahub.data.db.entity.NoteTagEntity
 import me.rerere.rikkahub.data.db.entity.RpMemoryEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
@@ -93,8 +99,13 @@ import me.rerere.rikkahub.utils.JsonInstant
         KnowledgeChunkEntity::class,
         KnowledgeEmbeddingEntity::class,
         KnowledgeIndexRunEntity::class,
+        NoteFolderEntity::class,
+        NoteEntity::class,
+        NoteTagEntity::class,
+        NoteLinkEntity::class,
+        NoteAttachmentEntity::class,
     ],
-    version = 44,
+    version = 45,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -184,6 +195,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun usageRecordDao(): UsageRecordDAO
 
     abstract fun importBatchDao(): ImportBatchDAO
+
+    abstract fun noteDao(): NoteDao
 }
 
 object TokenUsageConverter {

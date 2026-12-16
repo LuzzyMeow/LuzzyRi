@@ -258,6 +258,14 @@ class KnowledgeRepository(
         }
     }
 
+    suspend fun deleteBoundItem(itemId: String, baseId: String, assistantId: String): Boolean {
+        val deleted = itemDao.deleteBoundItem(itemId, baseId, assistantId, KnowledgeItemEntity.TYPE_DIRECTORY)
+        if (deleted == 0) return false
+        refreshItemCount(baseId)
+        deleteDirQuietly(itemDir(baseId, itemId))
+        return true
+    }
+
     suspend fun deleteItems(ids: List<String>) {
         if (ids.isEmpty()) return
         val items = ids.mapNotNull { itemDao.getById(it) }
@@ -292,6 +300,52 @@ class KnowledgeRepository(
     }
 
     suspend fun getNote(itemId: String): String? = noteDao.getByItemId(itemId)?.markdown
+
+    /**
+     * Explicitly imports a local Markdown note as an independent knowledge-base copy.
+     *
+     * Re-importing the same local note into the same base refreshes that copy and resets its
+     * indexing state. The knowledge base never reads the local note table afterwards.
+     */
+    suspend fun importLocalNote(
+        baseId: String,
+        parentId: String?,
+        sourceNoteId: String,
+        title: String,
+        markdown: String,
+    ): String {
+        require(markdown.length <= KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
+            "Markdown exceeds the knowledge-note size limit"
+        }
+        val now = System.currentTimeMillis()
+        val sourceUri = "luzzi-note://note/$sourceNoteId"
+        val existing = itemDao.listByBase(baseId).firstOrNull { it.sourceUri == sourceUri }
+        val itemId = existing?.id ?: Uuid.random().toString()
+        val item = KnowledgeItemEntity(
+            id = itemId,
+            baseId = baseId,
+            parentId = existing?.parentId ?: parentId,
+            type = KnowledgeItemEntity.TYPE_NOTE,
+            title = title.trim().ifBlank { "Untitled note" },
+            sourceUri = sourceUri,
+            sizeBytes = markdown.toByteArray(Charsets.UTF_8).size.toLong(),
+            contentHash = null,
+            status = KnowledgeItemEntity.STATUS_IDLE,
+            errorCode = null,
+            errorMessage = null,
+            chunkCount = 0,
+            indexedGeneration = 0,
+            sortOrder = existing?.sortOrder ?: 0,
+            createdAt = existing?.createdAt ?: now,
+            updatedAt = now,
+        )
+        itemDao.upsertNoteBundle(
+            item = item,
+            note = KnowledgeNoteEntity(itemId, markdown, now),
+        )
+        refreshItemCount(baseId)
+        return itemId
+    }
 
     // ---- 链接快照 ----
 

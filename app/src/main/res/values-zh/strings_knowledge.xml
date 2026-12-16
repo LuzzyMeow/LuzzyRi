@@ -77,7 +77,8 @@
   <!-- 添加条目 -->
   <string name="knowledge_add_title">添加到知识库</string>
   <string name="knowledge_add_tab_file">文件</string>
-  <string name="knowledge_add_tab_note">笔记</string>
+  <string name="knowledge_add_tab_note">导入笔记</string>
+  <string name="knowledge_type_note">笔记</string>
   <string name="knowledge_add_tab_link">链接</string>
   <string name="knowledge_add_tab_directory">目录</string>
   <string name="knowledge_add_file_pick">选择文件</string>
@@ -88,7 +89,7 @@
   <string name="knowledge_add_file_added">已添加 %1$d 个文件，正在后台索引</string>
   <string name="knowledge_add_file_none">没有选中受支持的文件</string>
   <string name="knowledge_add_note_body">正文（Markdown）</string>
-  <string name="knowledge_add_note_empty_body">笔记正文不能为空</string>
+  <string name="knowledge_add_note_empty_body">请至少选择一条本地笔记</string>
   <string name="knowledge_add_link_url">链接地址</string>
   <string name="knowledge_add_link_title">标题（可选）</string>
   <string name="knowledge_add_link_invalid">请输入有效的 http(s) 链接</string>
@@ -182,7 +183,18 @@
   <string name="knowledge_note_md_table_column">列</string>
   <string name="knowledge_note_md_undo">撤销</string>
   <string name="knowledge_note_md_redo">重做</string>
-  <string name="knowledge_add_note_hint">笔记按 Markdown 入库并参与索引，无需上传文件</string>
+  <string name="knowledge_add_note_hint">从本地笔记导入副本；之后在笔记页修改，需重新导入才会更新知识库副本。</string>
+  <string name="knowledge_import_notes_title">从本地笔记导入</string>
+  <string name="knowledge_import_notes_pick">选择已有的本地笔记</string>
+  <string name="knowledge_import_notes_empty">还没有本地笔记，请先到侧边栏「笔记」中创建。</string>
+  <string name="knowledge_import_notes_open_notes">打开笔记</string>
+  <string name="knowledge_import_notes_search">搜索本地笔记</string>
+  <string name="knowledge_import_notes_submit">导入所选副本</string>
+  <string name="knowledge_import_notes_added">已导入 %1$d 条笔记，正在后台索引</string>
+  <string name="knowledge_import_notes_empty_content">「%1$s」正文为空，已跳过</string>
+  <string name="knowledge_import_notes_too_long">「%1$s」超过 %2$d 字符上限，已跳过</string>
+  <string name="knowledge_note_viewer_title">导入的笔记</string>
+  <string name="knowledge_note_read_only_hint">这是只读副本。请在「笔记」中编辑源笔记，再重新导入以更新此副本。</string>
 
   <!-- 角色绑定（工具页 ↔ 知识库页共用） -->
   <string name="knowledge_binding_tool_title">绑定知识库</string>

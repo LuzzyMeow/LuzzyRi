@@ -77,7 +77,8 @@
   <!-- 添加条目 -->
   <string name="knowledge_add_title">Add to knowledge base</string>
   <string name="knowledge_add_tab_file">Files</string>
-  <string name="knowledge_add_tab_note">Note</string>
+  <string name="knowledge_add_tab_note">Import notes</string>
+  <string name="knowledge_type_note">Note</string>
   <string name="knowledge_add_tab_link">Link</string>
   <string name="knowledge_add_tab_directory">Folder</string>
   <string name="knowledge_add_file_pick">Choose files</string>
@@ -88,7 +89,7 @@
   <string name="knowledge_add_file_added">Added %1$d files, indexing in background</string>
   <string name="knowledge_add_file_none">No supported file selected</string>
   <string name="knowledge_add_note_body">Body (Markdown)</string>
-  <string name="knowledge_add_note_empty_body">Note body is empty</string>
+  <string name="knowledge_add_note_empty_body">Select at least one local note</string>
   <string name="knowledge_add_link_url">Link URL</string>
   <string name="knowledge_add_link_title">Title (optional)</string>
   <string name="knowledge_add_link_invalid">Enter a valid http(s) link</string>
@@ -182,7 +183,18 @@
   <string name="knowledge_note_md_table_column">Column</string>
   <string name="knowledge_note_md_undo">Undo</string>
   <string name="knowledge_note_md_redo">Redo</string>
-  <string name="knowledge_add_note_hint">Notes are indexed as Markdown; no file upload needed</string>
+  <string name="knowledge_add_note_hint">Imports a copy of existing local Markdown notes. Later edits stay in Notes until re-imported.</string>
+  <string name="knowledge_import_notes_title">Import from local notes</string>
+  <string name="knowledge_import_notes_pick">Choose existing local notes</string>
+  <string name="knowledge_import_notes_empty">No local notes yet. Create notes in the Notes workspace first.</string>
+  <string name="knowledge_import_notes_open_notes">Open Notes</string>
+  <string name="knowledge_import_notes_search">Search local notes</string>
+  <string name="knowledge_import_notes_submit">Import selected copies</string>
+  <string name="knowledge_import_notes_added">Imported %1$d notes, indexing in background</string>
+  <string name="knowledge_import_notes_empty_content">“%1$s” is empty and was skipped</string>
+  <string name="knowledge_import_notes_too_long">“%1$s” exceeds %2$d characters and was skipped</string>
+  <string name="knowledge_note_viewer_title">Imported note</string>
+  <string name="knowledge_note_read_only_hint">This is a read-only copy. Edit the source in Notes and re-import it to refresh this copy.</string>
 
   <!-- Character binding (shared by the tool page and the knowledge page) -->
   <string name="knowledge_binding_tool_title">Bound libraries</string>

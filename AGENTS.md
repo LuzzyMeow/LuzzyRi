@@ -38,9 +38,18 @@
 
 - RP 增强工具只在 RP 模式且用户开启时执行：工具调用完成后先生成并展示简短、证据约束的 RP 字段，再请求最终正文。不得把未经检查的正文留在消息里，也不能把逐步思维链当成 RP 字段。思考卡片折叠时，名为「RP增强」的节点显示为「RP分析」，展开后恢复原名称。
 
+## 本地 Markdown 笔记
+
+- 本地笔记是独立于知识库、NORMAL/RP 记忆的离线工作区：Room 表为 `note_folder`、`note`、`note_tag`、`note_link`、`note_attachment`，AppDatabase v45；路径位于 `data/db/entity/NoteEntities.kt`、`data/db/dao/NoteDao.kt`、`data/repository/NoteRepository.kt`、`data/notes/NoteMarkdownParser.kt` 和 `ui/pages/note/`。`NoteRepository` 与 `NoteDao` 注册在 Koin，笔记内容不依赖网络或知识库索引。
+- 侧边栏原「收藏」按钮改为「笔记」，图标同步更换；笔记页提供目录树（新建/重命名/删除/移动）、全文搜索、标签筛选、置顶、回收站恢复与永久删除。删除目录只把其子树中的笔记移回「未分类」，不得删除笔记；正文超过 `NoteEntity.MAX_MARKDOWN_LENGTH` 必须阻止保存。
+- Markdown 编辑支持保存、预览、撤销/重做和 `#标签`、YAML frontmatter `tags`、`[[双链]]`、`luzzi-note://` 内部链接解析。代码围栏与行内代码中的标签/双链不算数；未解析双链保留，创建标题匹配的笔记或重新保存目标笔记后自动解析；反向链接和出链在编辑器的「链接与附件」面板可点按跳转。
+- 全文搜索是 SQLite `LIKE` 对标题、Markdown 正文与标签的大小写不敏感子串查询，不宣称 FTS/混合检索。标签规范化后以 `note_tag` 保存；删除/编辑笔记时标签和链接索引与正文在同一事务中替换。
+- 附件通过 SAF 选择后复制到应用私有 `files/notes/attachments/<noteId>/`，元数据在 `note_attachment`，Markdown 中使用 `luzzi-note://attachment/<id>`；预览把已存在附件解析为本地 `file://` URI，打开附件走既有 `FileProvider`。单个附件上限 50 MB；删除附件/永久删除笔记时清理私有文件，菜单永久删除和清空回收站必须二次确认。
+- 知识库管理页不再编写知识库笔记：添加条目的「笔记」页只从本地笔记选择并导入副本，`KnowledgeRepository.importLocalNote()` 写入独立 `knowledge_note` 副本并以 `luzzi-note://note/<id>` 识别来源；同一库重新导入同一来源会刷新副本并重置索引状态，后续仍由知识库自己的 WorkManager 索引，不自动跟随本地笔记变化。点击知识库中的笔记只打开只读预览页。
+
 ## 知识库（P1）
 
-- 知识库是独立链路，**不复用也不改写** NORMAL/RP 记忆：KnowledgeEntities.kt 有 9 张 knowledge 表，AppDatabase v44。路径位于 data/repository/KnowledgeRepository.kt、data/knowledge/、ui/pages/knowledge/ 和 ui/components/knowledge/。
+- 知识库是独立链路，**不复用也不改写** NORMAL/RP 记忆：KnowledgeEntities.kt 有 9 张 knowledge 表，AppDatabase v45。路径位于 data/repository/KnowledgeRepository.kt、data/knowledge/、ui/pages/knowledge/ 和 ui/components/knowledge/。
 - 召回只有**纯向量内存余弦**（Int8 Base64 向量 + 内存排序）。没有 FTS、没有 `sqlite-vec`、没有 ANN、没有 rerank、没有聊天内自动注入；这些都是 P2/P3，未实现。UI 文案不得承诺关键词检索或混合检索。
 - 索引走 WorkManager 单队列按库唯一（`knowledge-index-<baseId>`），`generation = base.generation + 1`，全部条目成功后才单事务 `switchGeneration`（删旧代次 chunk + 切 generation）。旧代次在新代次提交前一直可检索，**重建失败不会丢可用索引**。目录条目只做容器不产生 chunk；单次运行最多 50 条，其余 `Result.retry()` 续跑；IO/网络错误最多重试 3 次，其它失败一律 `Result.failure()`。
 - 失败必须对用户可见：条目级失败在行副标题显示 `error_message`（触屏无 hover，不能只放 tooltip）；**库级**失败在详情页显示 `errorContainer` 横幅（原因 + 重建索引按钮）。库级横幅读的是**最近一条** `knowledge_index_run`（`listIndexRuns().firstOrNull()`），不能用 `getActiveIndexRun`——`abort()` 会把 run 标成已结束，用它会永远拿不到失败原因。
@@ -55,7 +64,7 @@
 - 本地模型下载源 = 搜索源：只有一份 `localModelPreferredSource`，「模型中心 → 发现」选定哪个源就在哪个站搜/下；不再有独立「下载源」选择器。ModelScope **有搜索接口**：`PUT https://modelscope.cn/api/v1/dolphin/models`（JSON body `PageSize/PageNumber/Name/SortBy`，`SortBy` 仅 `DownloadsCount`/`StarsCount`/`GmtModified`），模型数组在 `Data.Model.Models[]`，头像字段 `Avatar`（域名就是 `resouces.modelscope.cn`）。不要再写「ModelScope 没有搜索接口」。
 - llama.cpp 版本记录在 `ai/src/main/cpp/UPSTREAM.md`（当前 `v1.1.1` / commit `1579b025…`，经 `https://gitcode.com/gh_mirrors/ll/llama.cpp` 镜像获取；GitHub 本机不可达）。更新检测走 GitCode 镜像（`LlamaCppRelease.kt`），**超时必须短**且不能把失败显示成「已是最新」。llama.cpp 静态链接进 `libllamacpp_jni.so`，App 内**无法热更新**，UI 只能提示「需更新 App」。
 - 知识库工具与角色绑定：`LocalToolOption.KnowledgeBase`（`@SerialName("knowledge_base")`，**默认关闭**、不进 `ALL_LOCAL_TOOL_OPTIONS`）。工具页把知识库卡片归入 Code 分组并纳入该组筛选/统计；内置鹿溪固定显示开启且不可关闭。工具 `kb_search`/`kb_read`/`kb_list`（`data/ai/tools/local/KnowledgeBaseTools.kt`）**强制按 assistantId 作用域**：只能访问 `knowledge_base_assistant` 关联表里绑定的库，越权/未绑定返回可读错误（`KnowledgeBaseToolScope.kt`）。绑定在工具页（角色侧多选）与知识库侧（选角色）两个入口，共用 `KnowledgeBindingSheets.kt`。删角色时 `pruneAssistantBindings` 清孤儿绑定。
-- DB 版本 44：40→41 增加 chunk 代次索引，41→42 删除重排字段，42→43 建 knowledge_base_assistant 绑定表，43→44 保存用户手动修改会话标题的标记。迁移全部手写，Room AutoMigration 会整表重建并可能因 ON DELETE CASCADE 清空向量。
+- DB 版本 45：40→41 增加 chunk 代次索引，41→42 删除重排字段，42→43 建 knowledge_base_assistant 绑定表，43→44 保存用户手动修改会话标题的标记，44→45 新建本地 Markdown 笔记表组。迁移全部手写，Room AutoMigration 会整表重建并可能因 ON DELETE CASCADE 清空向量。
 
 ## HTML 面板与图片安全
 

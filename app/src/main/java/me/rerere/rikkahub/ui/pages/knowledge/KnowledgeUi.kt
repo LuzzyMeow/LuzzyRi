@@ -92,7 +92,7 @@ fun knowledgeBaseStatusStyle(status: String?): KnowledgeStatusStyle? = when (sta
 @StringRes
 fun knowledgeItemTypeLabelRes(type: String?): Int = when (type) {
     KnowledgeItemEntity.TYPE_FILE -> R.string.knowledge_add_tab_file
-    KnowledgeItemEntity.TYPE_NOTE -> R.string.knowledge_add_tab_note
+    KnowledgeItemEntity.TYPE_NOTE -> R.string.knowledge_type_note
     KnowledgeItemEntity.TYPE_URL -> R.string.knowledge_add_tab_link
     KnowledgeItemEntity.TYPE_DIRECTORY -> R.string.knowledge_add_tab_directory
     else -> R.string.knowledge_status_idle

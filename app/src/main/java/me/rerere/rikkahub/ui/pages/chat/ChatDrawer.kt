@@ -67,9 +67,9 @@ import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.ImageToVideo
-import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.LanguageCircle
 import me.rerere.hugeicons.stroke.LookTop
+import me.rerere.hugeicons.stroke.NotebookText
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
@@ -425,10 +425,10 @@ fun ChatDrawerContent(
                 }
 
                 DrawerAction(
-                    icon = HugeIcons.InLove,
-                    label = stringResource(R.string.favorite_page_title),
+                    icon = HugeIcons.NotebookText,
+                    label = stringResource(R.string.note_page_title),
                     onClick = {
-                        navController.navigate(Screen.Favorite)
+                        navController.navigate(Screen.NoteList)
                     },
                     modifier = Modifier.weight(1f),
                 )

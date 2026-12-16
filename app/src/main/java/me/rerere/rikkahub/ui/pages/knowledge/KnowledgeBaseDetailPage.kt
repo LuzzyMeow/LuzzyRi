@@ -281,7 +281,7 @@ fun KnowledgeBaseDetailPage(baseId: String) {
                                 when (item.type) {
                                     KnowledgeItemEntity.TYPE_DIRECTORY -> vm.enterDirectory(item)
                                     KnowledgeItemEntity.TYPE_NOTE -> navController.navigate(
-                                        Screen.KnowledgeNoteEditor(
+                                        Screen.KnowledgeNoteViewer(
                                             baseId = baseId,
                                             itemId = item.id,
                                         )
