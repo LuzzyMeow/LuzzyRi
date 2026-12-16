@@ -1,9 +1,59 @@
 package me.rerere.rikkahub.ui.pages.note
 
+import androidx.annotation.StringRes
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+
+data class NoteTemplate(
+    @StringRes val titleRes: Int,
+    @StringRes val descriptionRes: Int,
+    @StringRes val markdownRes: Int,
+)
+
+val noteTemplates: List<NoteTemplate> = listOf(
+    NoteTemplate(
+        titleRes = R.string.note_template_blank_title,
+        descriptionRes = R.string.note_template_blank_desc,
+        markdownRes = R.string.note_template_blank_markdown,
+    ),
+    NoteTemplate(
+        titleRes = R.string.note_template_daily_title,
+        descriptionRes = R.string.note_template_daily_desc,
+        markdownRes = R.string.note_template_daily_markdown,
+    ),
+    NoteTemplate(
+        titleRes = R.string.note_template_meeting_title,
+        descriptionRes = R.string.note_template_meeting_desc,
+        markdownRes = R.string.note_template_meeting_markdown,
+    ),
+    NoteTemplate(
+        titleRes = R.string.note_template_project_title,
+        descriptionRes = R.string.note_template_project_desc,
+        markdownRes = R.string.note_template_project_markdown,
+    ),
+    NoteTemplate(
+        titleRes = R.string.note_template_study_title,
+        descriptionRes = R.string.note_template_study_desc,
+        markdownRes = R.string.note_template_study_markdown,
+    ),
+)
+
+internal object NoteEditorHeadingNavigation {
+    private val pendingByNote = mutableMapOf<String, String>()
+
+    fun request(noteId: String, heading: String?) {
+        if (heading.isNullOrBlank()) {
+            pendingByNote.remove(noteId)
+        } else {
+            pendingByNote[noteId] = heading
+        }
+    }
+
+    fun consume(noteId: String): String? = pendingByNote.remove(noteId)
+}
 
 data class NoteFolderRow(
     val folder: NoteFolderEntity,

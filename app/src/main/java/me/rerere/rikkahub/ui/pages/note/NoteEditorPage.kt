@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,7 +23,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -32,6 +35,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -65,7 +69,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -81,18 +87,27 @@ import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.Eye
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderOpen
+import me.rerere.hugeicons.stroke.History
 import me.rerere.hugeicons.stroke.Link01
+import me.rerere.hugeicons.stroke.ListTree
 import me.rerere.hugeicons.stroke.Note01
+import me.rerere.hugeicons.stroke.RestoreBin
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.dao.NoteBacklinkRow
 import me.rerere.rikkahub.data.db.dao.NoteOutgoingLinkRow
+import me.rerere.rikkahub.data.db.dao.NoteSummary
 import me.rerere.rikkahub.data.db.entity.NoteAttachmentEntity
 import me.rerere.rikkahub.data.db.entity.NoteEntity
 import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
+import me.rerere.rikkahub.data.notes.NoteOutlineHeading
+import me.rerere.rikkahub.data.notes.NoteRevision
+import me.rerere.rikkahub.data.notes.NoteRevisionSummary
 import me.rerere.rikkahub.data.notes.NoteMarkdownParser
+import me.rerere.rikkahub.data.notes.buildNotePreviewSections
+import me.rerere.rikkahub.data.notes.decodeWikiPreviewDestination
+import me.rerere.rikkahub.data.notes.extractNoteOutline
 import me.rerere.rikkahub.data.repository.NoteRepository
-import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.knowledge.MarkdownEditHistory
 import me.rerere.rikkahub.ui.pages.knowledge.MarkdownToolbar
@@ -100,6 +115,8 @@ import me.rerere.rikkahub.ui.pages.knowledge.applyMarkdownAction
 import me.rerere.rikkahub.ui.pages.knowledge.applyMarkdownHeadingLevel
 import me.rerere.rikkahub.ui.pages.knowledge.markdownHeadingLevelAt
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
+import me.rerere.rikkahub.ui.components.ui.ItemAction
+import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.compose.koinInject
 import java.util.Locale
@@ -116,6 +133,12 @@ private data class PickedFileMeta(
     val mime: String?,
 )
 
+private data class RestoredRevisionUiState(
+    val note: NoteEntity,
+    val explicitTags: String,
+    val revisions: List<NoteRevisionSummary>,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteEditorPage(
@@ -126,6 +149,7 @@ fun NoteEditorPage(
     val repository: NoteRepository = koinInject()
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -133,6 +157,7 @@ fun NoteEditorPage(
     val bodyState = remember(noteId) { TextFieldState() }
     val history = remember(noteId) { MarkdownEditHistory() }
     val undoExpectations = remember(noteId) { ArrayDeque<String>() }
+    val previewListState = rememberLazyListState()
 
     var currentNoteId by rememberSaveable(noteId) { mutableStateOf(noteId) }
     var title by rememberSaveable(noteId, initialTitle) { mutableStateOf(initialTitle.orEmpty()) }
@@ -147,11 +172,23 @@ fun NoteEditorPage(
     var confirmDiscard by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
     var showMetaSheet by remember { mutableStateOf(false) }
+    var showOutlineSheet by remember { mutableStateOf(false) }
+    var showRevisionsSheet by remember { mutableStateOf(false) }
+    var pendingHeading by remember(noteId) { mutableStateOf<String?>(null) }
+    var revisionLoading by remember { mutableStateOf(false) }
+    var revisions by remember { mutableStateOf(emptyList<NoteRevisionSummary>()) }
+    var selectedRevision by remember { mutableStateOf<NoteRevision?>(null) }
+    var restoringRevision by remember { mutableStateOf(false) }
     var canUndo by remember(noteId) { mutableStateOf(false) }
     var canRedo by remember(noteId) { mutableStateOf(false) }
 
     val folders by repository.observeFolders()
         .collectAsStateWithLifecycle(initialValue = emptyList<NoteFolderEntity>())
+    val activeNotesFlow = remember(repository) {
+        repository.observeNotes(query = "", folderScope = null, tag = null, trashed = false)
+    }
+    val activeNotes by activeNotesFlow
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val folderName = selectedFolderId?.let { id -> folders.firstOrNull { it.id == id }?.name }
 
     val attachmentsFlow: Flow<List<NoteAttachmentEntity>> = remember(currentNoteId) {
@@ -175,6 +212,7 @@ fun NoteEditorPage(
 
     LaunchedEffect(noteId) {
         val id = noteId ?: return@LaunchedEffect
+        val requestedHeading = NoteEditorHeadingNavigation.consume(id)
         val note = repository.getNote(id)
         if (note == null) {
             currentNoteId = null
@@ -189,6 +227,7 @@ fun NoteEditorPage(
         selectedFolderId = note.folderId
         bodyState.setTextAndPlaceCursorAtEnd(note.markdown)
         snapshot = NoteEditorSnapshot(note.title, note.markdown, explicitTags.trim(), note.folderId)
+        pendingHeading = requestedHeading
         loaded = true
     }
 
@@ -217,15 +256,54 @@ fun NoteEditorPage(
     val currentSnapshot = NoteEditorSnapshot(title.trim(), body, tagInput.trim(), selectedFolderId)
     val dirty = loaded && snapshot != currentSnapshot
     val headingLevel = markdownHeadingLevelAt(body, bodyState.selection.start)
+    val outline = remember(body) { extractNoteOutline(body) }
+    val wikiContext = if (bodyState.selection.start == bodyState.selection.end) {
+        NoteMarkdownParser.wikiCompletionContext(body, bodyState.selection.start)
+    } else {
+        null
+    }
+    val wikiSuggestions: List<NoteSummary> = remember(wikiContext?.query, activeNotes) {
+        val query = wikiContext?.query.orEmpty().trim()
+        if (wikiContext == null) {
+            emptyList()
+        } else {
+            activeNotes
+                .filter { note -> query.isEmpty() || note.title.contains(query, ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<NoteSummary> {
+                        query.isNotEmpty() && it.title.startsWith(query, ignoreCase = true)
+                    }.thenByDescending { it.updatedAt }
+                )
+                .take(6)
+        }
+    }
     val untitledText = stringResource(R.string.note_untitled)
     val savedText = stringResource(R.string.note_saved)
-    val previewMarkdown = remember(body, attachments) {
+    val previewMarkdown = remember(body, attachments, context) {
         val byId = attachments.associateBy { it.id }
         Regex("""luzzi-note://attachment/([A-Za-z0-9-]+)""").replace(body) { match ->
             val attachment = byId[match.groupValues[1]] ?: return@replace match.value
             val file = repository.resolveAttachmentFile(attachment) ?: return@replace match.value
-            Uri.fromFile(file).toString()
+            val providerUri = runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            }.getOrNull()
+            (providerUri ?: Uri.fromFile(file)).toString()
         }
+    }
+    val previewSections = remember(previewMarkdown) {
+        buildNotePreviewSections(previewMarkdown)
+    }
+
+    LaunchedEffect(loaded, pendingHeading, outline) {
+        if (!loaded) return@LaunchedEffect
+        val expected = pendingHeading ?: return@LaunchedEffect
+        pendingHeading = null
+        val heading = outline.firstOrNull { it.title.equals(expected, ignoreCase = true) }
+            ?: return@LaunchedEffect
+        bodyState.edit {
+            selection = TextRange(heading.offset.coerceIn(0, bodyState.text.length))
+        }
+        runCatching { focusRequester.requestFocus() }
     }
 
     fun save(closeAfter: Boolean = false) {
@@ -270,6 +348,228 @@ fun NoteEditorPage(
         }
     }
 
+    fun loadRevisions() {
+        val id = currentNoteId
+        if (id == null) {
+            revisions = emptyList()
+            revisionLoading = false
+            return
+        }
+        revisionLoading = true
+        scope.launch {
+            val outcome = runCatching { repository.listNoteRevisions(id) }
+            revisionLoading = false
+            outcome.onSuccess { loadedRevisions -> revisions = loadedRevisions }
+                .onFailure {
+                    revisions = emptyList()
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_history_restore_failed)
+                    )
+                }
+        }
+    }
+
+    fun openRevision(summary: NoteRevisionSummary) {
+        val id = currentNoteId ?: return
+        revisionLoading = true
+        scope.launch {
+            val outcome = runCatching { repository.getNoteRevision(id, summary.id) }
+            revisionLoading = false
+            outcome.onSuccess { revision ->
+                if (revision != null) {
+                    selectedRevision = revision
+                    showRevisionsSheet = false
+                }
+            }.onFailure {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.note_history_restore_failed)
+                )
+            }
+        }
+    }
+
+    fun restoreRevision(revision: NoteRevision) {
+        val id = currentNoteId ?: return
+        if (restoringRevision) return
+        restoringRevision = true
+        scope.launch {
+            val outcome = runCatching {
+                val restored = repository.restoreNoteRevision(id, revision.id)
+                    ?: return@runCatching null
+                val storedTags = repository.getStoredTags(restored.id)
+                val parsedTags = NoteMarkdownParser.extractTags(
+                    restored.markdown,
+                    emptyList(),
+                ).toSet()
+                val explicitTags = storedTags
+                    .filterNot { it in parsedTags }
+                    .joinToString(", ")
+                RestoredRevisionUiState(
+                    note = restored,
+                    explicitTags = explicitTags,
+                    revisions = repository.listNoteRevisions(restored.id),
+                )
+            }
+            restoringRevision = false
+            outcome.onSuccess { restored ->
+                if (restored == null) {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_history_restore_failed)
+                    )
+                } else {
+                    val note = restored.note
+                    title = note.title
+                    tagInput = restored.explicitTags
+                    selectedFolderId = note.folderId
+                    bodyState.setTextAndPlaceCursorAtEnd(note.markdown)
+                    snapshot = NoteEditorSnapshot(
+                        title = note.title,
+                        markdown = note.markdown,
+                        tags = restored.explicitTags.trim(),
+                        folderId = note.folderId,
+                    )
+                    revisions = restored.revisions
+                    selectedRevision = null
+                    showRevisionsSheet = false
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_history_restored)
+                    )
+                }
+            }.onFailure {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.note_history_restore_failed)
+                )
+            }
+        }
+    }
+
+    fun applyWikiSuggestion(targetTitle: String) {
+        val completion = wikiContext ?: return
+        val edit = NoteMarkdownParser.completeWikiLink(body, completion, targetTitle)
+        bodyState.setTextAndPlaceCursorAtEnd(edit.text)
+        bodyState.edit {
+            selection = TextRange(edit.cursor.coerceIn(0, edit.text.length))
+        }
+        focusRequester.requestFocus()
+    }
+
+    fun selectOutlineHeading(headingIndex: Int, heading: NoteOutlineHeading) {
+        showOutlineSheet = false
+        if (previewMode) {
+            val sectionIndex = previewSections.indexOfFirst { it.headingIndex == headingIndex }
+            if (sectionIndex >= 0) {
+                scope.launch { previewListState.animateScrollToItem(sectionIndex) }
+            }
+        } else {
+            bodyState.edit {
+                selection = TextRange(heading.offset.coerceIn(0, bodyState.text.length))
+            }
+            focusRequester.requestFocus()
+        }
+    }
+
+    fun openWikiTarget(targetTitle: String, targetHeading: String?) {
+        if (targetTitle.equals(title.trim(), ignoreCase = true)) {
+            if (previewMode) {
+                val headingIndex = if (targetHeading == null) {
+                    -1
+                } else {
+                    outline.indexOfFirst { it.title.equals(targetHeading, ignoreCase = true) }
+                }
+                val sectionIndex = if (headingIndex < 0) {
+                    0
+                } else {
+                    previewSections.indexOfFirst { it.headingIndex == headingIndex }
+                }
+                if (sectionIndex >= 0) {
+                    scope.launch { previewListState.animateScrollToItem(sectionIndex) }
+                }
+            } else {
+                val heading = targetHeading?.let { expected ->
+                    outline.firstOrNull { it.title.equals(expected, ignoreCase = true) }
+                }
+                bodyState.edit {
+                    selection = TextRange((heading?.offset ?: 0).coerceIn(0, bodyState.text.length))
+                }
+                focusRequester.requestFocus()
+            }
+            return
+        }
+        scope.launch {
+            val target = repository.findActiveByTitle(targetTitle)
+            if (target != null) {
+                NoteEditorHeadingNavigation.request(target.id, targetHeading)
+                navController.navigate(Screen.NoteEditor(noteId = target.id))
+            } else {
+                navController.navigate(Screen.NoteEditor(initialTitle = targetTitle))
+            }
+        }
+    }
+
+    fun handlePreviewLink(url: String) {
+        decodeWikiPreviewDestination(url)?.let { target ->
+            openWikiTarget(target.title, target.heading)
+            return
+        }
+        if (url.startsWith("luzzi-note://note/")) {
+            val rawTarget = url.removePrefix("luzzi-note://note/")
+            val targetId = rawTarget.substringBefore('#').substringBefore('?')
+            val targetHeading = rawTarget.substringAfter('#', "")
+                .substringBefore('?')
+                .takeIf { it.isNotBlank() }
+                ?.let { Uri.decode(it) }
+            scope.launch {
+                val target = repository.getNote(targetId)
+                if (target != null && !target.isTrashed) {
+                    NoteEditorHeadingNavigation.request(target.id, targetHeading)
+                    navController.navigate(Screen.NoteEditor(noteId = target.id))
+                } else {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_link_open_failed)
+                    )
+                }
+            }
+            return
+        }
+        val parsed = Uri.parse(url)
+        if (parsed.scheme == "content" || parsed.scheme == "file") {
+            val safeUri = if (parsed.scheme == "file") {
+                val file = parsed.path?.let { path -> java.io.File(path) }
+                file?.let { localFile ->
+                    runCatching {
+                        FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            localFile,
+                        )
+                    }.getOrNull()
+                } ?: parsed
+            } else {
+                parsed
+            }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(safeUri, context.contentResolver.getType(safeUri) ?: "*/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(intent) }.isFailure) {
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_link_open_failed)
+                    )
+                }
+            }
+            return
+        }
+        if (runCatching { uriHandler.openUri(url) }.isFailure) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.note_link_open_failed)
+                )
+            }
+        }
+    }
+
     fun handleBack() {
         if (dirty) {
             confirmDiscard = true
@@ -311,12 +611,28 @@ fun NoteEditorPage(
                             contentDescription = stringResource(R.string.note_preview_toggle),
                         )
                     }
-                    IconButton(onClick = { showMetaSheet = true }) {
-                        Icon(
-                            imageVector = HugeIcons.Link01,
-                            contentDescription = stringResource(R.string.note_links_and_attachments),
+                    ItemActionMenu(
+                        actions = listOf(
+                            ItemAction(
+                                text = stringResource(R.string.note_outline_action),
+                                icon = HugeIcons.ListTree,
+                                onClick = { showOutlineSheet = true },
+                            ),
+                            ItemAction(
+                                text = stringResource(R.string.note_history_action),
+                                icon = HugeIcons.History,
+                                onClick = {
+                                    showRevisionsSheet = true
+                                    loadRevisions()
+                                },
+                            ),
+                            ItemAction(
+                                text = stringResource(R.string.note_links_and_attachments),
+                                icon = HugeIcons.Link01,
+                                onClick = { showMetaSheet = true },
+                            ),
                         )
-                    }
+                    )
                     TextButton(
                         enabled = loaded && !saving && (dirty || currentNoteId == null),
                         onClick = { save() },
@@ -398,22 +714,28 @@ fun NoteEditorPage(
             )
 
             if (previewMode) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                ) {
-                    if (body.isBlank()) {
+                if (body.isBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                    ) {
                         Text(
                             text = stringResource(R.string.note_preview_empty),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    } else {
-                        MarkdownBlock(content = previewMarkdown, modifier = Modifier.fillMaxWidth())
                     }
+                } else {
+                    NotePreviewList(
+                        sections = previewSections,
+                        listState = previewListState,
+                        onLinkClick = { url -> handlePreviewLink(url) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
                 }
             } else {
                 NoteMarkdownEditArea(
@@ -423,6 +745,12 @@ fun NoteEditorPage(
                         .weight(1f)
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 )
+                if (wikiContext != null) {
+                    NoteWikiSuggestionStrip(
+                        suggestions = wikiSuggestions,
+                        onSelect = { target -> applyWikiSuggestion(target.title) },
+                    )
+                }
                 MarkdownToolbar(
                     canUndo = canUndo,
                     canRedo = canRedo,
@@ -493,6 +821,35 @@ fun NoteEditorPage(
         )
     }
 
+    if (showOutlineSheet) {
+        NoteOutlineSheet(
+            outline = outline,
+            onDismiss = { showOutlineSheet = false },
+            onSelect = { headingIndex, heading -> selectOutlineHeading(headingIndex, heading) },
+        )
+    }
+
+    if (showRevisionsSheet) {
+        NoteRevisionsSheet(
+            revisions = revisions,
+            loading = revisionLoading,
+            onDismiss = { showRevisionsSheet = false },
+            onSelect = { summary -> openRevision(summary) },
+        )
+    }
+
+    selectedRevision?.let { revision ->
+        NoteRevisionDetailDialog(
+            revision = revision,
+            restoring = restoringRevision,
+            onDismiss = {
+                selectedRevision = null
+                showRevisionsSheet = true
+            },
+            onRestore = { restoreRevision(revision) },
+        )
+    }
+
     RikkaConfirmDialog(
         show = confirmDiscard,
         title = stringResource(R.string.note_discard_title),
@@ -506,6 +863,343 @@ fun NoteEditorPage(
     ) {
         Text(stringResource(R.string.note_discard_title))
     }
+}
+
+@Composable
+private fun NoteWikiSuggestionStrip(
+    suggestions: List<NoteSummary>,
+    onSelect: (NoteSummary) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            Text(
+                text = stringResource(R.string.note_wiki_suggestions_title),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+            )
+            if (suggestions.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.note_wiki_suggestions_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 148.dp)) {
+                    items(suggestions, key = { it.id }) { suggestion ->
+                        Surface(
+                            onClick = { onSelect(suggestion) },
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HugeIcons.Note01,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "[[${suggestion.title}]]",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (suggestion.excerpt.isNotBlank()) {
+                                        Text(
+                                            text = suggestion.excerpt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoteOutlineSheet(
+    outline: List<NoteOutlineHeading>,
+    onDismiss: () -> Unit,
+    onSelect: (Int, NoteOutlineHeading) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.note_outline_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            if (outline.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.note_outline_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    itemsIndexed(
+                        items = outline,
+                        key = { index, heading -> "${heading.offset}-$index" },
+                    ) { index, heading ->
+                        Surface(
+                            onClick = { onSelect(index, heading) },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    start = (8 + (heading.level - 1).coerceAtLeast(0) * 14).dp,
+                                    end = 12.dp,
+                                    top = 10.dp,
+                                    bottom = 10.dp,
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "H${heading.level}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.width(24.dp),
+                                )
+                                Text(
+                                    text = heading.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoteRevisionsSheet(
+    revisions: List<NoteRevisionSummary>,
+    loading: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (NoteRevisionSummary) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.note_history_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            when {
+                loading -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                }
+
+                revisions.isEmpty() -> Text(
+                    text = stringResource(R.string.note_history_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+
+                else -> LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 500.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(revisions, key = { it.id }) { revision ->
+                        Surface(
+                            onClick = { onSelect(revision) },
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = revision.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = formatNoteTime(revision.savedAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (revision.excerpt.isNotBlank()) {
+                                    Text(
+                                        text = revision.excerpt,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.note_history_chars,
+                                            revision.charCount,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = formatNoteFileSize(revision.sizeBytes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteRevisionDetailDialog(
+    revision: NoteRevision,
+    restoring: Boolean,
+    onDismiss: () -> Unit,
+    onRestore: () -> Unit,
+) {
+    val emptyPreviewText = stringResource(R.string.note_preview_empty)
+    AlertDialog(
+        onDismissRequest = { if (!restoring) onDismiss() },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = revision.title,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = formatNoteTime(revision.savedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.note_history_detail_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = revision.markdown.ifBlank {
+                                emptyPreviewText
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetbrainsMono,
+                            ),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !restoring,
+                onClick = onRestore,
+            ) {
+                Icon(
+                    imageVector = HugeIcons.RestoreBin,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.note_history_restore))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !restoring,
+                onClick = onDismiss,
+            ) {
+                Text(stringResource(R.string.note_history_close))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

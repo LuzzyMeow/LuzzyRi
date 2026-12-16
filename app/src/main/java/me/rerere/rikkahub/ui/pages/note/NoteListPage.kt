@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.note
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +26,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -44,22 +48,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArchiveRestore
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.FileDownload
+import me.rerere.hugeicons.stroke.FileUpload
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderAdd
+import me.rerere.hugeicons.stroke.FolderImport
 import me.rerere.hugeicons.stroke.FolderOpen
+import me.rerere.hugeicons.stroke.LayoutTemplate
 import me.rerere.hugeicons.stroke.Note01
 import me.rerere.hugeicons.stroke.NoteEdit
 import me.rerere.hugeicons.stroke.Pin
@@ -71,6 +84,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.dao.NoteSummary
 import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
+import me.rerere.rikkahub.data.notes.NoteSafTransfer
 import me.rerere.rikkahub.data.repository.NoteRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ItemAction
@@ -79,12 +93,15 @@ import me.rerere.rikkahub.ui.components.ui.SwipeToDelete
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.compose.koinInject
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteListPage() {
     val repository: NoteRepository = koinInject()
     val navController = LocalNavController.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -105,6 +122,9 @@ fun NoteListPage() {
     var confirmEmptyTrash by remember { mutableStateOf(false) }
     var foldersHydrated by remember { mutableStateOf(false) }
     var tagsHydrated by remember { mutableStateOf(false) }
+    var showTemplateSheet by remember { mutableStateOf(false) }
+    var showTransferSheet by remember { mutableStateOf(false) }
+    var transferBusy by remember { mutableStateOf(false) }
 
     val folders by repository.observeFolders().collectAsStateWithLifecycle(initialValue = emptyList())
     val tags by repository.observeTags().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -148,6 +168,128 @@ fun NoteListPage() {
     val noteTrashedText = stringResource(R.string.note_trashed)
     val undoText = stringResource(R.string.history_page_undo)
 
+    fun importResultMessage(notes: Int, folders: Int, attachments: Int): String {
+        return context.getString(
+            R.string.note_backup_import_success,
+            notes,
+            folders,
+            attachments,
+        )
+    }
+
+    fun exportResultMessage(notes: Int, folders: Int, attachments: Int): String {
+        return context.getString(
+            R.string.note_backup_export_success,
+            notes,
+            folders,
+            attachments,
+        )
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                transferBusy = true
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        NoteSafTransfer.exportBackup(context, uri, repository)
+                    }
+                }
+                transferBusy = false
+                outcome.onSuccess { stats ->
+                    snackbarHostState.showSnackbar(
+                        exportResultMessage(stats.notes, stats.folders, stats.attachments)
+                    )
+                }.onFailure { error ->
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_backup_export_failed, error.message.orEmpty())
+                    )
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                transferBusy = true
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        NoteSafTransfer.importBackup(context, uri, repository)
+                    }
+                }
+                transferBusy = false
+                outcome.onSuccess { stats ->
+                    snackbarHostState.showSnackbar(
+                        importResultMessage(stats.notes, stats.folders, stats.attachments)
+                    )
+                }.onFailure { error ->
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_backup_import_failed, error.message.orEmpty())
+                    )
+                }
+            }
+        }
+    }
+
+    val importFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val targetFolder = folderScope?.takeIf { it.isNotEmpty() }
+            scope.launch {
+                transferBusy = true
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tree = NoteSafTransfer.readDocuments(context, uris)
+                        repository.importMarkdownTree(tree, targetFolder)
+                    }
+                }
+                transferBusy = false
+                outcome.onSuccess { stats ->
+                    snackbarHostState.showSnackbar(
+                        importResultMessage(stats.notes, stats.folders, stats.attachments)
+                    )
+                }.onFailure { error ->
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_backup_import_failed, error.message.orEmpty())
+                    )
+                }
+            }
+        }
+    }
+
+    val importFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            val targetFolder = folderScope?.takeIf { it.isNotEmpty() }
+            scope.launch {
+                transferBusy = true
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val tree = NoteSafTransfer.readDocumentTree(context, uri)
+                        repository.importMarkdownTree(tree, targetFolder)
+                    }
+                }
+                transferBusy = false
+                outcome.onSuccess { stats ->
+                    snackbarHostState.showSnackbar(
+                        importResultMessage(stats.notes, stats.folders, stats.attachments)
+                    )
+                }.onFailure { error ->
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.note_backup_import_failed, error.message.orEmpty())
+                    )
+                }
+            }
+        }
+    }
+
     fun trashWithUndo(note: NoteSummary) {
         scope.launch {
             repository.trashNote(note.id)
@@ -175,6 +317,15 @@ fun NoteListPage() {
                 navigationIcon = { BackButton() },
                 actions = {
                     if (!trashMode) {
+                        IconButton(
+                            enabled = !transferBusy,
+                            onClick = { showTransferSheet = true },
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArchiveRestore,
+                                contentDescription = stringResource(R.string.note_transfer_action),
+                            )
+                        }
                         IconButton(onClick = { showFolderTree = !showFolderTree }) {
                             Icon(
                                 imageVector = HugeIcons.FolderOpen,
@@ -203,10 +354,7 @@ fun NoteListPage() {
         },
         floatingActionButton = {
             if (!trashMode) {
-                FloatingActionButton(onClick = {
-                    val targetFolder = folderScope?.takeIf { it.isNotEmpty() }
-                    navController.navigate(Screen.NoteEditor(folderId = targetFolder))
-                }) {
+                FloatingActionButton(onClick = { showTemplateSheet = true }) {
                     Icon(
                         imageVector = HugeIcons.Add01,
                         contentDescription = stringResource(R.string.note_new),
@@ -223,6 +371,9 @@ fun NoteListPage() {
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            if (transferBusy) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -330,7 +481,7 @@ fun NoteListPage() {
                         text = stringResource(
                             when {
                                 query.isNotBlank() -> R.string.note_empty_search
-                                trashMode -> R.string.note_empty_trash
+                                trashMode -> R.string.note_trash_empty
                                 else -> R.string.note_empty_list
                             }
                         ),
@@ -483,6 +634,201 @@ fun NoteListPage() {
         onDismiss = { confirmEmptyTrash = false },
     ) {
         Text(stringResource(R.string.note_empty_trash_confirm_desc))
+    }
+
+    if (showTemplateSheet) {
+        NoteTemplateSheet(
+            onDismiss = { showTemplateSheet = false },
+            onSelect = { template ->
+                showTemplateSheet = false
+                val targetFolder = folderScope?.takeIf { it.isNotEmpty() }
+                val templateTitle = context.getString(template.titleRes)
+                val templateMarkdown = context.getString(template.markdownRes)
+                if (templateMarkdown.isBlank()) {
+                    navController.navigate(Screen.NoteEditor(folderId = targetFolder))
+                } else {
+                    scope.launch {
+                        runCatching {
+                            repository.createNote(
+                                folderId = targetFolder,
+                                title = templateTitle,
+                                markdown = templateMarkdown,
+                            )
+                        }.onSuccess { id ->
+                            navController.navigate(Screen.NoteEditor(noteId = id))
+                        }.onFailure { error ->
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.note_save_failed, error.message.orEmpty())
+                            )
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    if (showTransferSheet) {
+        NoteTransferSheet(
+            onDismiss = { showTransferSheet = false },
+            onExportBackup = {
+                showTransferSheet = false
+                val stamp = LocalDateTime.now().format(
+                    DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
+                )
+                exportBackupLauncher.launch("luzzi-notes-$stamp.zip")
+            },
+            onImportBackup = {
+                showTransferSheet = false
+                importBackupLauncher.launch(
+                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                )
+            },
+            onImportFiles = {
+                showTransferSheet = false
+                importFilesLauncher.launch(arrayOf("*/*"))
+            },
+            onImportFolder = {
+                showTransferSheet = false
+                importFolderLauncher.launch(null)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoteTemplateSheet(
+    onDismiss: () -> Unit,
+    onSelect: (NoteTemplate) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.note_templates_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(noteTemplates, key = { it.titleRes }) { template ->
+                    NoteSheetActionRow(
+                        icon = HugeIcons.LayoutTemplate,
+                        title = stringResource(template.titleRes),
+                        description = stringResource(template.descriptionRes),
+                        onClick = { onSelect(template) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoteTransferSheet(
+    onDismiss: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+    onImportFiles: () -> Unit,
+    onImportFolder: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 20.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.note_transfer_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    NoteSheetActionRow(
+                        icon = HugeIcons.FileDownload,
+                        title = stringResource(R.string.note_backup_export),
+                        description = stringResource(R.string.note_backup_export_desc),
+                        onClick = onExportBackup,
+                    )
+                }
+                item {
+                    NoteSheetActionRow(
+                        icon = HugeIcons.ArchiveRestore,
+                        title = stringResource(R.string.note_backup_import),
+                        description = stringResource(R.string.note_backup_import_desc),
+                        onClick = onImportBackup,
+                    )
+                }
+                item {
+                    NoteSheetActionRow(
+                        icon = HugeIcons.FileUpload,
+                        title = stringResource(R.string.note_backup_import_files),
+                        description = stringResource(R.string.note_backup_import_files_desc),
+                        onClick = onImportFiles,
+                    )
+                }
+                item {
+                    NoteSheetActionRow(
+                        icon = HugeIcons.FolderImport,
+                        title = stringResource(R.string.note_backup_import_folder),
+                        description = stringResource(R.string.note_backup_import_folder_desc),
+                        onClick = onImportFolder,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteSheetActionRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

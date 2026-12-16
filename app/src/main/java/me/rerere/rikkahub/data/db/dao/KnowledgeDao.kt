@@ -202,6 +202,14 @@ interface KnowledgeItemDao {
     @Query("DELETE FROM knowledge_item WHERE id = :id")
     suspend fun delete(id: String)
 
+    @Query("""
+        DELETE FROM knowledge_item
+        WHERE id = :itemId AND base_id = :baseId AND type != :directoryType
+          AND EXISTS (SELECT 1 FROM knowledge_base_assistant
+                      WHERE base_id = :baseId AND assistant_id = :assistantId)
+    """)
+    suspend fun deleteBoundItem(itemId: String, baseId: String, assistantId: String, directoryType: String): Int
+
     @Query("DELETE FROM knowledge_item WHERE id IN (:ids)")
     suspend fun deleteAll(ids: List<String>)
 

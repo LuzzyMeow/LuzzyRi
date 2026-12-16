@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Job
@@ -196,6 +197,9 @@ fun RichTextContent(
             }
         }
     }
+    val markdownStyle = LocalTextStyle.current.let { style ->
+        if (fillMaxWidth) style else style.copy(textAlign = TextAlign.Start)
+    }
     Column(modifier = if (fillMaxWidth) modifier.fillMaxWidth() else modifier) {
         segments.forEach { segment ->
             when {
@@ -209,6 +213,7 @@ fun RichTextContent(
                 )
                 !segment.markdown.isNullOrBlank() -> MarkdownBlock(
                     content = segment.markdown,
+                    style = markdownStyle,
                     streaming = streaming,
                     onClickCitation = onClickCitation,
                     onClickMemory = onClickMemory,

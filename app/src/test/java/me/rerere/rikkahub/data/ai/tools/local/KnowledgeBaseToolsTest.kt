@@ -97,6 +97,7 @@ class KnowledgeBaseToolsTest {
         val addedNoteBases = mutableListOf<String>()
         val editedNoteIds = mutableListOf<String>()
         val rebuildRequests = mutableListOf<Pair<String, String?>>()
+        val deletedItems = mutableListOf<Pair<String, String>>()
 
         override suspend fun accessibleBases(): List<KnowledgeBaseEntity> = bases
 
@@ -133,6 +134,10 @@ class KnowledgeBaseToolsTest {
             rebuildRequests += base.id to null
         }
 
+        override suspend fun deleteItem(base: KnowledgeBaseEntity, itemId: String) {
+            deletedItems += base.id to itemId
+        }
+
         override suspend fun rebuildItem(base: KnowledgeBaseEntity, itemId: String) {
             rebuildRequests += base.id to itemId
         }
@@ -146,6 +151,22 @@ class KnowledgeBaseToolsTest {
 
     private fun tool(scope: KnowledgeBaseScope, name: String): Tool =
         buildKnowledgeBaseTools(scope).single { it.name == name }
+
+    @Test
+    fun `deletion needs approval and still checks the current binding on execution`() = runBlocking {
+        val boundBases = mutableListOf(base("qa-library", "Fictional library"))
+        val scope = FakeScope(boundBases)
+        val delete = tool(scope, KnowledgeToolNames.DELETE_ITEM)
+        val args = buildJsonObject {
+            put("base_id", "qa-library")
+            put("item_id", "qa-item")
+        }
+        assertTrue(delete.needsApproval(args))
+        assertEquals("deleted", delete.call(args)["status"]?.jsonPrimitive?.content)
+        boundBases.clear()
+        assertNotNull(delete.call(args)["error"])
+        assertEquals(listOf("qa-library" to "qa-item"), scope.deletedItems)
+    }
 
     // ---- 注册与参数 ----
 

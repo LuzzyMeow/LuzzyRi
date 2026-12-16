@@ -555,6 +555,9 @@ private class FakeIndexerBaseDao : KnowledgeBaseDao {
 }
 
 private class FakeIndexerItemDao : KnowledgeItemDao {
+    override suspend fun deleteBoundItem(itemId: String, baseId: String, assistantId: String, directoryType: String): Int =
+        error("Unexpected role-scoped delete in this test")
+
     val rows = MutableStateFlow<List<KnowledgeItemEntity>>(emptyList())
 
     /** 每次 `updateItem`（= `upsert`）之后的快照，用来断言状态序列。 */

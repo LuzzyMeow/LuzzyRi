@@ -957,6 +957,9 @@ private class FakeKnowledgeItemDao : KnowledgeItemDao {
 
     override suspend fun delete(id: String) = FakeKnowledgeStore.deleteItems(setOf(id))
 
+    override suspend fun deleteBoundItem(itemId: String, baseId: String, assistantId: String, directoryType: String): Int =
+        error("Unexpected role-scoped delete in this test")
+
     override suspend fun deleteAll(ids: List<String>) = FakeKnowledgeStore.deleteItems(ids.toSet())
 
     override suspend fun deleteChildren(baseId: String, parentId: String) {

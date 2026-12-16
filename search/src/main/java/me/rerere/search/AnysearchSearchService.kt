@@ -20,6 +20,7 @@ import me.rerere.search.SearchResult.SearchResultItem
 import me.rerere.search.SearchService.Companion.httpClient
 import me.rerere.search.SearchService.Companion.json
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
@@ -138,22 +139,27 @@ object AnysearchSearchService : SearchService<SearchServiceOptions.AnysearchOpti
      */
     suspend fun checkApiKey(
         serviceOptions: SearchServiceOptions.AnysearchOptions,
+    ): AnysearchKeyCheckResult = checkApiKey(serviceOptions, httpClient)
+
+    internal suspend fun checkApiKey(
+        serviceOptions: SearchServiceOptions.AnysearchOptions,
+        client: OkHttpClient,
     ): AnysearchKeyCheckResult = withContext(Dispatchers.IO) {
         val apiKey = normalizeApiKey(serviceOptions.apiKey)
         if (apiKey.isEmpty()) {
             return@withContext AnysearchKeyCheckResult.Failure(AnysearchKeyCheckIssue.MISSING_KEY)
         }
-        val request = Request.Builder()
-            .url("$BASE_URL$KEY_CHECK_PATH")
-            .get()
-            .applyAnysearchHeaders(apiKey)
-            .build()
-        val probeClient = httpClient.newBuilder()
-            .retryOnConnectionFailure(false)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
         try {
+            val request = Request.Builder()
+                .url("$BASE_URL$KEY_CHECK_PATH")
+                .get()
+                .applyAnysearchHeaders(apiKey)
+                .build()
+            val probeClient = client.newBuilder()
+                .retryOnConnectionFailure(false)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
             probeClient.newCall(request).await().use { response ->
                 if (!response.isSuccessful) {
                     return@use AnysearchKeyCheckResult.Failure(

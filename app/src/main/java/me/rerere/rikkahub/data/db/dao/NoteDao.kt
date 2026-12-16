@@ -265,4 +265,24 @@ interface NoteDao {
         if (links.isNotEmpty()) insertLinks(links)
         resolveDanglingLinks(note.title, note.id)
     }
+
+    /**
+     * Commits a portable note import in one transaction. Imported rows always use fresh IDs, so
+     * this never overwrites an existing note or folder.
+     */
+    @Transaction
+    suspend fun importNotesPackage(
+        folders: List<NoteFolderEntity>,
+        notes: List<NoteEntity>,
+        tags: List<NoteTagEntity>,
+        links: List<NoteLinkEntity>,
+        attachments: List<NoteAttachmentEntity>,
+    ) {
+        folders.forEach { upsertFolder(it) }
+        notes.forEach { upsertNote(it) }
+        if (tags.isNotEmpty()) insertTags(tags)
+        if (links.isNotEmpty()) insertLinks(links)
+        notes.forEach { resolveDanglingLinks(it.title, it.id) }
+        attachments.forEach { upsertAttachment(it) }
+    }
 }

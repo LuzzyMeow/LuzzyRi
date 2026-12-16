@@ -487,6 +487,9 @@ class KnowledgeRecallTesterTest {
     }
 
     private class FakeItemDao : KnowledgeItemDao {
+        override suspend fun deleteBoundItem(itemId: String, baseId: String, assistantId: String, directoryType: String): Int =
+            error("Unexpected role-scoped delete in this test")
+
         val rows = MutableStateFlow<List<KnowledgeItemEntity>>(emptyList())
 
         override fun listRootFlow(baseId: String): Flow<List<KnowledgeItemEntity>> =

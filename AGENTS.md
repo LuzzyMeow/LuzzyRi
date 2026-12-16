@@ -4,7 +4,7 @@
 
 ## 项目与构建
 
-- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.2 / 139`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
+- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.3 / 140`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
 - 只构建 `:app:assembleGithubDebug`；禁止 release/AAB。环境：JDK `D:\.Luzzy\Tool\Java\jdk-21`、SDK `D:\.Luzzy\Tool\Android\Sdk`、Gradle home `D:\.Luzzy\Tool\Gradle`，`local.properties` 的 sdk.dir 指向 SDK 且不提交。首次构建缺 `web-ui/node_modules` 时在 `web-ui` 执行 `pnpm install --frozen-lockfile`。
 - 构建命令（在本目录）：
   ```powershell
@@ -12,14 +12,14 @@
   $env:GRADLE_USER_HOME = 'D:\.Luzzy\Tool\Gradle'
   .\gradlew.bat :app:assembleGithubDebug --no-daemon --no-configuration-cache
   ```
-- 产物仅留 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。只有用户明确确认最终交付才可复制 APK 到桌面；安装/设备操作必须遵守根 AGENTS 授权。递增版本后必须禁用 configuration cache 重建，并用 `aapt2 dump badging`核对 APK 版本。 debug 构建也不得包含隐藏调试页/入口或测试专用界面。
+- 产物仅留 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。获用户明确交付授权后，桌面和 GitHub Release 的 APK 统一命名为 LuzzyRi-<versionName>.apk；安装/设备操作必须遵守根 AGENTS 授权。递增版本后必须禁用 configuration cache 重建，并用 `aapt2 dump badging`核对 APK 版本。 debug 构建也不得包含隐藏调试页/入口或测试专用界面。
 - 不提交 APK、`build/`、`.gradle/`、`.kotlin/`、`local.properties`、`web-ui/node_modules/`、`web-ui/build/`、生成静态资源或本地密钥。`app/google-services.json` 是非机密 Firebase 占位配置，禁止替换/提交真实凭据。`documents/rikkahub/` 为忽略的只读上游克隆，不在其中开发。
 - 设备验收仅默认使用 `medium_phone` Android 35 x86_64（`emulator-5554`）；先 `adb devices -l` 确认 `device`。手机不得作为默认设备，真机需当轮明确授权。禁止对 Pico/VR 设备执行任何 ADB 命令（含 `PA921BMGL3190210G`）。覆盖安装用 `adb install -r` 保留数据；需动数据先确认备份。设备不可用或未运行的检查标 `NOT_RUN`，编译通过不等于设备验证。
 
 ## 当前体验与数据不变量
 
 - LuzzyRi 启动窗口使用默认主题的暖灰/深灰底色，避免 Compose 开屏前闪过系统紫色背景。开屏必须先单独完成约 1.65 秒的品牌动画，再组合完整应用路由，首页首帧绘制后才用 420 毫秒中心扩散退场；旋转屏幕或恢复已保存 Activity 时不重复播放。
-- 当前交付 `1.2.2 / 139`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天抽屉不显示角色记忆行，聊天菜单不显示 `Memory · N`；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
+- 当前交付 `1.2.3 / 140`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
 - 流光吐字只保留「柔和」一种样式，用户不可调；设置页只留启用开关，不出现预设选择或样式调节组件。`LuminaStreamingPreset.fromKey()` 对历史值（`soft`/`flow`/`vivid`/null/未知）一律回退 `SOFT`，不得因旧设置崩溃或产生空样式。吐字是同步匀速推进（30 字/秒），积压超过 800ms 对应字数（24 字）时直接对齐末尾；不存在异步追赶队列。
 - 内置鹿溪固定绑定「鹿溪的工作区」，用户不可改绑也不可解绑：聊天页「+」面板与角色设置页只显示工作区名称与锁定标记，点按不弹选择面板。`SettingsNormalization.withBuiltInDefaults` 对内置助手总是写回 `DefaultAssistant.workspaceUuid`（不依赖 `assetsReady`）；会话快照里的旧 `null` 由 `Assistant.effectiveWorkspaceId()` 兜回默认工作区。非内置助手不受影响。
 - 本地模型作者头像必须走镜像：HF 头像接口返回的 `avatarUrl` 一律指向 `cdn-avatars.huggingface.co`，该主机国内不可达；`RemoteModelCatalog.expandAvatarCandidates()` 把同路径改写到 `cdn-avatars.hf-mirror.com` 并排在其前，原 URL 仅作兜底。头像解析命中首个可用接口即停止（`hf-mirror` 三个接口排在 `huggingface.co` 之前），不得为装饰信息等待 20 秒连接超时。
@@ -50,7 +50,7 @@
 ## 知识库（P1）
 
 - 知识库是独立链路，**不复用也不改写** NORMAL/RP 记忆：KnowledgeEntities.kt 有 9 张 knowledge 表，AppDatabase v45。路径位于 data/repository/KnowledgeRepository.kt、data/knowledge/、ui/pages/knowledge/ 和 ui/components/knowledge/。
-- 召回只有**纯向量内存余弦**（Int8 Base64 向量 + 内存排序）。没有 FTS、没有 `sqlite-vec`、没有 ANN、没有 rerank、没有聊天内自动注入；这些都是 P2/P3，未实现。UI 文案不得承诺关键词检索或混合检索。
+- 知识库使用 Int8 向量的内存余弦检索，按库配置 Top K 与分数阈值。设置页只提供已实现的检索选项，供应商模型类型固定为聊天、图像和嵌入。
 - 索引走 WorkManager 单队列按库唯一（`knowledge-index-<baseId>`），`generation = base.generation + 1`，全部条目成功后才单事务 `switchGeneration`（删旧代次 chunk + 切 generation）。旧代次在新代次提交前一直可检索，**重建失败不会丢可用索引**。目录条目只做容器不产生 chunk；单次运行最多 50 条，其余 `Result.retry()` 续跑；IO/网络错误最多重试 3 次，其它失败一律 `Result.failure()`。
 - 失败必须对用户可见：条目级失败在行副标题显示 `error_message`（触屏无 hover，不能只放 tooltip）；**库级**失败在详情页显示 `errorContainer` 横幅（原因 + 重建索引按钮）。库级横幅读的是**最近一条** `knowledge_index_run`（`listIndexRuns().firstOrNull()`），不能用 `getActiveIndexRun`——`abort()` 会把 run 标成已结束，用它会永远拿不到失败原因。
 - 召回测试在无嵌入模型时只显示提示条并置灰「测试」，**不得**显示「阈值以上没有命中」：那会把「没配模型」误报成「阈值太高」。历史查询 chip 与按钮走同一个守卫。
@@ -63,7 +63,7 @@
 - 本地模型设置：`Model.localSampling: LocalSamplingSettings`（temperature/topP/topK/repeatPenalty/maxTokens，可空；默认 null 不改旧行为）→ `LocalModelProvider.streamText` 优先级「模型级 > 请求级 > 内置默认」→ `LlamaCppRequest.repeatPenalty` → JNI → `llama_inference.cpp`（`repeatPenalty != 1.0` 才插入 `llama_sampler_init_penalties`）。采样参数在本地模型详情面板（`LocalModelSamplingSection`）编辑，不经过供应商页（LOCAL_LLAMA_CPP 会被 provider 页直接 popBackStack）。
 - 本地模型下载源 = 搜索源：只有一份 `localModelPreferredSource`，「模型中心 → 发现」选定哪个源就在哪个站搜/下；不再有独立「下载源」选择器。ModelScope **有搜索接口**：`PUT https://modelscope.cn/api/v1/dolphin/models`（JSON body `PageSize/PageNumber/Name/SortBy`，`SortBy` 仅 `DownloadsCount`/`StarsCount`/`GmtModified`），模型数组在 `Data.Model.Models[]`，头像字段 `Avatar`（域名就是 `resouces.modelscope.cn`）。不要再写「ModelScope 没有搜索接口」。
 - llama.cpp 版本记录在 `ai/src/main/cpp/UPSTREAM.md`（当前 `v1.1.1` / commit `1579b025…`，经 `https://gitcode.com/gh_mirrors/ll/llama.cpp` 镜像获取；GitHub 本机不可达）。更新检测走 GitCode 镜像（`LlamaCppRelease.kt`），**超时必须短**且不能把失败显示成「已是最新」。llama.cpp 静态链接进 `libllamacpp_jni.so`，App 内**无法热更新**，UI 只能提示「需更新 App」。
-- 知识库工具与角色绑定：`LocalToolOption.KnowledgeBase`（`@SerialName("knowledge_base")`，**默认关闭**、不进 `ALL_LOCAL_TOOL_OPTIONS`）。工具页把知识库卡片归入 Code 分组并纳入该组筛选/统计；内置鹿溪固定显示开启且不可关闭。工具 `kb_search`/`kb_read`/`kb_list`（`data/ai/tools/local/KnowledgeBaseTools.kt`）**强制按 assistantId 作用域**：只能访问 `knowledge_base_assistant` 关联表里绑定的库，越权/未绑定返回可读错误（`KnowledgeBaseToolScope.kt`）。绑定在工具页（角色侧多选）与知识库侧（选角色）两个入口，共用 `KnowledgeBindingSheets.kt`。删角色时 `pruneAssistantBindings` 清孤儿绑定。
+- 知识库工具与角色绑定由 Code 分组的 knowledge_base 控制，鹿溪固定开启，其他角色按开关设置。只有已绑定库才注册工具，调用时按角色 ID 重新校验绑定及所属库。支持 kb_list、kb_read、kb_search、kb_recall_test、kb_note_add、kb_note_edit、kb_item_delete、kb_rebuild。删除仅限单个非目录条目，重建可指定单个条目。角色侧和知识库侧共用绑定表，删角色时清理孤儿绑定。
 - DB 版本 45：40→41 增加 chunk 代次索引，41→42 删除重排字段，42→43 建 knowledge_base_assistant 绑定表，43→44 保存用户手动修改会话标题的标记，44→45 新建本地 Markdown 笔记表组。迁移全部手写，Room AutoMigration 会整表重建并可能因 ON DELETE CASCADE 清空向量。
 
 ## HTML 面板与图片安全

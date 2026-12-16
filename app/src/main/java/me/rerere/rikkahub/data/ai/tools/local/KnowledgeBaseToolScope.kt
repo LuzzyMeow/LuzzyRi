@@ -107,7 +107,9 @@ class KnowledgeBaseToolScope(
         require(item.type != KnowledgeItemEntity.TYPE_DIRECTORY) {
             "Directories cannot be deleted with this tool"
         }
-        repository.deleteItem(itemId)
+        check(repository.deleteBoundItem(itemId, base.id, assistantId)) {
+            "The item or its character binding is no longer available"
+        }
     }
 
     override suspend fun rebuildLibrary(base: KnowledgeBaseEntity) {

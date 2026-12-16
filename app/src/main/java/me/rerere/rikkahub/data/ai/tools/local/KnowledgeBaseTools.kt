@@ -548,7 +548,8 @@ private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
 
 private fun buildKbDeleteItemTool(scope: KnowledgeBaseScope): Tool = Tool(
     name = KnowledgeToolNames.DELETE_ITEM,
-    description = "Delete one non-directory item from a library bound to this character. This permanently removes the item's source, indexed chunks, and vectors. It cannot delete a library or directory.",
+    description = "Request user approval to remove one non-directory item and its indexed data from a library bound to this character. A notebook note imported into the library remains in the notebook.",
+    needsApproval = { true },
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
