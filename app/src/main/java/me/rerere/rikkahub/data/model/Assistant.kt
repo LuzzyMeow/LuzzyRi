@@ -75,7 +75,7 @@ data class Assistant(
 /** 固定工具也在运行入口应用，覆盖导入与资源尚未初始化时的设置。 */
 val Assistant.effectiveLocalTools: List<LocalToolOption>
     get() = if (id == DefaultAssistant.id) {
-        (localTools + LocalToolOption.BilibiliVideo).distinct()
+        (localTools + LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase).distinct()
     } else {
         localTools
     }

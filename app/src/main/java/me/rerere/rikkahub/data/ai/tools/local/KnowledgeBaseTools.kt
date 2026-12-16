@@ -14,7 +14,7 @@ import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeNoteEntity
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallHit
 
-/** `knowledge_base` 工具的入口。三个工具名集中在这里，UI 与测试都用同一份常量。 */
+/** 知识库工具名称，供注册和 UI 共用。 */
 object KnowledgeToolNames {
     const val SEARCH = "kb_search"
     const val RECALL_TEST = "kb_recall_test"
@@ -22,9 +22,10 @@ object KnowledgeToolNames {
     const val LIST = "kb_list"
     const val ADD_NOTE = "kb_note_add"
     const val EDIT_NOTE = "kb_note_edit"
+    const val DELETE_ITEM = "kb_item_delete"
     const val REBUILD = "kb_rebuild"
 
-    val ALL = setOf(SEARCH, RECALL_TEST, READ, LIST, ADD_NOTE, EDIT_NOTE, REBUILD)
+    val ALL = setOf(SEARCH, RECALL_TEST, READ, LIST, ADD_NOTE, EDIT_NOTE, DELETE_ITEM, REBUILD)
 }
 
 /** 单次 `kb_search` 最多返回多少条命中；`topK` 参数再大也压到这个上限。 */
@@ -64,15 +65,16 @@ interface KnowledgeBaseScope {
     suspend fun editNote(base: KnowledgeBaseEntity, itemId: String, title: String?, markdown: String): Unit =
         error("Knowledge note editing is unavailable")
 
+    suspend fun deleteItem(base: KnowledgeBaseEntity, itemId: String): Unit =
+        error("Knowledge item deletion is unavailable")
+
     suspend fun rebuildLibrary(base: KnowledgeBaseEntity): Unit = error("Knowledge indexing is unavailable")
 
     suspend fun rebuildItem(base: KnowledgeBaseEntity, itemId: String): Unit = error("Knowledge indexing is unavailable")
 }
 
 /**
- * 三个知识库工具。
- *
- * 作用域强制落在 [KnowledgeBaseScope] 上：`assistantId` 在构造时固定，工具**没有任何参数**能换库，
+ * 作用域强制落在 [KnowledgeBaseScope] 上：`assistantId` 在构造时固定，
  * 所有库都必须先出现在 `accessibleBases()` 里。越权请求（传了不属于本角色的 `baseId`）返回可读错误，
  * 而不是静默返回空结果——空结果会让模型以为「库里没有」，错误会让它知道该换个问法或告诉用户去绑定。
  */
@@ -83,6 +85,7 @@ internal fun buildKnowledgeBaseTools(scope: KnowledgeBaseScope): List<Tool> = li
     buildKbListTool(scope),
     buildKbAddNoteTool(scope),
     buildKbEditNoteTool(scope),
+    buildKbDeleteItemTool(scope),
     buildKbRebuildTool(scope),
 )
 
@@ -500,6 +503,7 @@ private fun buildKbEditNoteTool(scope: KnowledgeBaseScope): Tool = Tool(
         val title = (obj["title"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         val markdown = (obj["markdown"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         if (itemId.isBlank()) return@Tool errorOutput("item_id is required")
+        if (markdown.isBlank()) return@Tool errorOutput("markdown is required")
         if (markdown.length > KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
             return@Tool errorOutput("markdown exceeds the 1,000,000 character limit")
         }
@@ -512,7 +516,7 @@ private fun buildKbEditNoteTool(scope: KnowledgeBaseScope): Tool = Tool(
 
 private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
     name = KnowledgeToolNames.REBUILD,
-    description = "Rebuild a library bound to this character. Pass item_id to reindex only that item.",
+    description = "Queue vector embedding and index rebuild for a bound library. Pass item_id to embed only that item.",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
@@ -538,6 +542,38 @@ private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
                 }
             },
             onFailure = { error -> errorOutput(error.message ?: "Could not queue indexing") },
+        )
+    },
+)
+
+private fun buildKbDeleteItemTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.DELETE_ITEM,
+    description = "Delete one non-directory item from a library bound to this character. This permanently removes the item's source, indexed chunks, and vectors. It cannot delete a library or directory.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("base_id", buildJsonObject { put("type", "string") })
+                put("item_id", buildJsonObject { put("type", "string") })
+            },
+            required = listOf("base_id", "item_id"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val baseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull
+        val base = findBoundBase(scope, baseId)
+            ?: return@Tool errorOutput("The requested library is not bound to this character.")
+        val itemId = (obj["item_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (itemId.isBlank()) return@Tool errorOutput("item_id is required")
+        runCatching { scope.deleteItem(base, itemId) }.fold(
+            onSuccess = {
+                toolOutput {
+                    put("base_id", base.id)
+                    put("item_id", itemId)
+                    put("status", "deleted")
+                }
+            },
+            onFailure = { error -> errorOutput(error.message ?: "Could not delete knowledge item") },
         )
     },
 )

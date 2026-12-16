@@ -84,10 +84,7 @@ sealed class LocalToolOption {
     data object BilibiliVideo : LocalToolOption()
 
     /**
-     * 知识库工具（`kb_search` / `kb_read` / `kb_list`）。
-     *
-     * 与 `bilibili_video` 一样**不进** [ALL_LOCAL_TOOL_OPTIONS]：默认关闭，内置鹿溪可手动开启。
-     * 真正能用还需要该角色在知识库侧被绑定——开关只决定「工具是否存在」，绑定决定「能看到哪些库」。
+     * 鹿溪固定开启，其他角色自行选择。绑定至少一个库后才注册知识库工具。
      */
     @Serializable
     @SerialName("knowledge_base")

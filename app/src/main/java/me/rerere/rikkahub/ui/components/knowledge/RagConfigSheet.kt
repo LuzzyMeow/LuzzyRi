@@ -235,11 +235,6 @@ fun RagConfigSheet(
                                 },
                             )
                         }
-                        // 混合检索属 P2，P1 不提供可交互入口（当前召回只有纯向量余弦）
-                        item(
-                            headlineContent = { Text(stringResource(R.string.knowledge_rag_hybrid)) },
-                            supportingContent = { Text(stringResource(R.string.knowledge_rag_hybrid_p2)) },
-                        )
                     }
 
                     // ---- 高级分段 ----

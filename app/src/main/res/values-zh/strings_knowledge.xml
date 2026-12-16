@@ -111,8 +111,6 @@
   <string name="knowledge_rag_dimensions">维度：%1$d</string>
   <string name="knowledge_rag_top_k">Top K</string>
   <string name="knowledge_rag_threshold">分数阈值</string>
-  <string name="knowledge_rag_hybrid">混合检索</string>
-  <string name="knowledge_rag_hybrid_p2">P2 开放</string>
   <string name="knowledge_rag_chunk_size">分块大小</string>
   <string name="knowledge_rag_chunk_overlap">分块重叠</string>
   <string name="knowledge_rag_chunk_strategy">分段策略</string>

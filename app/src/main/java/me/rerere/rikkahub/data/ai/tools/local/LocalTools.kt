@@ -136,7 +136,7 @@ class LocalTools(
         )
     )
 
-    fun getTools(
+    suspend fun getTools(
         options: List<LocalToolOption>,
         userName: String = "",
         characterName: String = "",
@@ -185,7 +185,9 @@ class LocalTools(
         if (options.contains(LocalToolOption.BilibiliVideo)) {
             tools.add(bilibiliVideoTool)
         }
-        if (options.contains(LocalToolOption.KnowledgeBase) && assistantId.isNotBlank()) {
+        if (LocalToolOption.KnowledgeBase in options && assistantId.isNotBlank() &&
+            knowledgeRepository.accessibleBaseIds(assistantId).isNotEmpty()
+        ) {
             tools.addAll(knowledgeBaseTools(assistantId))
         }
         return tools

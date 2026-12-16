@@ -183,6 +183,7 @@ fun RichTextContent(
     onClickMemory: (List<Int>) -> Unit = {},
     interactive: Boolean = false,
     enableBracketHighlight: Boolean = false,
+    fillMaxWidth: Boolean = true,
 ) {
     val segments = remember(content, memoryLabels, memoryCitationsEnabled, streaming) {
         splitRichSegments(content).map { segment ->
@@ -195,7 +196,7 @@ fun RichTextContent(
             }
         }
     }
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = if (fillMaxWidth) modifier.fillMaxWidth() else modifier) {
         segments.forEach { segment ->
             when {
                 segment.html != null -> HtmlPanel(

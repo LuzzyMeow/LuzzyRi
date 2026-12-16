@@ -111,8 +111,6 @@
   <string name="knowledge_rag_dimensions">Dimensions: %1$d</string>
   <string name="knowledge_rag_top_k">Top K</string>
   <string name="knowledge_rag_threshold">Score threshold</string>
-  <string name="knowledge_rag_hybrid">Hybrid search</string>
-  <string name="knowledge_rag_hybrid_p2">Coming in P2</string>
   <string name="knowledge_rag_chunk_size">Chunk size</string>
   <string name="knowledge_rag_chunk_overlap">Chunk overlap</string>
   <string name="knowledge_rag_chunk_strategy">Chunking strategy</string>

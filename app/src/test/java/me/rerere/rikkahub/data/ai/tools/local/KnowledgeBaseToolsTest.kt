@@ -150,7 +150,7 @@ class KnowledgeBaseToolsTest {
     // ---- 注册与参数 ----
 
     @Test
-    fun `注册三个工具且名称固定`() {
+    fun `注册知识库工具且名称固定`() {
         val tools = buildKnowledgeBaseTools(FakeScope(emptyList()))
         assertEquals(
             listOf(
@@ -160,12 +160,13 @@ class KnowledgeBaseToolsTest {
                 KnowledgeToolNames.LIST,
                 KnowledgeToolNames.ADD_NOTE,
                 KnowledgeToolNames.EDIT_NOTE,
+                KnowledgeToolNames.DELETE_ITEM,
                 KnowledgeToolNames.REBUILD,
             ),
             tools.map { it.name },
         )
         assertEquals(
-            setOf("kb_search", "kb_recall_test", "kb_read", "kb_list", "kb_note_add", "kb_note_edit", "kb_rebuild"),
+            setOf("kb_search", "kb_recall_test", "kb_read", "kb_list", "kb_note_add", "kb_note_edit", "kb_item_delete", "kb_rebuild"),
             KnowledgeToolNames.ALL,
         )
     }
@@ -212,7 +213,7 @@ class KnowledgeBaseToolsTest {
         assertEquals("""{"type":"knowledge_base"}""", encoded)
         val decoded = Json.decodeFromString(LocalToolOption.serializer(), encoded)
         assertEquals(LocalToolOption.KnowledgeBase, decoded)
-        // 与 bilibili_video 同策略：默认关闭（不进 ALL，鹿溪可在工具页手动勾选）。
+        // 鹿溪专属固定工具独立于通用工具列表。
         assertFalse(LocalToolOption.KnowledgeBase in ALL_LOCAL_TOOL_OPTIONS)
     }
 

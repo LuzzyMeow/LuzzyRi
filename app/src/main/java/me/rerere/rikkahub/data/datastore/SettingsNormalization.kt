@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DefaultAssistant
+import me.rerere.rikkahub.data.model.effectiveLocalTools
 import me.rerere.rikkahub.data.model.LuzzyExtraPresets
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
@@ -118,7 +119,7 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         assistant.synchronizeTimeInfoSettings()
     }.map { assistant ->
         if (assistant.id == DefaultAssistant.id) {
-            assistant.copy(localTools = (assistant.localTools + LocalToolOption.BilibiliVideo).distinct())
+            assistant.copy(localTools = assistant.effectiveLocalTools)
         } else {
             assistant
         }

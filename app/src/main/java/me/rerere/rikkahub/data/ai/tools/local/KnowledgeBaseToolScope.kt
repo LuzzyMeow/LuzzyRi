@@ -44,11 +44,16 @@ class KnowledgeBaseToolScope(
         return recall(base.id, query, minOf(topK, configuredTopK), configuredThreshold)
     }
 
-    override suspend fun chunks(itemId: String, generation: Int): List<String> =
-        repository.listChunksForItem(itemId, generation).map { it.text }
+    override suspend fun chunks(itemId: String, generation: Int): List<String> {
+        val item = repository.getItem(itemId) ?: return emptyList()
+        requireBound(item.baseId)
+        return repository.listChunksForItem(itemId, generation).map { it.text }
+    }
 
-    override suspend fun items(baseId: String): List<KnowledgeItemEntity> =
-        repository.listItems(baseId)
+    override suspend fun items(baseId: String): List<KnowledgeItemEntity> {
+        requireBound(baseId)
+        return repository.listItems(baseId)
+    }
 
     override suspend fun addNote(base: KnowledgeBaseEntity, title: String, markdown: String): String {
         requireBound(base.id)
@@ -93,6 +98,16 @@ class KnowledgeBaseToolScope(
         )
         repository.updateNoteItem(updated, markdown)
         enqueueIndex(base.id, itemId)
+    }
+
+    override suspend fun deleteItem(base: KnowledgeBaseEntity, itemId: String) {
+        requireBound(base.id)
+        val item = repository.getItem(itemId) ?: error("Item $itemId was not found")
+        require(item.baseId == base.id) { "Item $itemId is outside the selected library" }
+        require(item.type != KnowledgeItemEntity.TYPE_DIRECTORY) {
+            "Directories cannot be deleted with this tool"
+        }
+        repository.deleteItem(itemId)
     }
 
     override suspend fun rebuildLibrary(base: KnowledgeBaseEntity) {

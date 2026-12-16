@@ -867,6 +867,7 @@ private fun MessagePartsBlock(
                                             scope = AssistantAffectScope.USER,
                                             visual = true,
                                         ),
+                                        fillMaxWidth = false,
                                         interactive = true,
                                         onClickCitation = handleClickCitation
                                     )
