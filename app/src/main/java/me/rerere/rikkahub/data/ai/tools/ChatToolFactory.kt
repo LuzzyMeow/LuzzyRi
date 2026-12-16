@@ -7,6 +7,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderBackend
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionArchive
@@ -18,6 +20,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.ai.tools.craft.CraftTools
 import me.rerere.rikkahub.data.ai.tools.local.craftAppId
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.effectiveLocalTools
@@ -58,6 +61,14 @@ internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boo
     return assistant.enableWebSearch && BuiltInTools.Search !in model.tools
 }
 
+/**
+ * 本轮模型是否由本机 llama.cpp 推理。
+ *
+ * 按 provider 的 backend 判断，不看 modelId；找不到 provider 时按远端处理，保持原有行为。
+ */
+internal fun isLocalInferenceProvider(provider: ProviderSetting?): Boolean =
+    (provider as? ProviderSetting.OpenAI)?.backend == ProviderBackend.LOCAL_LLAMA_CPP
+
 class InvalidMcpServerNamesException(val names: List<String>) :
     IllegalStateException("Invalid MCP server names: ${names.joinToString(", ")}")
 
@@ -87,6 +98,8 @@ class ChatToolFactory(
         conversationId: Uuid,
         workspaceCwd: String? = null,
     ): List<Tool> {
+        // 本机 llama.cpp 推理没有工具调用能力：不构建任何工具，也就不会把工具定义或工具说明发给它
+        if (isLocalInferenceProvider(model.findProvider(settings.providers))) return emptyList()
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
         val weaveEnabled = CompactionProfiles.weaveEnabled(assistant.memoryMode)
@@ -103,6 +116,8 @@ class ChatToolFactory(
                     userName = settings.displaySetting.userNickname,
                     characterName = assistant.name,
                     rpGrepResultCount = assistant.rpGrepResultCount,
+                    // 知识库工具按角色作用域：工具只能访问与该 assistantId 绑定的库。
+                    assistantId = assistant.id.toString(),
                 )
             )
             if (assistant.enableRecentChatsReference) {

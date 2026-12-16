@@ -118,8 +118,8 @@ interface ConversationDAO {
     @Query("UPDATE conversationentity SET folder_id = :folderId WHERE id = :id")
     suspend fun updateFolderId(id: String, folderId: String)
 
-    @Query("UPDATE conversationentity SET title = :title WHERE id = :id")
-    suspend fun updateTitle(id: String, title: String)
+    @Query("UPDATE conversationentity SET title = :title, title_manually_edited = :manuallyEdited WHERE id = :id")
+    suspend fun updateTitle(id: String, title: String, manuallyEdited: Boolean)
 
     @Query("UPDATE conversationentity SET custom_system_prompt = :customSystemPrompt WHERE id = :id")
     suspend fun updateCustomSystemPrompt(id: String, customSystemPrompt: String)

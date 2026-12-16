@@ -121,6 +121,7 @@ class LocalModelDownloadManagerTest {
         payload: ByteArray,
         gate: CountDownLatch,
         firstRead: CountDownLatch,
+        code: Int = 200,
     ): Response {
         val stream = object : InputStream() {
             private var offset = 0
@@ -143,8 +144,8 @@ class LocalModelDownloadManagerTest {
         return Response.Builder()
             .request(Request.Builder().url(request).build())
             .protocol(Protocol.HTTP_1_1)
-            .code(200)
-            .message("OK")
+            .code(code)
+            .message(if (code == 200) "OK" else "Partial Content")
             .body(body)
             .build()
     }
@@ -249,37 +250,34 @@ class LocalModelDownloadManagerTest {
     }
 
     @Test
-    fun fallsBackFromMirrorToHuggingFace() = runBlocking {
+    fun selectedSourceFailureDoesNotSwitchToHuggingFace() = runBlocking {
         val payload = "fallback works".toByteArray()
         val target = entry("fallback", payload)
         val manager = managerWith { url ->
             if (url.startsWith("https://hf-mirror.com/")) response(url, 503, ByteArray(0)) else response(url, 200, payload)
         }
 
-        val result = manager.download(target)
+        val result = manager.download(target, preferredSource = LocalModelSource.HF_MIRROR)
 
-        assertTrue(result.isSuccess)
-        assertTrue(manager.isInstalled(target))
-        assertEquals(2, requested.size)
+        assertTrue(result.isFailure)
+        assertFalse(manager.isInstalled(target))
+        assertEquals(1, requested.size)
         assertTrue(requested[0].startsWith("https://hf-mirror.com/"))
-        assertTrue(requested[1].startsWith("https://huggingface.co/"))
     }
 
     @Test
-    fun fallsBackToModelScopeAfterMirrorAndHuggingFaceFail() = runBlocking {
+    fun selectedSourceFailureDoesNotSwitchToModelScope() = runBlocking {
         val payload = "fallback works".toByteArray()
         val target = entry("fallback-modelscope", payload)
         val manager = managerWith { url ->
             if (url.startsWith("https://modelscope.cn/")) response(url, 200, payload) else response(url, 503, ByteArray(0))
         }
 
-        val result = manager.download(target)
+        val result = manager.download(target, preferredSource = LocalModelSource.HF_MIRROR)
 
-        assertTrue(result.isSuccess)
-        assertEquals(3, requested.size)
+        assertTrue(result.isFailure)
+        assertEquals(1, requested.size)
         assertTrue(requested[0].startsWith("https://hf-mirror.com/"))
-        assertTrue(requested[1].startsWith("https://huggingface.co/"))
-        assertTrue(requested[2].startsWith("https://modelscope.cn/"))
     }
 
     @Test
@@ -291,7 +289,7 @@ class LocalModelDownloadManagerTest {
         val result = manager.download(target)
 
         assertTrue(result.isFailure)
-        assertEquals(3, requested.size)
+        assertEquals(1, requested.size)
         assertFalse(manager.fileOf(target).exists())
         assertTrue(manager.states.value.getValue(target.id).error!!.contains("500"))
     }
@@ -305,7 +303,7 @@ class LocalModelDownloadManagerTest {
         val result = manager.download(target)
 
         assertTrue(result.isFailure)
-        assertEquals(2, requested.size)
+        assertEquals(1, requested.size)
         assertTrue(manager.states.value.getValue(target.id).error!!.contains("503"))
     }
 
@@ -569,4 +567,283 @@ class LocalModelDownloadManagerTest {
 
     private fun partFile(manager: LocalModelDownloadManager, entry: LocalModelEntry) =
         java.io.File(manager.dirOf(entry), "${entry.fileName}.part")
+
+    // ------------------------------------------------------------ 进度状态（phase 保留 / 点击即 DOWNLOADING）
+
+    /**
+     * 回归原缺陷：进度写入曾新建 DownloadState，把 phase 抹回 IDLE，前端因此看不到进度。
+     * 这里采集下载全程的状态序列，断言 phase 始终是 DOWNLOADING、字节数单调不减。
+     */
+    @Test
+    fun progressKeepsDownloadingPhaseAndBytesAreMonotonic() = runBlocking {
+        // 2.5MB：足够触发两次 PROGRESS_INTERVAL_BYTES(1MB) 的进度写入。
+        val payload = ByteArray(2 * 1024 * 1024 + 512 * 1024) { (it % 251).toByte() }
+        val target = entry("progress", payload)
+        val manager = managerWith { url -> response(url, 200, payload) }
+
+        val snapshots = mutableListOf<LocalModelDownloadManager.DownloadState>()
+        val collector = scope.launch {
+            manager.states.collect { states -> states[target.id]?.let { synchronized(snapshots) { snapshots += it } } }
+        }
+        // 让 collect 先跑起来，避免漏掉最初的几个状态。
+        delay(100)
+
+        val result = manager.download(target)
+        delay(100)
+        collector.cancelAndJoin()
+
+        assertTrue(result.isSuccess)
+        val duringTransfer = synchronized(snapshots) {
+            snapshots.filter { it.phase == LocalModelDownloadManager.Phase.DOWNLOADING }
+        }
+        assertTrue("下载过程中必须出现过 DOWNLOADING 状态", duringTransfer.isNotEmpty())
+        // 关键断言：没有任何一次进度写入把 phase 退回 IDLE。
+        assertTrue(
+            "进度状态不得退回 IDLE：${duringTransfer.map { it.phase }}",
+            duringTransfer.none { it.phase == LocalModelDownloadManager.Phase.IDLE },
+        )
+        val bytes = duringTransfer.map { it.downloadedBytes }
+        assertEquals("downloadedBytes 必须单调不减：$bytes", bytes.sorted(), bytes)
+        assertTrue("必须观察到进度推进（多于一个采样点）", bytes.distinct().size > 1)
+        assertEquals(LocalModelDownloadManager.Phase.INSTALLED, manager.states.value.getValue(target.id).phase)
+    }
+
+    /** 点击下载后、网络真正返回数据前，UI 就要有 phase=DOWNLOADING 的条目。 */
+    @Test
+    fun downloadPublishesDownloadingBeforeAnyNetworkData() = runBlocking {
+        val payload = "instant feedback".toByteArray()
+        val target = entry("instant", payload)
+        val gate = CountDownLatch(1)
+        val bodyStarted = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                synchronized(requested) { requested += chain.request().url.toString() }
+                gatedResponse(chain.request().url.toString(), payload, gate, bodyStarted)
+            }
+            .build()
+        val manager = LocalModelDownloadManager(temp.root, client, minFreeSpaceBytes = 0L)
+
+        val job = scope.launch { manager.download(target) }
+        // 请求体卡在 gate 上：此时一个字节都还没写盘。
+        assertTrue("响应体必须已开始阻塞读取", bodyStarted.await(5, TimeUnit.SECONDS))
+
+        val state = manager.states.value.getValue(target.id)
+        assertEquals(LocalModelDownloadManager.Phase.DOWNLOADING, state.phase)
+        assertTrue("下载中必须标记 downloading", state.downloading)
+        assertEquals(0L, state.downloadedBytes)
+        assertEquals(target.byteSize, state.totalBytes)
+        assertFalse(state.supportsResume)
+
+        gate.countDown()
+        job.join()
+        assertTrue(manager.isInstalled(target))
+    }
+
+    /** 有 .part 时初始状态就应给出已下载字节与可续传标记。 */
+    @Test
+    fun initialDownloadingStateReflectsExistingPart() = runBlocking {
+        val payload = ByteArray(256 * 1024) { 7 }
+        val target = entry("resume-initial", payload)
+        val gate = CountDownLatch(1)
+        val bodyStarted = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                synchronized(requested) { requested += request.url.toString() }
+                val offset = request.header("Range")?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+                    gatedResponse(
+                        request.url.toString(),
+                        payload.copyOfRange(offset, payload.size),
+                        gate,
+                        bodyStarted,
+                        code = if (offset > 0) 206 else 200,
+                    )
+            }
+            .build()
+        val manager = LocalModelDownloadManager(temp.root, client, minFreeSpaceBytes = 0L)
+        val part = partFile(manager, target)
+        part.parentFile!!.mkdirs()
+        part.writeBytes(payload.copyOfRange(0, 1024))
+
+        val job = scope.launch { manager.download(target) }
+        assertTrue(bodyStarted.await(5, TimeUnit.SECONDS))
+
+        val state = manager.states.value.getValue(target.id)
+        assertEquals(LocalModelDownloadManager.Phase.DOWNLOADING, state.phase)
+        assertEquals(1024L, state.downloadedBytes)
+        assertTrue(state.supportsResume)
+
+        gate.countDown()
+        job.join()
+        assertTrue(manager.isInstalled(target))
+    }
+
+    // ------------------------------------------------------------ 下载源选择
+
+    @Test
+    fun preferredSourceIsTriedFirstAndSucceeds() = runBlocking {
+        val payload = "preferred".toByteArray()
+        val target = entry("preferred", payload)
+        val manager = managerWith { url -> response(url, 200, payload) }
+
+        val result = manager.download(target, preferredSource = LocalModelSource.MODEL_SCOPE)
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, requested.size)
+        assertTrue("首选 ModelScope 时应先打 modelscope.cn", requested.single().startsWith("https://modelscope.cn/"))
+    }
+
+    @Test
+    fun preferredSourceFailureDoesNotAttemptAnotherSource() = runBlocking {
+        val payload = "preferred fallback".toByteArray()
+        val target = entry("preferred-fallback", payload)
+        // 只有 ModelScope 成功，其余源 503。
+        val manager = managerWith { url ->
+            if (url.startsWith("https://modelscope.cn/")) response(url, 200, payload) else response(url, 503, ByteArray(0))
+        }
+
+        val result = manager.download(target, preferredSource = LocalModelSource.HUGGINGFACE)
+
+        assertTrue(result.isFailure)
+        assertEquals(1, requested.size)
+        assertTrue(requested[0].startsWith("https://huggingface.co/"))
+    }
+
+    @Test
+    fun preferredModelScopeDoesNotFallBackToMirror() = runBlocking {
+        val payload = "ms first".toByteArray()
+        val target = entry("ms-first", payload)
+        val manager = managerWith { url ->
+            if (url.startsWith("https://hf-mirror.com/")) response(url, 200, payload) else response(url, 503, ByteArray(0))
+        }
+
+        val result = manager.download(target, preferredSource = LocalModelSource.MODEL_SCOPE)
+
+        assertTrue(result.isFailure)
+        assertEquals(1, requested.size)
+        assertTrue(requested[0].startsWith("https://modelscope.cn/"))
+    }
+
+    /** 空间不足属于本地失败：即使指定了首选源也不得回退到别的源重试。 */
+    @Test
+    fun preferredSourceDoesNotWeakenNoFallbackOnSpaceFailure() = runBlocking {
+        val payload = "space".toByteArray()
+        val target = entry("preferred-space", payload)
+        val manager = managerWith(minFreeSpaceBytes = Long.MAX_VALUE / 2) { url -> response(url, 200, payload) }
+
+        val result = manager.download(target, preferredSource = LocalModelSource.HUGGINGFACE)
+
+        assertTrue(result.isFailure)
+        assertTrue("空间不足不应发出任何请求", requested.isEmpty())
+        assertTrue(manager.states.value.getValue(target.id).error!!.contains("Not enough free space"))
+    }
+
+    // ------------------------------------------------------------ 注册表联动
+
+    @Test
+    fun successfulDownloadRegistersEntryAndDeleteRemovesIt() = runBlocking {
+        val payload = "registry".toByteArray()
+        val target = entry("registry-write", payload)
+        val registry = InstalledLocalModelRegistry(temp.root)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                synchronized(requested) { requested += chain.request().url.toString() }
+                response(chain.request().url.toString(), 200, payload)
+            }
+            .build()
+        val manager = LocalModelDownloadManager(
+            rootDir = temp.root,
+            client = client,
+            minFreeSpaceBytes = 0L,
+            registry = registry,
+        )
+
+        assertTrue(manager.download(target).isSuccess)
+        val registered = registry.list().single()
+        assertEquals(target, registered)
+
+        manager.delete(target)
+        assertTrue("delete 必须把条目从注册表移除", registry.list().isEmpty())
+    }
+
+    @Test
+    fun failedDownloadDoesNotRegisterEntry() = runBlocking {
+        val payload = "will fail".toByteArray()
+        val target = entry("registry-fail", payload, sha = "0".repeat(64))
+        val registry = InstalledLocalModelRegistry(temp.root)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                synchronized(requested) { requested += chain.request().url.toString() }
+                response(chain.request().url.toString(), 200, payload)
+            }
+            .build()
+        val manager = LocalModelDownloadManager(
+            rootDir = temp.root,
+            client = client,
+            minFreeSpaceBytes = 0L,
+            registry = registry,
+        )
+
+        assertTrue(manager.download(target).isFailure)
+        assertTrue(registry.list().isEmpty())
+    }
+
+    @Test
+    fun pauseDoesNotRegisterEntry() = runBlocking {
+        val payload = ByteArray(64 * 1024) { 3 }
+        val target = entry("registry-pause", payload)
+        val registry = InstalledLocalModelRegistry(temp.root)
+        val manager = LocalModelDownloadManager(
+            rootDir = temp.root,
+            client = OkHttpClient(),
+            minFreeSpaceBytes = 0L,
+            registry = registry,
+        )
+        partFile(manager, target).parentFile!!.mkdirs()
+        partFile(manager, target).writeBytes(payload.copyOfRange(0, 32))
+
+        assertTrue(manager.pause(target))
+
+        assertEquals(LocalModelDownloadManager.Phase.PAUSED, manager.states.value.getValue(target.id).phase)
+        assertTrue("暂停不写注册表", registry.list().isEmpty())
+    }
+
+    @Test
+    fun pausePreservesDownloadingPhaseFlags() = runBlocking {
+        val payload = ByteArray(64 * 1024) { 9 }
+        val target = entry("pause-phase", payload)
+        val manager = managerWith { url -> response(url, 200, payload) }
+        partFile(manager, target).parentFile!!.mkdirs()
+        partFile(manager, target).writeBytes(payload.copyOfRange(0, 64))
+
+        assertTrue(manager.pause(target))
+
+        val state = manager.states.value.getValue(target.id)
+        assertEquals(LocalModelDownloadManager.Phase.PAUSED, state.phase)
+        assertEquals(64L, state.downloadedBytes)
+        assertEquals(target.byteSize, state.totalBytes)
+        assertTrue(state.supportsResume)
+        assertFalse(state.downloading)
+        assertNull(state.error)
+    }
+
+    /** 对已安装条目再点一次下载：入口先发 DOWNLOADING，收尾必须落回 INSTALLED，不能卡在“下载中”。 */
+    @Test
+    fun redownloadingInstalledEntryEndsInInstalledPhaseWithoutNetwork() = runBlocking {
+        val payload = "already here".toByteArray()
+        val target = entry("already-installed", payload)
+        val manager = managerWith { url -> response(url, 200, payload) }
+        assertTrue(manager.download(target).isSuccess)
+        assertEquals(LocalModelDownloadManager.Phase.INSTALLED, manager.states.value.getValue(target.id).phase)
+        val requestsAfterInstall = synchronized(requested) { requested.size }
+
+        val second = manager.download(target)
+
+        assertTrue(second.isSuccess)
+        val state = manager.states.value.getValue(target.id)
+        assertEquals(LocalModelDownloadManager.Phase.INSTALLED, state.phase)
+        assertFalse(state.downloading)
+        assertEquals(target.byteSize, state.downloadedBytes)
+        assertEquals("已安装时不得再发请求", requestsAfterInstall, synchronized(requested) { requested.size })
+    }
 }

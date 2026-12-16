@@ -47,6 +47,8 @@ import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DefaultAssistant
+import me.rerere.rikkahub.data.model.effectiveWorkspaceId
+import me.rerere.rikkahub.data.model.isWorkspaceLocked
 import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
@@ -208,32 +210,48 @@ internal fun AssistantBasicContent(
                     },
                 )
             }
+            // 内置鹿溪的工作区固定，只读展示，不再提供改绑入口
+            val workspaceLocked = isWorkspaceLocked(assistant)
+            val selectedWorkspace = workspaces.find { it.id == assistant.effectiveWorkspaceId()?.toString() }
             formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_workspace)) },
-                supportingContent = { Text(stringResource(R.string.assistant_page_workspace_desc)) },
-            ) {
-                val selectedWorkspace = workspaces.find { it.id == assistant.workspaceId?.toString() }
-                val workspaceOptions = if (locked) {
-                    workspaces
-                } else {
-                    workspaces.filterNot { it.id == DefaultAssistant.workspaceId }
-                }
-                Select(
-                    options = listOf<WorkspaceEntity?>(null) + workspaceOptions,
-                    selectedOption = selectedWorkspace,
-                    enabled = !locked,
-                    onOptionSelected = { workspace ->
-                        onUpdate(
-                            assistant.copy(
-                                workspaceId = workspace?.id?.let { Uuid.parse(it) }
-                            )
+                supportingContent = {
+                    if (workspaceLocked) {
+                        Text(
+                            listOfNotNull(
+                                selectedWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
+                                stringResource(R.string.assistant_page_workspace_locked),
+                            ).joinToString(" · ")
                         )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    optionToString = { workspace ->
-                        workspace?.name ?: stringResource(R.string.workspace_no_binding)
-                    },
-                )
+                    } else {
+                        Text(stringResource(R.string.assistant_page_workspace_desc))
+                    }
+                },
+            ) {
+                if (workspaceLocked) {
+                    Text(
+                        text = selectedWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    val workspaceOptions = workspaces.filterNot { it.id == DefaultAssistant.workspaceId }
+                    Select(
+                        options = listOf<WorkspaceEntity?>(null) + workspaceOptions,
+                        selectedOption = selectedWorkspace,
+                        onOptionSelected = { workspace ->
+                            onUpdate(
+                                assistant.copy(
+                                    workspaceId = workspace?.id?.let { Uuid.parse(it) }
+                                )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        optionToString = { workspace ->
+                            workspace?.name ?: stringResource(R.string.workspace_no_binding)
+                        },
+                    )
+                }
             }
             switchItem(
                 checked = assistant.useAssistantAvatar,

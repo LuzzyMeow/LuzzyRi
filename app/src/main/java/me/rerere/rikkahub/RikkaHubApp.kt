@@ -27,8 +27,10 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.knowledge.KnowledgeIndexRecovery
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.DefaultAssistantInitializer
@@ -122,6 +124,8 @@ class RikkaHubApp : Application() {
         // Resume media generations interrupted by the last process death
         resumeMediaCreations()
         resumeMemoryConsolidation()
+        // Mark knowledge-base items left mid-index by the last process death as interrupted
+        resumeKnowledgeIndexing()
 
         // Increment launch count
         incrementLaunchCount()
@@ -135,6 +139,33 @@ class RikkaHubApp : Application() {
                 get<MediaCreationService>().resumePending()
             }.onFailure {
                 Log.e(TAG, "resumeMediaCreations failed", it)
+            }
+        }
+    }
+
+    /**
+     * 知识库索引的崩溃恢复（`docs/knowledge-base-design.md` §8.2）：把上次进程被杀时停在
+     * `parsing` / `chunking` / `embedding` 的条目改成 `failed` + `indexing_interrupted`。
+     *
+     * 幂等，且只在后台线程做一次数据库更新，不阻塞启动。
+     */
+    private fun resumeKnowledgeIndexing() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                KnowledgeIndexRecovery.ensureNotificationChannel(this@RikkaHubApp)
+                KnowledgeIndexRecovery.markInterrupted(get<AppDatabase>())
+            }.onFailure {
+                Log.e(TAG, "resumeKnowledgeIndexing failed", it)
+            }
+            // 角色存在 DataStore 的 JSON 里，删角色不会触发数据库外键，
+            // 这里按当前角色列表清一次孤儿绑定（知识库 ↔ 角色）。
+            runCatching {
+                KnowledgeIndexRecovery.pruneAssistantBindings(
+                    db = get<AppDatabase>(),
+                    assistantIds = get<SettingsStore>().settingsFlow.value.assistants.map { it.id.toString() },
+                )
+            }.onFailure {
+                Log.e(TAG, "pruneKnowledgeAssistantBindings failed", it)
             }
         }
     }

@@ -11,6 +11,15 @@ import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.dao.FolderDAO
 import me.rerere.rikkahub.data.db.dao.GenMediaDAO
 import me.rerere.rikkahub.data.db.dao.ImportBatchDAO
+import me.rerere.rikkahub.data.db.dao.KnowledgeBaseAssistantDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeBaseDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeBaseGroupDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeChunkDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeEmbeddingDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeIndexRunDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeItemDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeNoteDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeUrlSnapshotDao
 import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
@@ -27,6 +36,15 @@ import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.db.entity.FolderEntity
 import me.rerere.rikkahub.data.db.entity.GenMediaEntity
 import me.rerere.rikkahub.data.db.entity.ImportBatchEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeBaseAssistantEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeBaseGroupEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeChunkEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeEmbeddingEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeIndexRunEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeNoteEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeUrlSnapshotEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationNodeEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationRecordEntity
@@ -66,8 +84,17 @@ import me.rerere.rikkahub.utils.JsonInstant
         TranslationHistoryEntity::class,
         UsageRecordEntity::class,
         ImportBatchEntity::class,
+        KnowledgeBaseGroupEntity::class,
+        KnowledgeBaseEntity::class,
+        KnowledgeBaseAssistantEntity::class,
+        KnowledgeItemEntity::class,
+        KnowledgeNoteEntity::class,
+        KnowledgeUrlSnapshotEntity::class,
+        KnowledgeChunkEntity::class,
+        KnowledgeEmbeddingEntity::class,
+        KnowledgeIndexRunEntity::class,
     ],
-    version = 39,
+    version = 44,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -99,6 +126,11 @@ import me.rerere.rikkahub.utils.JsonInstant
         AutoMigration(from = 36, to = 37),
         AutoMigration(from = 37, to = 38),
         AutoMigration(from = 38, to = 39),
+        AutoMigration(from = 39, to = 40),
+        // 40 → 41 见 AppDatabaseFactory.addMigrations：手写迁移（只换索引），
+        // 因为 AutoMigration 会整表重建 knowledge_chunk，DROP TABLE 会级联删掉全部 knowledge_embedding。
+        // 41 → 42 同样是手写迁移（knowledge_base 删两列）：AutoMigration 会整表重建 knowledge_base，
+        // DROP TABLE 会级联删掉 knowledge_item / knowledge_chunk / knowledge_embedding。
     ]
 )
 @TypeConverters(TokenUsageConverter::class)
@@ -130,6 +162,24 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun mediaCreationDao(): MediaCreationDAO
 
     abstract fun translationHistoryDao(): TranslationHistoryDAO
+
+    abstract fun knowledgeBaseGroupDao(): KnowledgeBaseGroupDao
+
+    abstract fun knowledgeBaseDao(): KnowledgeBaseDao
+
+    abstract fun knowledgeBaseAssistantDao(): KnowledgeBaseAssistantDao
+
+    abstract fun knowledgeItemDao(): KnowledgeItemDao
+
+    abstract fun knowledgeNoteDao(): KnowledgeNoteDao
+
+    abstract fun knowledgeUrlSnapshotDao(): KnowledgeUrlSnapshotDao
+
+    abstract fun knowledgeChunkDao(): KnowledgeChunkDao
+
+    abstract fun knowledgeEmbeddingDao(): KnowledgeEmbeddingDao
+
+    abstract fun knowledgeIndexRunDao(): KnowledgeIndexRunDao
 
     abstract fun usageRecordDao(): UsageRecordDAO
 

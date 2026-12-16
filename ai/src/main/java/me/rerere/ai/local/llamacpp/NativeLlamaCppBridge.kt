@@ -31,7 +31,8 @@ internal object NativeLlamaCppBridge : LlamaCppBridge {
                 try {
                     LlamaCppNative.nativeGenerate(
                         id, params.prompt.encodeToByteArray(), params.applyChatTemplate,
-                        params.nPredict, params.temperature, params.topK, params.topP, params.seed,
+                        params.nPredict, params.temperature, params.topK, params.topP,
+                        params.repeatPenalty, params.seed,
                         params.stopSequences.map { it.encodeToByteArray() }.toTypedArray(), stream,
                         params.chatMessages.map { it.role.encodeToByteArray() }.toTypedArray(),
                         params.chatMessages.map { it.content.encodeToByteArray() }.toTypedArray(),

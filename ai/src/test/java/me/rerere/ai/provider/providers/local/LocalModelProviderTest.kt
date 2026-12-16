@@ -23,8 +23,12 @@ import me.rerere.ai.local.llamacpp.LlamaCppNativeFinish
 import me.rerere.ai.local.llamacpp.LlamaCppNativeParams
 import me.rerere.ai.local.llamacpp.LlamaCppEmbeddingRequest
 import me.rerere.ai.local.llamacpp.LlamaCppEmbeddingResult
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.EmbeddingGenerationParams
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ToolChoiceMode
 import me.rerere.ai.local.llamacpp.LlamaCppRequest
 import me.rerere.ai.local.llamacpp.toNativeParams
 import me.rerere.ai.provider.Model
@@ -35,6 +39,7 @@ import me.rerere.ai.provider.providerName
 import me.rerere.ai.provider.supportsBuiltInSearch
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.util.HttpException
 import org.junit.Assert.*
 import org.junit.Test
@@ -119,6 +124,107 @@ class LocalModelProviderTest {
         assertEquals(12, request!!.maxTokens)
         assertTrue(request!!.applyChatTemplate)
         assertEquals(request!!.chatMessages, request!!.toNativeParams().chatMessages)
+    }
+
+    @Test
+    fun modelLevelSamplingWinsOverRequestAndReachesNativeParams() = runBlocking {
+        var request: LlamaCppRequest? = null
+        val provider = LocalModelProvider(resolver, engine {
+            request = it
+            flowOf(LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 0))
+        })
+        // 模型页（本地模型详情）里保存的采样参数：优先级高于角色设置（请求级）。
+        val model = Model(
+            modelId = "qwen",
+            localSampling = LocalSamplingSettings(
+                temperature = 0.3f,
+                topP = 0.6f,
+                topK = 12,
+                repeatPenalty = 1.15f,
+                maxTokens = 77,
+            ),
+        )
+        val requestParams = TextGenerationParams(
+            model = model,
+            temperature = 0.9f,
+            topP = 0.9f,
+            maxTokens = 500,
+        )
+        provider.streamText(setting, listOf(UIMessage.user("hi")), requestParams).toList()
+
+        val sent = request!!
+        assertEquals(0.3f, sent.temperature, 0f)
+        assertEquals(0.6f, sent.topP, 0f)
+        assertEquals(12, sent.topK)
+        assertEquals(1.15f, sent.repeatPenalty, 0f)
+        assertEquals(77, sent.maxTokens)
+
+        // 透传到 native 契约：topK / repeatPenalty 也必须出现在 LlamaCppNativeParams 里。
+        val native = sent.toNativeParams()
+        assertEquals(0.3f, native.temperature, 0f)
+        assertEquals(0.6f, native.topP, 0f)
+        assertEquals(12, native.topK)
+        assertEquals(1.15f, native.repeatPenalty, 0f)
+        assertEquals(77, native.nPredict)
+    }
+
+    @Test
+    fun unsetModelSamplingKeepsExistingDefaultsAndRequestValues() = runBlocking {
+        var request: LlamaCppRequest? = null
+        val provider = LocalModelProvider(resolver, engine {
+            request = it
+            flowOf(LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 0))
+        })
+        // 没有 localSampling、请求里也没有采样参数：必须与改动前完全一致的默认值。
+        provider.streamText(setting, listOf(UIMessage.user("hi")), params).toList()
+        val sent = request!!
+        assertEquals(LlamaCppRequest.DEFAULT_TEMPERATURE, sent.temperature, 0f)
+        assertEquals(LlamaCppRequest.DEFAULT_TOP_P, sent.topP, 0f)
+        assertEquals(LlamaCppRequest.DEFAULT_TOP_K, sent.topK)
+        assertEquals(1f, sent.repeatPenalty, 0f)
+        assertEquals(LlamaCppRequest.DEFAULT_MAX_TOKENS, sent.maxTokens)
+        assertEquals(1f, sent.toNativeParams().repeatPenalty, 0f)
+    }
+
+    @Test
+    fun unsetModelFieldsFallBackToRequestThenDefaults() = runBlocking {
+        var request: LlamaCppRequest? = null
+        val provider = LocalModelProvider(resolver, engine {
+            request = it
+            flowOf(LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 0))
+        })
+        // 只调了 temperature：其余字段仍取请求级（topP）或默认值（topK / repeatPenalty）。
+        val model = Model(modelId = "qwen", localSampling = LocalSamplingSettings(temperature = 0.2f))
+        provider.streamText(
+            setting,
+            listOf(UIMessage.user("hi")),
+            params.copy(model = model, temperature = 0.9f, topP = 0.8f, maxTokens = 33),
+        ).toList()
+        val sent = request!!
+        assertEquals(0.2f, sent.temperature, 0f)
+        assertEquals(0.8f, sent.topP, 0f)
+        assertEquals(LlamaCppRequest.DEFAULT_TOP_K, sent.topK)
+        assertEquals(1f, sent.repeatPenalty, 0f)
+        assertEquals(33, sent.maxTokens)
+    }
+
+    @Test
+    fun outOfRangeModelSamplingIsDroppedBeforeItReachesNative() = runBlocking {
+        var request: LlamaCppRequest? = null
+        val provider = LocalModelProvider(resolver, engine {
+            request = it
+            flowOf(LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 0))
+        })
+        val model = Model(
+            modelId = "qwen",
+            localSampling = LocalSamplingSettings(temperature = 9f, topK = 0, repeatPenalty = 7f, maxTokens = -3),
+        )
+        provider.streamText(setting, listOf(UIMessage.user("hi")), params.copy(model = model)).toList()
+        val sent = request!!
+        assertEquals(LlamaCppRequest.DEFAULT_TEMPERATURE, sent.temperature, 0f)
+        assertEquals(LlamaCppRequest.DEFAULT_TOP_K, sent.topK)
+        assertEquals(1f, sent.repeatPenalty, 0f)
+        assertEquals(LlamaCppRequest.DEFAULT_MAX_TOKENS, sent.maxTokens)
     }
 
     @Test
@@ -229,6 +335,161 @@ class LocalModelProviderTest {
             provider.streamText(setting, listOf(UIMessage.user("hi")), params).toList()
         }.code)
     }
+
+    @Test
+    fun toolsWithAutoChoiceAreIgnoredAndOnlyPlainTextIsSent() = runBlocking {
+        var request: LlamaCppRequest? = null
+        val provider = LocalModelProvider(resolver, engine {
+            request = it
+            flowOf(LlamaCppEvent.Token("ok"), LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 1))
+        })
+        // app 侧 ChatToolFactory 每次都会挂默认工具，AUTO 下必须忽略而不是报错
+        val chunks = provider.streamText(
+            setting,
+            listOf(UIMessage.system("sys"), UIMessage.user("hi")),
+            params.copy(tools = listOf(todoTool(), presentFileTool())),
+        ).toList()
+        assertEquals("ok", chunks.filterIsInstance<StreamChunk.TextDelta>().single().text)
+        val sent = request!!
+        assertEquals(listOf("system", "user"), sent.chatMessages.map { it.role })
+        assertEquals(listOf("sys", "hi"), sent.chatMessages.map { it.content })
+        // 只发纯文本对话，不携带任何工具定义字段
+        assertEquals(sent.chatMessages, sent.toNativeParams().chatMessages)
+    }
+
+    @Test
+    fun toolHistoryIsStrippedAndTextOrderIsKept() = runBlocking {
+        var request: LlamaCppRequest? = null
+        val provider = LocalModelProvider(resolver, engine {
+            request = it
+            flowOf(LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 0))
+        })
+        val messages = listOf(
+            UIMessage.system("sys"),
+            UIMessage.user("question"),
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Text("calling"),
+                    UIMessagePart.Tool(
+                        toolCallId = "call-1",
+                        toolName = "todo_add",
+                        input = """{"text":"x"}""",
+                        output = listOf(UIMessagePart.Text("tool output")),
+                    ),
+                    UIMessagePart.Text("done"),
+                ),
+            ),
+            // 纯工具结果消息整条丢弃
+            UIMessage(
+                role = MessageRole.TOOL,
+                parts = listOf(
+                    UIMessagePart.Tool(
+                        toolCallId = "call-1",
+                        toolName = "todo_add",
+                        input = "{}",
+                        output = listOf(UIMessagePart.Text("result")),
+                    ),
+                ),
+            ),
+            // 图片附件被丢弃，只剩空投影 → 整条丢弃
+            UIMessage(
+                role = MessageRole.USER,
+                parts = listOf(UIMessagePart.Image(url = "file:///image.png")),
+            ),
+            // Reasoning / Notice 丢弃，正文保留
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Reasoning(reasoning = "thinking"),
+                    UIMessagePart.Notice(title = "title", text = "notice"),
+                    UIMessagePart.Text("final"),
+                ),
+            ),
+            UIMessage.user("follow up"),
+        )
+        provider.streamText(setting, messages, params).toList()
+        val sent = request!!
+        assertEquals(listOf("system", "user", "assistant", "assistant", "user"), sent.chatMessages.map { it.role })
+        // 顺序保持，工具/图片/Reasoning/Notice 不产生多余换行或空行
+        assertEquals(listOf("sys", "question", "calling\ndone", "final", "follow up"), sent.chatMessages.map { it.content })
+    }
+
+    @Test
+    fun requiredToolChoiceFailsExplicitly() = runBlocking {
+        val provider = LocalModelProvider(resolver, engine { throw AssertionError("engine invoked") })
+        val error = failure {
+            provider.streamText(
+                setting,
+                listOf(UIMessage.user("hi")),
+                params.copy(tools = listOf(todoTool()), toolChoice = ToolChoiceMode.REQUIRED),
+            ).toList()
+        }
+        assertEquals(LocalModelProviderError.INVALID_REQUEST, error.code)
+        assertTrue(error.message!!.contains("does not support forced tool calls"))
+    }
+
+    @Test
+    fun builtInModelToolsFailSoUsersDoNotAssumeNetworkAccess() = runBlocking {
+        val provider = LocalModelProvider(resolver, engine { throw AssertionError("engine invoked") })
+        val error = failure {
+            provider.streamText(
+                setting,
+                listOf(UIMessage.user("hi")),
+                params.copy(model = Model(modelId = "qwen", tools = setOf(BuiltInTools.Search))),
+            ).toList()
+        }
+        assertEquals(LocalModelProviderError.INVALID_REQUEST, error.code)
+        assertTrue(error.message!!.contains("built-in tools"))
+        assertTrue(error.message!!.contains("search"))
+    }
+
+    @Test
+    fun historyWithoutAnyTextFailsExplicitly() = runBlocking {
+        val provider = LocalModelProvider(resolver, engine { throw AssertionError("engine invoked") })
+        val attachmentsOnly = listOf(
+            UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Image(url = "file:///a.png"))),
+            UIMessage(
+                role = MessageRole.TOOL,
+                parts = listOf(
+                    UIMessagePart.Tool(
+                        toolCallId = "c",
+                        toolName = "t",
+                        input = "{}",
+                        output = listOf(UIMessagePart.Text("r")),
+                    ),
+                ),
+            ),
+            UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Reasoning(reasoning = "think"))),
+        )
+        val error = failure { provider.streamText(setting, attachmentsOnly, params).toList() }
+        assertEquals(LocalModelProviderError.INVALID_REQUEST, error.code)
+        assertTrue(error.message!!.contains("text content"))
+    }
+
+    @Test
+    fun generateTextSharesTheSamePlainTextProjection() = runBlocking {
+        val provider = LocalModelProvider(resolver, engine { request ->
+            flowOf(LlamaCppEvent.Token(request.chatMessages.last().content), LlamaCppEvent.Finished(FinishReason.END_OF_TEXT, 1))
+        })
+        val messages = listOf(
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Tool(toolCallId = "c", toolName = "t", input = "{}"),
+                    UIMessagePart.Text("hello"),
+                ),
+            ),
+            UIMessage.user("again"),
+        )
+        val result = provider.generateText(setting, messages, params.copy(tools = listOf(todoTool())))
+        assertEquals("again", result.message.toText())
+        assertEquals("stop", result.finishReason)
+    }
+
+    private fun todoTool() = Tool(name = "todo_add", description = "add todo", execute = { emptyList() })
+
+    private fun presentFileTool() = Tool(name = "present_file", description = "present file", execute = { emptyList() })
 
     private fun engine(generate: (LlamaCppRequest) -> Flow<LlamaCppEvent>) = object : LlamaCppEngine {
         override fun generate(request: LlamaCppRequest) = generate.invoke(request)

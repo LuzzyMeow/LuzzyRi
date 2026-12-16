@@ -25,7 +25,8 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 本地模型下载管理：hf-mirror 优先，失败回退 HuggingFace，再回退 ModelScope 官方源；
+ * 本地模型下载管理：默认 hf-mirror 优先，失败回退 HuggingFace，再回退 ModelScope 官方源；
+ * 调用方可用 [download] 的 `preferredSource` 指定首选源，回退顺序见 [LocalModelSource.orderFor]；
  * 逐块写入并计算 SHA-256，只有 SHA-256 与 byteSize 双校验通过才落成正式文件。
  *
  * 错误分三类，只有“源读取失败”才允许回退到下一个源：
@@ -34,6 +35,13 @@ import java.util.concurrent.ConcurrentHashMap
  * - 其他异常：视为该源失败，尝试下一个源。
  *
  * rootDir 与两个本地能力（可用空间、写入流）可注入，便于在 JVM 单元测试里确定性地制造空间不足与写盘失败。
+ *
+ * 状态语义：`download()` 一拿到条目锁就写入 `phase = DOWNLOADING` 的初始状态（下载真正开始前的
+ * 空间检查、源尝试都算在这一步里），此后所有进度写入都基于上一条状态 `copy()`，只替换字节数，
+ * 不重建 `DownloadState` —— 否则 phase/error/supportsResume 会被默认值抹掉，前端进度条随之消失。
+ *
+ * 安装登记：成功 promote 后把条目写进 [InstalledLocalModelRegistry]，`delete()` 时移除；
+ * 这样「发现」页动态构造的 `remote-*` 条目也能被 [DownloadedLocalModelResolver] 枚举到。
  *
  * 取消语义：阻塞的网络读取跑在 [runInterruptible] 里，协程取消会把中断打进正在读的线程，
  * 同时 cancel 该条目自己的活动 OkHttp Call（每条目一个，互不影响）；取消异常原样抛出，不进 Result。
@@ -46,10 +54,18 @@ class LocalModelDownloadManager(
     private val minFreeSpaceBytes: Long = DEFAULT_MIN_FREE_SPACE_BYTES,
     private val freeSpaceProvider: (File) -> Long = { it.usableSpace },
     private val openPartStream: (File) -> OutputStream = { FileOutputStream(it) },
+    /** 已安装条目注册表；null 表示不登记（仅测试用，生产由 DI 注入）。 */
+    private val registry: InstalledLocalModelRegistry? = null,
     /** 测试专用钩子：活动 Call 注册进 [activeCalls] 之后立即回调；生产构造不传，保持空实现。 */
     private val onCallRegistered: (Call) -> Unit = {},
 ) {
     constructor(context: Context, client: OkHttpClient) : this(context.filesDir, client)
+
+    constructor(
+        context: Context,
+        client: OkHttpClient,
+        registry: InstalledLocalModelRegistry?,
+    ) : this(rootDir = context.filesDir, client = client, registry = registry)
 
     data class DownloadState(
         val downloading: Boolean = false,
@@ -120,6 +136,7 @@ class LocalModelDownloadManager(
         val ok = fileOf(entry).delete()
         dirOf(entry).listFiles()?.forEach { it.delete() }
         _states.update { it - entry.id }
+        runCatching { registry?.removeBlocking(entry.id) }
         return ok
     }
 
@@ -129,18 +146,50 @@ class LocalModelDownloadManager(
         if (activeCalls[entry.id] == null && !part.isFile) return false
         pausedEntries.add(entry.id)
         activeCalls[entry.id]?.cancel()
-        _states.update { it + (entry.id to DownloadState(downloadedBytes = part.length(), totalBytes = entry.byteSize, phase = Phase.PAUSED, supportsResume = part.length() > 0L)) }
+        val length = part.length()
+        _states.update { states ->
+            val previous = states[entry.id]
+            val next = previous?.copy(
+                downloading = false,
+                downloadedBytes = length,
+                totalBytes = entry.byteSize,
+                phase = Phase.PAUSED,
+                supportsResume = length > 0L,
+            ) ?: DownloadState(
+                downloadedBytes = length,
+                totalBytes = entry.byteSize,
+                phase = Phase.PAUSED,
+                supportsResume = length > 0L,
+            )
+            states + (entry.id to next)
+        }
         return true
     }
 
     // onCancelling 重载目前仍是 kotlinx.coroutines 的内部 API（1.11.0），这里是它唯一需要的用法：
     // 在“正在取消”而非“已完成”时触发，才能立刻 cancel 阻塞中的 Call。
     @OptIn(InternalCoroutinesApi::class)
-    suspend fun download(entry: LocalModelEntry): Result<Unit> {
+    suspend fun download(
+        entry: LocalModelEntry,
+        preferredSource: LocalModelSource? = null,
+    ): Result<Unit> {
         val job = currentCoroutineContext()[Job]
         val lock = entryLocks.getOrPut(entry.id) { Mutex() }
         if (!lock.tryLock()) {
             return Result.failure(IllegalStateException("Download already running for ${entry.id}"))
+        }
+        // 一拿到锁就发布 DOWNLOADING：后面的空间检查与源尝试都可能有耗时，UI 必须立刻看到条目，
+        // 而不是等首个 1MB 进度回调。supportsResume 反映已存在的 .part，续传条目一开始就能显示。
+        _states.update { states ->
+            val part = File(dirOf(entry), "${entry.fileName}.part")
+            val existing = part.takeIf { it.isFile }?.length() ?: 0L
+            states + (entry.id to DownloadState(
+                downloading = true,
+                downloadedBytes = existing,
+                totalBytes = entry.byteSize,
+                phase = Phase.DOWNLOADING,
+                supportsResume = existing > 0L,
+            ))
         }
         // 取消即刻回调：协程一进入 cancelling 就 cancel 该条目自己的活动 Call（每条目一个，互不影响），
         // 不等 runInterruptible 的中断先落地到阻塞读取线程。句柄必须在 finally 释放，避免泄漏。
@@ -150,12 +199,28 @@ class LocalModelDownloadManager(
         try {
             withContext(Dispatchers.IO) {
                 // 阻塞的 socket 读取放进 runInterruptible：协程取消会中断线程，读取立即抛错。
-                runInterruptible { downloadBlocking(entry, job) }
+                runInterruptible { downloadBlocking(entry, job, preferredSource) }
             }
             return Result.success(Unit)
         } catch (paused: PausedDownloadException) {
             val part = File(dirOf(entry), "${entry.fileName}.part")
-            _states.update { it + (entry.id to DownloadState(downloadedBytes = part.length(), totalBytes = entry.byteSize, phase = Phase.PAUSED, supportsResume = part.length() > 0L)) }
+            val length = part.length()
+            _states.update { states ->
+                val previous = states[entry.id]
+                val next = previous?.copy(
+                    downloading = false,
+                    downloadedBytes = length,
+                    totalBytes = entry.byteSize,
+                    phase = Phase.PAUSED,
+                    supportsResume = length > 0L,
+                ) ?: DownloadState(
+                    downloadedBytes = length,
+                    totalBytes = entry.byteSize,
+                    phase = Phase.PAUSED,
+                    supportsResume = length > 0L,
+                )
+                states + (entry.id to next)
+            }
             return Result.success(Unit)
         } catch (cancel: CancellationException) {
             activeCalls.remove(entry.id)?.cancel()
@@ -165,12 +230,20 @@ class LocalModelDownloadManager(
         } catch (error: Throwable) {
             activeCalls.remove(entry.id)
             cleanupPart(entry)
-            _states.update {
-                it + (entry.id to DownloadState(
+            val message = error.message ?: error::class.java.simpleName
+            _states.update { states ->
+                val previous = states[entry.id]
+                val next = previous?.copy(
                     downloading = false,
-                    error = error.message ?: error::class.java.simpleName,
+                    error = message,
                     phase = Phase.FAILED,
-                ))
+                    supportsResume = false,
+                ) ?: DownloadState(
+                    downloading = false,
+                    error = message,
+                    phase = Phase.FAILED,
+                )
+                states + (entry.id to next)
             }
             return Result.failure(error)
         } finally {
@@ -179,19 +252,30 @@ class LocalModelDownloadManager(
         }
     }
 
-    private fun downloadBlocking(entry: LocalModelEntry, job: Job?) {
+    private fun downloadBlocking(
+        entry: LocalModelEntry,
+        job: Job?,
+        preferredSource: LocalModelSource?,
+    ) {
         pausedEntries.remove(entry.id)
         require(entry.verified) { "Unverified local model: ${entry.id}" }
-        if (isInstalled(entry)) return
+        if (isInstalled(entry)) {
+            // 已安装时直接收尾：download() 入口已经发布了 DOWNLOADING，这里必须落回 INSTALLED，
+            // 否则对已装条目再点一次下载会让 UI 永远停在“下载中”。
+            publishInstalled(entry, entry.byteSize)
+            return
+        }
         val dir = dirOf(entry).apply { mkdirs() }
         // GGUF 仓库可能把文件放在子目录（如 MTP/xxx.gguf），.part 与目标文件都需要父目录。
         val part = File(dir, "${entry.fileName}.part").apply { parentFile?.mkdirs() }
-        val urls = listOfNotNull(entry.hfMirrorUrl(), entry.huggingFaceUrl(), entry.modelScopeUrl())
-        require(urls.isNotEmpty()) { "No verified source for local model: ${entry.id}" }
+        // 首选源排最前，其余按 HF_MIRROR → HUGGINGFACE → MODEL_SCOPE 回退；没有地址的源直接跳过。
+        val selectedSource = preferredSource ?: LocalModelSource.HF_MIRROR
+        val targets = entry.downloadTargets(selectedSource)
+        require(targets.isNotEmpty()) { "No verified source for local model: ${entry.id}" }
         // 空间检查在源循环之外：空间不够时不应逐个源重试，也不该被“源失败”覆盖。
         requireFreeSpace(dir, entry.byteSize)
         var lastError: Throwable? = null
-        for (url in urls) {
+        for ((_, url) in targets) {
             try {
                 downloadFrom(entry, url, part, job)
                 return
@@ -214,7 +298,25 @@ class LocalModelDownloadManager(
 
     private fun downloadFrom(entry: LocalModelEntry, url: String, part: File, job: Job?, retryAfterRangeRejection: Boolean = true) {
         val offset = part.takeIf { it.isFile }?.length()?.takeIf { it > 0L } ?: 0L
-        _states.update { it + (entry.id to DownloadState(downloading = true, downloadedBytes = offset, totalBytes = entry.byteSize, phase = Phase.DOWNLOADING, supportsResume = offset > 0L)) }
+        // 基于上一条状态 copy：只替换字节数与续传标记，保留（并清空）既有 phase/error 语义。
+        _states.update { states ->
+            val previous = states[entry.id]
+            val next = previous?.copy(
+                downloading = true,
+                downloadedBytes = offset,
+                totalBytes = entry.byteSize,
+                phase = Phase.DOWNLOADING,
+                error = null,
+                supportsResume = offset > 0L,
+            ) ?: DownloadState(
+                downloading = true,
+                downloadedBytes = offset,
+                totalBytes = entry.byteSize,
+                phase = Phase.DOWNLOADING,
+                supportsResume = offset > 0L,
+            )
+            states + (entry.id to next)
+        }
         val requestBuilder = Request.Builder().url(url).header("User-Agent", "LuzzyRi")
         if (offset > 0L) requestBuilder.header("Range", "bytes=$offset-")
         val request = requestBuilder.build()
@@ -235,7 +337,8 @@ class LocalModelDownloadManager(
                         }
                         if (actualSha.equals(entry.sha256, ignoreCase = true)) {
                             promote(entry, part, actualSha)
-                            _states.update { it + (entry.id to DownloadState(downloadedBytes = entry.byteSize, totalBytes = entry.byteSize, phase = Phase.INSTALLED)) }
+                            runCatching { registry?.putBlocking(entry) }
+                            publishInstalled(entry, entry.byteSize)
                             return
                         }
                     }
@@ -275,13 +378,9 @@ class LocalModelDownloadManager(
                             }
                             if (total - reported >= PROGRESS_INTERVAL_BYTES) {
                                 reported = total
-                                _states.update {
-                                    it + (entry.id to DownloadState(
-                                        downloading = true,
-                                        downloadedBytes = total,
-                                        totalBytes = entry.byteSize,
-                                    ))
-                                }
+                                // 这里是原缺陷点：新建 DownloadState 会把 phase 抹成默认的 IDLE，
+                                // 前端据此认为“没在下载”，进度条随即消失。必须基于上一条状态 copy。
+                                publishProgress(entry, total)
                             }
                         }
                     }
@@ -291,19 +390,29 @@ class LocalModelDownloadManager(
                 }
                 closeStream(out, part)
                 job?.ensureActive()
-                _states.update { it + (entry.id to DownloadState(downloadedBytes = total, totalBytes = entry.byteSize, phase = Phase.VERIFYING, supportsResume = false)) }
+                _states.update { states ->
+                    val previous = states[entry.id]
+                    val next = previous?.copy(
+                        downloading = false,
+                        downloadedBytes = total,
+                        totalBytes = entry.byteSize,
+                        phase = Phase.VERIFYING,
+                        error = null,
+                        supportsResume = false,
+                    ) ?: DownloadState(
+                        downloadedBytes = total,
+                        totalBytes = entry.byteSize,
+                        phase = Phase.VERIFYING,
+                    )
+                    states + (entry.id to next)
+                }
                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
                 if (!actualSha.equals(entry.sha256, ignoreCase = true)) error("SHA-256 mismatch: $actualSha")
                 if (total != entry.byteSize) error("Size mismatch: $total != ${entry.byteSize}")
                 promote(entry, part, actualSha)
-                _states.update {
-                    it + (entry.id to DownloadState(
-                        downloading = false,
-                        downloadedBytes = total,
-                        totalBytes = entry.byteSize,
-                        phase = Phase.INSTALLED,
-                    ))
-                }
+                // 安装登记：让动态构造的 remote-* 条目能被本地 Provider 枚举到。
+                runCatching { registry?.putBlocking(entry) }
+                publishInstalled(entry, total)
             }
         } finally {
             activeCalls.remove(entry.id, call)
@@ -318,6 +427,50 @@ class LocalModelDownloadManager(
         } catch (io: IOException) {
             throw LocalStorageException("Cannot open ${part.name}: ${io.message}", io)
         }
+
+    /**
+     * 下载进度写入：以上一条状态为基线 copy，只替换字节数。
+     * 这样 phase=DOWNLOADING、error=null、supportsResume 都不会被默认值覆盖回去。
+     */
+    private fun publishProgress(entry: LocalModelEntry, downloadedBytes: Long) {
+        _states.update { states ->
+            val previous = states[entry.id]
+            val next = previous?.copy(
+                downloading = true,
+                downloadedBytes = downloadedBytes,
+                totalBytes = entry.byteSize,
+                phase = Phase.DOWNLOADING,
+                error = null,
+            ) ?: DownloadState(
+                downloading = true,
+                downloadedBytes = downloadedBytes,
+                totalBytes = entry.byteSize,
+                phase = Phase.DOWNLOADING,
+            )
+            states + (entry.id to next)
+        }
+    }
+
+    /** 安装完成状态：同样基于上一条状态 copy，避免把已有的续传标记/错误语义带错。 */
+    private fun publishInstalled(entry: LocalModelEntry, downloadedBytes: Long) {
+        _states.update { states ->
+            val previous = states[entry.id]
+            val next = previous?.copy(
+                downloading = false,
+                downloadedBytes = downloadedBytes,
+                totalBytes = entry.byteSize,
+                phase = Phase.INSTALLED,
+                error = null,
+                supportsResume = false,
+            ) ?: DownloadState(
+                downloading = false,
+                downloadedBytes = downloadedBytes,
+                totalBytes = entry.byteSize,
+                phase = Phase.INSTALLED,
+            )
+            states + (entry.id to next)
+        }
+    }
 
     private fun writeChunk(stream: OutputStream, buf: ByteArray, length: Int, part: File) {
         try {

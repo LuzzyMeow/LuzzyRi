@@ -26,8 +26,8 @@ android {
         applicationId = "com.luzzymeow.luzzyrp.rikkahub"
         minSdk = 26
         targetSdk = 37
-        versionCode = 138
-        versionName = "1.2.1"
+        versionCode = 139
+        versionName = "1.2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -194,6 +194,7 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 }
 
 dependencies {
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation(libs.quickjs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

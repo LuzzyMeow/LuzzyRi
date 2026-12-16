@@ -10,6 +10,7 @@ import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.localmodels.LocalModelSource
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
@@ -250,6 +251,7 @@ private val SAMPLE = Settings(
     ),
     backupReminderConfig = BackupReminderConfig(enabled = true),
     sponsorAlertDismissedAt = 7,
+    localModelPreferredSource = LocalModelSource.MODEL_SCOPE,
 )
 
 private val STORED_KEYS = setOf(
@@ -308,4 +310,5 @@ private val STORED_KEYS = setOf(
     "ui_script_settings",
     "backup_reminder_config",
     "sponsor_alert_dismissed_at",
+    "local_model_preferred_source",
 )

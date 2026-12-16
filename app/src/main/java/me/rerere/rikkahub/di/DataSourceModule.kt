@@ -313,10 +313,25 @@ val dataSourceModule = module {
     }
 
     single {
-        me.rerere.rikkahub.data.localmodels.LocalModelDownloadManager(context = get(), client = get())
+        me.rerere.rikkahub.data.localmodels.InstalledLocalModelRegistry(
+            rootDir = get<Context>().filesDir,
+        )
     }
 
-    single<InstalledLocalModelResolver> { DownloadedLocalModelResolver(get()) }
+    single {
+        me.rerere.rikkahub.data.localmodels.LocalModelDownloadManager(
+            context = get(),
+            client = get(),
+            registry = get(),
+        )
+    }
+
+    single<InstalledLocalModelResolver> {
+        DownloadedLocalModelResolver(
+            downloads = get(),
+            registry = get(),
+        )
+    }
 
     single { LocalModelProvider(resolver = get()) }
 

@@ -21,6 +21,10 @@ enum ErrorCode { MODEL_LOAD = 1, CONTEXT_OVERFLOW = 2, BACKEND = 3,
                  MODEL_NOT_FOUND = 4, CONTEXT_CREATE = 5, INVALID_REQUEST = 6 };
 enum FinishCode { EOS = 0, MAX_TOKENS = 1, STOP = 2, CANCELLED = 3, ERROR = 4 };
 
+// Repeat-penalty window, matching llama.cpp's own default for penalty_last_n.
+// Kept here (not as a JNI argument) because it is not user-tunable in this app.
+constexpr int DEFAULT_PENALTY_LAST_N = 64;
+
 struct Failure : std::runtime_error {
     int code;
     Failure(int code, const char * message) : std::runtime_error(message), code(code) {}
@@ -341,12 +345,15 @@ void decode(Session & session, llama_batch_ext * batch, const llama_token * toke
 }
 
 int generate(Session & session, std::string prompt, bool chat, int maxTokens, float temperature,
-             int topK, float topP, int seed, const std::vector<std::string> & stops,
+             int topK, float topP, float repeatPenalty, int seed, const std::vector<std::string> & stops,
              const std::vector<ChatMessage> & messages, Callback & callback, int & generated) {
     if (session.cancelled.load()) throw Cancelled{};
     if (maxTokens < 1 || topK < 1 || !std::isfinite(temperature) || temperature < 0 ||
         !std::isfinite(topP) || topP < 0 || topP > 1) {
         throw Failure(INVALID_REQUEST, "Invalid sampling parameters");
+    }
+    if (!std::isfinite(repeatPenalty) || repeatPenalty <= 0) {
+        throw Failure(INVALID_REQUEST, "Invalid repeat penalty");
     }
     auto * ctx = session.context.get();
     auto * model = session.model.get();
@@ -379,6 +386,13 @@ int generate(Session & session, std::string prompt, bool chat, int maxTokens, fl
     if (temperature == 0) {
         llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
     } else {
+        // 重复惩罚必须排在 top_k/top_p 之前：penalties 会改写 logits，先裁剪再惩罚会让
+        // 被惩罚的候选重新回到候选集里，效果与 llama.cpp 自己的默认顺序不一致。
+        // repeatPenalty == 1.0 表示关闭，此时完全不插入采样器，保持与改动前逐字节一致的行为。
+        if (repeatPenalty != 1.0f) {
+            llama_sampler_chain_add(sampler.get(), llama_sampler_init_penalties(
+                    llama_vocab_n_tokens(vocab), DEFAULT_PENALTY_LAST_N, repeatPenalty, 0.0f, 0.0f));
+        }
         llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(topK));
         llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_p(topP, 1));
         llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(temperature));
@@ -499,7 +513,7 @@ Java_me_rerere_ai_local_llamacpp_LlamaCppNative_nativeEmbed(
 extern "C" JNIEXPORT void JNICALL
 Java_me_rerere_ai_local_llamacpp_LlamaCppNative_nativeGenerate(
         JNIEnv * env, jclass, jlong handle, jbyteArray promptBytes, jboolean chat,
-        jint maxTokens, jfloat temperature, jint topK, jfloat topP, jint seed,
+        jint maxTokens, jfloat temperature, jint topK, jfloat topP, jfloat repeatPenalty, jint seed,
         jobjectArray stopBytes, jobject callbackObject, jobjectArray chatRoles, jobjectArray chatContents) {
     // Invoked by NativeLlamaCppBridge's independent Dispatchers.IO worker.
     // JNIEnv and callback references remain confined to this calling worker.
@@ -535,7 +549,7 @@ Java_me_rerere_ai_local_llamacpp_LlamaCppNative_nativeGenerate(
                 env->DeleteLocalRef(contentBytes);
             }
             reason = generate(*session, readBytes(env, promptBytes), chat, maxTokens, temperature,
-                              topK, topP, seed, stops, messages, callback, generated);
+                              topK, topP, repeatPenalty, seed, stops, messages, callback, generated);
         } catch (const Cancelled &) {
             reason = CANCELLED;
         } catch (const Failure & error) {

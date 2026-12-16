@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.RpMemoryBackfillProgress
 import me.rerere.rikkahub.data.model.RpMemoryEntry
+import me.rerere.rikkahub.data.model.RpMemoryRecallTrace
 import me.rerere.rikkahub.data.model.RpMemorySettings
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import kotlin.uuid.Uuid
@@ -158,6 +159,17 @@ class MemorySettingsVM(
             settingsStore.update { settings -> settings.copy(rpMemory = transform(settings.rpMemory)) }
         }
     }
+
+    suspend fun testRecall(
+        conversationId: String,
+        query: String,
+        entries: List<RpMemoryEntry>,
+    ): RpMemoryRecallTrace? = memoryManager.recallWithTrace(
+        conversationId = conversationId,
+        query = query,
+        settings = settingsStore.awaitLoaded(),
+        entries = entries,
+    )
 
     fun updateAssistant(assistant: Assistant) {
         viewModelScope.launch {

@@ -42,7 +42,7 @@ class LuzzyRpPresetsTest {
 
     @Test
     fun luzzyPresetIsAdditiveAndNotAnRpHubDuplicate() {
-        val luzzy = LuzzyExtraPresets.all.single().content
+        val luzzy = LuzzyExtraPresets.all.single { it.id == LuzzyExtraPresets.luzzyId }.content
 
         assertTrue(luzzy.contains("<luzzy_gm_core>"))
         LuzzyRpPresets.all.forEach { preset ->

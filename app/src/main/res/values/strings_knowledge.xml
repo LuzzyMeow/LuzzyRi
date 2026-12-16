@@ -1,0 +1,205 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <!-- 知识库（Knowledge Base）P1：入口、列表、详情、笔记编辑器、添加条目、RAG 配置、召回测试 -->
+
+  <!-- 入口 -->
+  <string name="knowledge_base_title">Knowledge base</string>
+  <string name="knowledge_base_desc">Upload files, notes and links, then retrieve them in chat</string>
+
+  <!-- 通用 -->
+  <string name="knowledge_save">Save</string>
+  <string name="knowledge_undo">Undo</string>
+  <string name="knowledge_name_label">Name</string>
+  <string name="knowledge_title_label">Title</string>
+
+  <!-- 状态（docs/knowledge-base-ui.md §7） -->
+  <string name="knowledge_status_idle">Pending</string>
+  <string name="knowledge_status_parsing">Parsing</string>
+  <string name="knowledge_status_chunking">Chunking</string>
+  <string name="knowledge_status_embedding">Embedding</string>
+  <string name="knowledge_status_completed">Ready</string>
+  <string name="knowledge_status_failed">Failed</string>
+  <string name="knowledge_status_deleting">Deleting</string>
+
+  <!-- 列表页 -->
+  <string name="knowledge_list_title">Knowledge base</string>
+  <string name="knowledge_list_new_base">New knowledge base</string>
+  <string name="knowledge_list_new_group">New group</string>
+  <string name="knowledge_list_group_ungrouped">Ungrouped</string>
+  <string name="knowledge_list_base_count">%1$d items</string>
+  <string name="knowledge_list_embedding_none">No embedding model</string>
+  <string name="knowledge_list_embedding_model">Embedding: %1$s</string>
+  <string name="knowledge_list_empty_title">No knowledge bases yet</string>
+  <string name="knowledge_list_empty_desc">Create one to start collecting material.</string>
+  <string name="knowledge_list_rename_base">Rename</string>
+  <string name="knowledge_list_move_group">Move to group</string>
+  <string name="knowledge_list_delete_base">Delete knowledge base</string>
+  <string name="knowledge_list_delete_base_confirm">Delete %1$s and all its items?</string>
+  <string name="knowledge_list_delete_base_done">Deleted %1$s</string>
+  <string name="knowledge_list_rename_group">Rename group</string>
+  <string name="knowledge_list_delete_group">Delete group</string>
+  <string name="knowledge_list_delete_group_confirm">Delete group %1$s? Its knowledge bases move to Ungrouped.</string>
+  <string name="knowledge_list_move_group_title">Move %1$s to</string>
+  <string name="knowledge_list_new_base_title">New knowledge base</string>
+  <string name="knowledge_list_rename_base_title">Rename knowledge base</string>
+  <string name="knowledge_list_new_group_title">New group</string>
+  <string name="knowledge_list_rename_group_title">Rename group</string>
+
+  <!-- 详情页 -->
+  <string name="knowledge_detail_add">Add</string>
+  <string name="knowledge_detail_rag">RAG settings</string>
+  <string name="knowledge_detail_recall_test">Recall test</string>
+  <string name="knowledge_detail_rebuild">Rebuild index</string>
+  <string name="knowledge_detail_cancel_index">Cancel</string>
+  <string name="knowledge_detail_empty_title">No items yet</string>
+  <string name="knowledge_detail_empty_desc">Add files, notes or links to index them.</string>
+  <string name="knowledge_detail_dir_empty">This folder is empty</string>
+  <string name="knowledge_detail_index_running_short">Indexing</string>
+  <string name="knowledge_detail_index_running">%1$s · %2$d/%3$d</string>
+  <string name="knowledge_detail_index_phase_prepare">Preparing</string>
+  <string name="knowledge_detail_index_phase_parse">Parsing</string>
+  <string name="knowledge_detail_index_phase_chunk">Chunking</string>
+  <string name="knowledge_detail_index_phase_embed">Embedding</string>
+  <string name="knowledge_detail_index_phase_commit">Finishing</string>
+  <string name="knowledge_detail_index_failed_title">Last index run failed</string>
+  <string name="knowledge_detail_index_failed_no_reason">No failure reason was recorded.</string>
+  <string name="knowledge_item_chunks">%1$d chunks</string>
+  <string name="knowledge_item_open_note">Open note</string>
+  <string name="knowledge_item_open_link">Open link</string>
+  <string name="knowledge_item_delete">Delete</string>
+  <string name="knowledge_item_retry">Retry</string>
+  <string name="knowledge_item_selected">%1$d selected</string>
+  <string name="knowledge_batch_delete">Delete %1$d</string>
+  <string name="knowledge_batch_clear">Clear selection</string>
+  <string name="knowledge_batch_delete_done">Deleted %1$d items</string>
+  <string name="knowledge_item_size_unknown">Unknown size</string>
+
+  <!-- 添加条目 -->
+  <string name="knowledge_add_title">Add to knowledge base</string>
+  <string name="knowledge_add_tab_file">Files</string>
+  <string name="knowledge_add_tab_note">Note</string>
+  <string name="knowledge_add_tab_link">Link</string>
+  <string name="knowledge_add_tab_directory">Folder</string>
+  <string name="knowledge_add_file_pick">Choose files</string>
+  <string name="knowledge_add_file_hint">Supported: %1$s</string>
+  <string name="knowledge_add_file_unsupported">Unsupported format: %1$s</string>
+  <string name="knowledge_add_file_legacy">Legacy Office formats are not supported. Convert them with Craft first.</string>
+  <string name="knowledge_add_file_too_large">%1$s exceeds the %2$d MB limit</string>
+  <string name="knowledge_add_file_added">Added %1$d files, indexing in background</string>
+  <string name="knowledge_add_file_none">No supported file selected</string>
+  <string name="knowledge_add_note_body">Body (Markdown)</string>
+  <string name="knowledge_add_note_empty_body">Note body is empty</string>
+  <string name="knowledge_add_link_url">Link URL</string>
+  <string name="knowledge_add_link_title">Title (optional)</string>
+  <string name="knowledge_add_link_invalid">Enter a valid http(s) link</string>
+  <string name="knowledge_add_link_fetching">Fetching page content…</string>
+  <string name="knowledge_add_link_failed">Could not fetch the page: %1$s</string>
+  <string name="knowledge_add_link_saved">Link added, indexing in background</string>
+  <string name="knowledge_add_directory_name">Folder name</string>
+  <string name="knowledge_add_directory_hint">Folders only group items; they are not indexed.</string>
+  <string name="knowledge_add_submit">Add</string>
+
+  <!-- RAG 配置 -->
+  <string name="knowledge_rag_title">RAG settings</string>
+  <string name="knowledge_rag_section_file">File processing</string>
+  <string name="knowledge_rag_section_embedding">Embedding</string>
+  <string name="knowledge_rag_section_retrieval">Retrieval</string>
+  <string name="knowledge_rag_section_chunking">Advanced chunking</string>
+  <string name="knowledge_rag_embedding_model">Embedding model</string>
+  <string name="knowledge_rag_embedding_auto">Auto-selected: %1$s</string>
+  <string name="knowledge_rag_embedding_none">No embedding model configured. Retrieval is unavailable.</string>
+  <string name="knowledge_rag_dimensions">Dimensions: %1$d</string>
+  <string name="knowledge_rag_top_k">Top K</string>
+  <string name="knowledge_rag_threshold">Score threshold</string>
+  <string name="knowledge_rag_hybrid">Hybrid search</string>
+  <string name="knowledge_rag_hybrid_p2">Coming in P2</string>
+  <string name="knowledge_rag_chunk_size">Chunk size</string>
+  <string name="knowledge_rag_chunk_overlap">Chunk overlap</string>
+  <string name="knowledge_rag_chunk_strategy">Chunking strategy</string>
+  <string name="knowledge_rag_strategy_structured">Structured</string>
+  <string name="knowledge_rag_strategy_delimiter">Delimiter</string>
+  <string name="knowledge_rag_separator">Separator</string>
+  <string name="knowledge_rag_overlap_invalid">Overlap must be smaller than chunk size</string>
+  <string name="knowledge_rag_size_invalid">Chunk size must be between %1$d and %2$d</string>
+  <string name="knowledge_rag_topk_invalid">Top K must be between %1$d and %2$d</string>
+  <string name="knowledge_rag_threshold_invalid">Threshold must be between 0 and 1</string>
+  <string name="knowledge_rag_rebuild_title">Rebuild index</string>
+  <string name="knowledge_rag_rebuild_message">Changing the embedding model recomputes %1$d items. Continue?</string>
+  <string name="knowledge_rag_rebuild_confirm">Rebuild</string>
+  <string name="knowledge_rag_saved">RAG settings saved</string>
+  <string name="knowledge_rag_rebuild_started">Reindexing in background</string>
+  <string name="knowledge_rag_save_blocked">Fix the highlighted fields first</string>
+
+  <!-- 召回测试 -->
+  <string name="knowledge_recall_title">Recall test</string>
+  <string name="knowledge_recall_query_hint">Ask something…</string>
+  <string name="knowledge_recall_run">Run</string>
+  <string name="knowledge_recall_empty_query">Enter a query</string>
+  <string name="knowledge_recall_no_hits">No matches above the threshold</string>
+  <string name="knowledge_recall_no_model">No embedding model configured for this knowledge base</string>
+  <string name="knowledge_recall_failed">Recall failed: %1$s</string>
+  <string name="knowledge_recall_history">Recent queries</string>
+  <string name="knowledge_recall_params">TopK %1$d · threshold %2$s · %3$s</string>
+  <string name="knowledge_recall_pure_vector">vector only</string>
+  <string name="knowledge_recall_score_cosine">cosine</string>
+  <string name="knowledge_recall_score_rrf">rrf</string>
+  <string name="knowledge_recall_heading">Section: %1$s</string>
+  <string name="knowledge_recall_chunk">#%1$d</string>
+  <string name="knowledge_recall_clear_history">Clear history</string>
+
+  <!-- 笔记编辑器 -->
+  <string name="knowledge_note_new_title">New note</string>
+  <string name="knowledge_note_edit_title">Edit note</string>
+  <string name="knowledge_note_body_label">Markdown</string>
+  <string name="knowledge_note_preview">Preview</string>
+  <string name="knowledge_note_saved">Saved</string>
+  <string name="knowledge_note_save_failed">Save failed: %1$s</string>
+  <string name="knowledge_note_too_long">Note exceeds %1$d characters</string>
+  <string name="knowledge_note_discard_title">Discard changes?</string>
+  <string name="knowledge_note_discard_confirm">Discard</string>
+  <string name="knowledge_note_preview_empty">Nothing to preview yet</string>
+  <string name="knowledge_note_md_bold">Bold</string>
+  <string name="knowledge_note_md_italic">Italic</string>
+  <string name="knowledge_note_md_strikethrough">Strikethrough</string>
+  <string name="knowledge_note_md_code">Inline code</string>
+  <string name="knowledge_note_md_code_block">Code block</string>
+  <string name="knowledge_note_md_heading">Heading</string>
+  <string name="knowledge_note_md_bullet_list">Bullet list</string>
+  <string name="knowledge_note_md_numbered_list">Numbered list</string>
+  <string name="knowledge_note_md_quote">Quote</string>
+  <string name="knowledge_note_md_link">Link</string>
+  <string name="knowledge_note_md_divider">Divider</string>
+  <string name="knowledge_note_md_preview_toggle">Toggle preview</string>
+  <string name="knowledge_note_body_placeholder">Type your note here…</string>
+  <string name="knowledge_note_md_underline">Underline</string>
+  <string name="knowledge_note_md_text_style">Text style</string>
+  <string name="knowledge_note_md_text_style_body">Body text</string>
+  <string name="knowledge_note_md_h1">Heading 1</string>
+  <string name="knowledge_note_md_h2">Heading 2</string>
+  <string name="knowledge_note_md_h3">Heading 3</string>
+  <string name="knowledge_note_md_checkbox">Checklist item</string>
+  <string name="knowledge_note_md_math">Inline formula</string>
+  <string name="knowledge_note_md_table">Table</string>
+  <string name="knowledge_note_md_grid">Grid table</string>
+  <string name="knowledge_note_md_table_column">Column</string>
+  <string name="knowledge_note_md_undo">Undo</string>
+  <string name="knowledge_note_md_redo">Redo</string>
+  <string name="knowledge_add_note_hint">Notes are indexed as Markdown; no file upload needed</string>
+
+  <!-- Character binding (shared by the tool page and the knowledge page) -->
+  <string name="knowledge_binding_tool_title">Bound libraries</string>
+  <string name="knowledge_binding_tool_desc">Only the checked libraries can be searched by this character; with none checked it sees no knowledge content at all</string>
+  <string name="knowledge_binding_assistant_title">Bound characters</string>
+  <string name="knowledge_binding_assistant_desc">Check the characters allowed to use this library</string>
+  <string name="knowledge_binding_assistant_none_warning">No character bound: this library will not be used by any character. Check at least one so its content can be retrieved.</string>
+  <string name="knowledge_binding_loading">Loading…</string>
+  <string name="knowledge_binding_no_libraries">No libraries yet. Create one on the knowledge page first.</string>
+  <string name="knowledge_binding_no_assistants">No characters yet. Create one on the characters page first.</string>
+  <string name="knowledge_binding_base_summary">%1$d items · index generation %2$d</string>
+  <string name="knowledge_binding_done">Done</string>
+  <string name="knowledge_detail_bind_assistants">Bound characters</string>
+  <string name="knowledge_detail_bound_assistants">%1$d characters bound</string>
+  <string name="knowledge_detail_bound_assistants_none">No character bound; nothing can use this library</string>
+  <string name="knowledge_list_bound_none">No characters bound</string>
+  <string name="knowledge_list_bound_assistants">Characters: %1$s</string>
+</resources>

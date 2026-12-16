@@ -39,15 +39,15 @@ import kotlin.math.roundToInt
 /**
  * 聊天流式吐字样式预设。
  *
- * key 与 Settings.displaySetting.luminaStreamingPreset 的存储值保持一致。
+ * 目前只保留「柔和」（[SOFT]）一种样式，用户不可调。
+ * [fromKey] 仅用于兼容历史设置值（"soft"/"flow"/"vivid"）：除 "soft" 外的任何值
+ * （含 null、未知字符串）一律回退到 [SOFT]，保证老用户设置不会崩溃或产生空样式。
  */
 enum class LuminaStreamingPreset(val key: String, val durationMillis: Int) {
-    SOFT("soft", 2600),
-    FLOW("flow", 1800),
-    VIVID("vivid", 1300);
+    SOFT("soft", 2600);
 
     companion object {
-        val DEFAULT = FLOW
+        val DEFAULT = SOFT
 
         fun fromKey(key: String?): LuminaStreamingPreset =
             entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: DEFAULT
@@ -57,8 +57,13 @@ enum class LuminaStreamingPreset(val key: String, val durationMillis: Int) {
 /**
  * 只负责“已显示到第几个字素”的纯逻辑；不依赖 Compose，便于 JVM 单测。
  *
- * 吐字队列按字素推进，默认约 30 字/秒。积压超过最大追赶延迟（1.2 秒对应的字数）时直接跳到边界，
- * 避免长回复越落越远。同时参与动效的尾部字素数最多 240。
+ * 吐字是**同步匀速**推进：每帧把「已流逝时间 × 30 字/秒」累加进 [advance]，由该累计量直接决定
+ * 应显示的字素数；不存在独立的异步追赶队列，也不会以低于 30 字/秒的速率慢慢追上（累计量只保留
+ * 不足 1 个字素的小数余量，不会落后于目标速率）。
+ *
+ * 唯一例外是积压保护：当「已到达但未显示」的字素数超过最大追赶延迟 0.8 秒对应的字数
+ * （30 × 0.8 = 24 字）时，立即对齐到文本末尾，避免长回复越落越远。
+ * 同时参与动效的尾部字素数最多 240。
  */
 class LuminaRevealController(
     private val charsPerSecond: Float = DEFAULT_CHARS_PER_SECOND,
@@ -67,7 +72,7 @@ class LuminaRevealController(
 ) {
     companion object {
         const val DEFAULT_CHARS_PER_SECOND = 30f
-        const val DEFAULT_MAX_CATCH_UP_DELAY_SECONDS = 1.2f
+        const val DEFAULT_MAX_CATCH_UP_DELAY_SECONDS = 0.8f
         const val DEFAULT_MAX_ANIMATED_CHARS = 240
 
         fun splitGraphemes(text: String): List<String> = splitLuminaGraphemes(text)
@@ -162,7 +167,13 @@ class LuminaRevealController(
         }
     }
 
-    /** 推进 [deltaSeconds] 秒的吐字；积压超过追赶上限时直接显示到边界。 */
+    /**
+     * 推进 [deltaSeconds] 秒的吐字。
+     *
+     * 同步匀速：应显示字数完全由「已流逝时间 × [charsPerSecond]」的累计量决定（小数余量留到下一帧），
+     * 因此吐字速率恒定为 30 字/秒，不依赖任何异步追赶队列。
+     * 积压（已到达未显示）超过 [catchUpLimitChars]（0.8 秒对应的 24 字）时立即显示到文本末尾。
+     */
     fun advance(deltaSeconds: Double) {
         if (!isStreaming) return
         if (!deltaSeconds.isFinite() || deltaSeconds <= 0.0) return
@@ -304,8 +315,10 @@ private fun isGraphemeExtend(cp: Int): Boolean {
  * 流式文字“流光吐字”渲染。
  *
  * - 非流式：直接渲染全文，不创建无限动画、不绘渐变/光晕。
- * - 流式：按字素以约 30 字/秒推进，尾部最多 240 字带流动渐变，下面叠一层 blur(4.dp)、
- *   alpha≈0.35 的同色光晕；最新吐出的字素段做 180ms 的 alpha/blur/translationY 入场。
+ * - 流式：按字素以 30 字/秒同步匀速推进（每帧由「已流逝时间 × 30」直接决定应显示字数），
+ *   尾部最多 240 字带「柔和」单色微光渐变，下面叠一层 blur(4.dp)、alpha≈0.35 的同色光晕；
+ *   最新吐出的字素段做 180ms 的 alpha/blur/translationY 入场。
+ * - 样式固定为 [LuminaStreamingPreset.SOFT]，用户不可调；[preset] 参数仅为兼容历史调用方保留。
  */
 @Composable
 fun LuminaStreamingText(
@@ -313,7 +326,7 @@ fun LuminaStreamingText(
     streaming: Boolean,
     modifier: Modifier = Modifier,
     style: TextStyle = LocalTextStyle.current,
-    preset: LuminaStreamingPreset = LuminaStreamingPreset.FLOW,
+    preset: LuminaStreamingPreset = LuminaStreamingPreset.SOFT,
 ) {
     if (!streaming) {
         Text(
@@ -389,7 +402,7 @@ private fun LuminaStreamingContent(
         label = "lumina_phase",
     )
 
-    val brushColors = luminaBrushColors(preset)
+    val brushColors = luminaBrushColors()
     val spanPx = maxOf(containerWidthPx.toFloat(), 1f) * 1.6f
     val startX = -spanPx + phase * spanPx * 2f
     val brush = Brush.linearGradient(
@@ -480,28 +493,13 @@ private fun LuminaStreamingContent(
 }
 
 @Composable
-private fun luminaBrushColors(preset: LuminaStreamingPreset): List<Color> {
+private fun luminaBrushColors(): List<Color> {
     val scheme = MaterialTheme.colorScheme
-    return when (preset) {
-        LuminaStreamingPreset.SOFT -> listOf(
-            scheme.primary.copy(alpha = 0.55f),
-            scheme.primary,
-            scheme.secondary.copy(alpha = 0.55f),
-            scheme.primary.copy(alpha = 0.55f),
-        )
-        LuminaStreamingPreset.FLOW -> listOf(
-            scheme.primary,
-            scheme.tertiary,
-            scheme.secondary,
-            scheme.primary,
-        )
-        LuminaStreamingPreset.VIVID -> listOf(
-            Color(0xFFFF5F6D),
-            Color(0xFFFFC371),
-            Color(0xFF47E6B1),
-            Color(0xFF4CC9F0),
-            Color(0xFF9D7CFF),
-            Color(0xFFFF5F6D),
-        )
-    }
+    // 唯一「柔和」配色：主色单色微光，仅在两端降低 alpha，避免出现多色流转
+    return listOf(
+        scheme.primary.copy(alpha = 0.55f),
+        scheme.primary,
+        scheme.secondary.copy(alpha = 0.55f),
+        scheme.primary.copy(alpha = 0.55f),
+    )
 }

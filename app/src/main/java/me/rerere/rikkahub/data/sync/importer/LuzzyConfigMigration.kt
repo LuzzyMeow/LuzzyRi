@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ImportBatchEntity
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.RpMemoryEntry
 import me.rerere.rikkahub.data.model.withRpCardDefaults
@@ -253,7 +254,13 @@ object LuzzyConfigMigration {
                 },
                 chatModelId = null,
                 workspaceId = null,
-            ).withRpCardDefaults()
+            ).let { importedAssistant ->
+                if (importedAssistant.memoryModeChosen && importedAssistant.memoryMode == AssistantMemoryMode.RP) {
+                    importedAssistant.withRpCardDefaults(clearUserFeatures = false)
+                } else {
+                    importedAssistant
+                }
+            }
             val existing = assistants.firstOrNull { it.id == assistant.id }
             when {
                 existing == null -> assistants += remapped

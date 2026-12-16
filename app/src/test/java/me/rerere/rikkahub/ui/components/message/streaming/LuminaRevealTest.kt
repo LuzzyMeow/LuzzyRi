@@ -30,14 +30,15 @@ class LuminaRevealTest {
     fun catchUpJumpsWhenBacklogExceedsMaxDelay() {
         val controller = LuminaRevealController()
         val limit = controller.catchUpLimitChars
-        assertEquals(36, limit)
+        // 30 字/秒 × 0.8 秒 = 24 字
+        assertEquals(24, limit)
 
         // 积压未超过上限时仍按字速推进
         controller.updateText("a".repeat(limit), streaming = true)
         controller.advance(1.0 / 30.0)
         assertEquals(1, controller.revealedCount)
 
-        // 积压超过 1.2 秒对应字数时直接跳到边界，避免越落越远
+        // 积压超过 0.8 秒对应字数时直接跳到边界，避免越落越远
         val longText = "a".repeat(limit + 1)
         val catchUpController = LuminaRevealController()
         catchUpController.updateText(longText, streaming = true)
@@ -45,6 +46,43 @@ class LuminaRevealTest {
         assertEquals(longText, catchUpController.revealedText)
         assertTrue(catchUpController.isCaughtUp)
         assertEquals(0, catchUpController.pendingCount)
+    }
+
+    @Test
+    fun revealRateIsSynchronousAndConstant() {
+        // 文本长度取 24（= catchUpLimitChars），确保全程不触发积压跳跃，只考察匀速推进
+        val controller = LuminaRevealController()
+        controller.updateText("字".repeat(24), streaming = true)
+
+        // 0.4 秒 → 12 字（30 字/秒），逐帧同步推进，无异步追赶队列
+        repeat(12) { controller.advance(1.0 / 30.0) }
+        assertEquals(12, controller.revealedCount)
+
+        // 再 0.4 秒（累计 0.8 秒）→ 24 字，正好追上全部文本
+        repeat(12) { controller.advance(1.0 / 30.0) }
+        assertEquals(24, controller.revealedCount)
+        assertEquals("字".repeat(24), controller.revealedText)
+        assertTrue(controller.isCaughtUp)
+
+        // 小数余量跨帧保留：0.05 秒（1.5 字）先显示 1 字，余 0.5 字带入下一帧
+        val fractional = LuminaRevealController()
+        fractional.updateText("字".repeat(24), streaming = true)
+        fractional.advance(0.05)
+        assertEquals(1, fractional.revealedCount)
+        fractional.advance(0.05)
+        assertEquals(3, fractional.revealedCount)
+    }
+
+    @Test
+    fun presetKeysFallBackToSoft() {
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.fromKey("soft"))
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.fromKey("SOFT"))
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.fromKey("flow"))
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.fromKey("vivid"))
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.fromKey(null))
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.fromKey("unknown"))
+        assertEquals(1, LuminaStreamingPreset.entries.size)
+        assertEquals(LuminaStreamingPreset.SOFT, LuminaStreamingPreset.DEFAULT)
     }
 
     @Test

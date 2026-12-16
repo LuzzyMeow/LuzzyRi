@@ -44,6 +44,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
+import me.rerere.rikkahub.data.ai.TITLE_UNCHANGED
+import me.rerere.rikkahub.data.ai.shouldRefreshDynamicTitle
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.RpMemoryManager
 import me.rerere.rikkahub.data.ai.TranslationHandler
@@ -1033,19 +1035,50 @@ class ChatService(
         withLoadedSession<Unit>(conversationId) { session ->
             val incarnation = session.incarnation
             val conversation = session.state.value
-            if (!force && conversation.title.isNotBlank()) return@withLoadedSession
+            val titleAtRequest = conversation.title
+            val manualFlagAtRequest = conversation.titleManuallyEdited
+            if (!force && manualFlagAtRequest) return@withLoadedSession
 
             val settings = settingsStore.awaitLoaded()
             // 关掉自动生成后只跳过对话结束时的自动调用，手动重新生成照常执行
             if (!force && !settings.enableAutoTitle) return@withLoadedSession
 
+            val isInitialTitle = conversation.title.isBlank()
+            val refreshDynamicTitle = !force && shouldRefreshDynamicTitle(conversation)
+            if (!force && !isInitialTitle && !refreshDynamicTitle) return@withLoadedSession
+            val titleModel = if (refreshDynamicTitle) {
+                settings.getChatModelOf(conversation) ?: return@withLoadedSession
+            } else {
+                null
+            }
+
             runCatching {
-                val title = metaGenerator.generateTitle(settings, conversation)
+                val title = metaGenerator.generateTitle(
+                    settings = settings,
+                    conversation = conversation,
+                    modelOverride = titleModel,
+                    unchangedTitle = titleAtRequest.takeIf { refreshDynamicTitle },
+                )
+                if (title == TITLE_UNCHANGED) return@runCatching
                 // 只写标题这一列：这时可能已经在生成下一轮，不能把还没生成完的内容一起落库。
-                // 生成期间会话被删除的话不写入
+                // 若请求期间用户改名或删除会话，标题来源检查会阻止旧结果写回。
                 session.updateMetadata(
-                    transform = { it.copy(title = title) },
-                    persist = { conversationRepo.updateTitle(conversationId, title) },
+                    transform = { current ->
+                        if (current.title != titleAtRequest ||
+                            current.titleManuallyEdited != manualFlagAtRequest
+                        ) {
+                            current
+                        } else {
+                            current.copy(title = title, titleManuallyEdited = false)
+                        }
+                    },
+                    persist = { updated ->
+                        if (updated.title == title && !updated.titleManuallyEdited &&
+                            (title != titleAtRequest || manualFlagAtRequest)
+                        ) {
+                            conversationRepo.updateTitle(conversationId, title, manuallyEdited = false)
+                        }
+                    },
                     expectedIncarnation = incarnation,
                 )
             }.onFailure {
@@ -1494,7 +1527,7 @@ class ChatService(
     suspend fun updateTitle(conversationId: Uuid, title: String) {
         updateColumn(
             conversationId = conversationId,
-            transform = { it.copy(title = title) },
+            transform = { it.copy(title = title, titleManuallyEdited = true) },
             persist = { conversationRepo.updateTitle(conversationId, title) },
         )
     }

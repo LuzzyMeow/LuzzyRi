@@ -4,6 +4,8 @@ import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,21 +13,28 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
@@ -51,12 +60,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.FileEdit
 import me.rerere.hugeicons.stroke.Image02
@@ -72,6 +83,8 @@ import me.rerere.rikkahub.data.craft.CraftProbeStatus
 import me.rerere.rikkahub.data.craft.CraftStore
 import me.rerere.rikkahub.data.craft.CraftUpdateChecker
 import me.rerere.rikkahub.data.craft.InstalledCraft
+import me.rerere.rikkahub.data.craft.PythonRuntimeManager
+import me.rerere.rikkahub.data.craft.PythonRuntimeState
 import me.rerere.rikkahub.utils.toLocalDateTime
 import java.time.Instant
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -155,6 +168,9 @@ fun SettingCraftPage() {
     val error by vm.error.collectAsStateWithLifecycle()
     val installedAppId by vm.installedAppId.collectAsStateWithLifecycle()
     val updateCheck by vm.updateCheck.collectAsStateWithLifecycle()
+    val pythonState by vm.pythonState.collectAsStateWithLifecycle()
+    val batch by vm.batch.collectAsStateWithLifecycle()
+    val batchOutcome by vm.batchOutcome.collectAsStateWithLifecycle()
     val store: CraftStore = koinInject()
     val updateChecker: CraftUpdateChecker = koinInject()
     val abi = remember(store) { store.abi() }
@@ -167,9 +183,33 @@ fun SettingCraftPage() {
     val installedAppName = installedAppId?.let { stringResourceForApp(it) }
     val installedCount = state.installed.size
     val installedBytes = state.installed.values.sumOf { it.sizeBytes }
+    val batchDoneMessage = stringResource(R.string.craft_install_all_done)
+    val batchPartialMessage = stringResource(R.string.craft_install_all_partial)
+    val pythonInstalled = pythonState is PythonRuntimeState.Installed
+    val plan = remember(manifest.apps, state.installed, abi, pythonInstalled) {
+        planCraftBatch(
+            apps = manifest.apps,
+            installed = state.installed,
+            abi = abi,
+            pythonInstalled = pythonInstalled,
+        )
+    }
+    val busy = progress != null || batch.installing || pythonState is PythonRuntimeState.Installing
 
     LaunchedEffect(vm, updateChecker) {
         vm.bindUpdateChecker { updateChecker.check() }
+    }
+
+    LaunchedEffect(batchOutcome) {
+        batchOutcome?.let { outcome ->
+            val message = if (outcome.failed == 0) {
+                batchDoneMessage.format(outcome.done)
+            } else {
+                batchPartialMessage.format(outcome.done, outcome.failed, outcome.lastError.orEmpty())
+            }
+            snackbarHostState.showSnackbar(message)
+            vm.consumeBatchOutcome()
+        }
     }
 
     LaunchedEffect(installedAppId, installedAppName) {
@@ -250,6 +290,24 @@ fun SettingCraftPage() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            item(key = "overview") {
+                CraftBatchOverviewCard(
+                    plan = plan,
+                    batch = batch,
+                    progress = progress,
+                    pythonState = pythonState,
+                    busy = busy,
+                    onInstallAll = { vm.installAll() },
+                )
+            }
+            item(key = "python") {
+                PythonRuntimeRow(
+                    pythonState = pythonState,
+                    busy = busy,
+                    onInstall = { vm.installPython() },
+                    onUninstall = { vm.uninstallPython() },
+                )
+            }
             craftGroups.forEach { group ->
                 val apps = group.appIds.mapNotNull { id -> manifest.apps.firstOrNull { it.id == id } }
                 if (apps.isNotEmpty()) {
@@ -284,7 +342,7 @@ fun SettingCraftPage() {
                                             progress = appProgress,
                                             downloadBytes = asset?.size ?: 0L,
                                             abiSupported = asset != null,
-                                            actionsEnabled = progress == null,
+                                            actionsEnabled = !busy,
                                             updateVersion = store.updateAvailable(app),
                                             updateCheck = updateCheck.takeIf { it.appId == app.id },
                                             updateChecking = updateCheck.checking,
@@ -322,6 +380,342 @@ fun SettingCraftPage() {
 @Composable
 private fun stringResourceForApp(appId: String): String =
     stringResource(metadataFor(appId).nameRes)
+
+/**
+ * 顶部总览卡: 就绪进度环 X/Y、待下载数量与体积、一键按钮、组件就绪度小条。
+ * 一键下载进行中改为显示当前阶段与进度, 全部就绪时按钮禁用并提示已是最新。
+ */
+@Composable
+private fun CraftBatchOverviewCard(
+    plan: CraftBatchPlan,
+    batch: CraftBatchState,
+    progress: CraftInstallProgress?,
+    pythonState: PythonRuntimeState,
+    busy: Boolean,
+    onInstallAll: () -> Unit,
+) {
+    val reducedMotion = remember { !ValueAnimator.areAnimatorsEnabled() }
+    val fraction = if (plan.totalCount <= 0) 0f else plan.readyCount.toFloat() / plan.totalCount
+    val animated by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = if (reducedMotion) tween(0) else tween(420, easing = FastOutSlowInEasing),
+        label = "craftBatchRing",
+    )
+    val subtitle = when {
+        batch.installing -> batchStageLabel(batch, progress, pythonState)
+        busy -> stringResource(R.string.craft_wait_install)
+        plan.pendingCount == 0 -> stringResource(R.string.craft_install_all_ready)
+        else -> stringResource(
+            R.string.craft_install_all_desc,
+            plan.pendingCount,
+            formatMegabytes(plan.pendingBytes),
+        )
+    }
+    val container = MaterialTheme.colorScheme.primaryContainer
+    val onContainer = MaterialTheme.colorScheme.onPrimaryContainer
+    val allReady = plan.pendingCount == 0
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = container,
+        contentColor = onContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(46.dp)) {
+                    CircularProgressIndicator(
+                        progress = { animated },
+                        modifier = Modifier.size(46.dp),
+                        color = onContainer,
+                        trackColor = onContainer.copy(alpha = 0.18f),
+                        strokeWidth = 4.dp,
+                    )
+                    Text(
+                        text = stringResource(R.string.craft_ready_count, plan.readyCount, plan.totalCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onContainer,
+                        maxLines = 1,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.craft_install_all_title),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onContainer.copy(alpha = 0.82f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.craft_overview_includes_python),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onContainer.copy(alpha = 0.62f),
+                        maxLines = 1,
+                    )
+                }
+                if (busy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = onContainer,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    FilledTonalButton(onClick = onInstallAll, enabled = !allReady) {
+                        Icon(
+                            HugeIcons.Download04,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (allReady) {
+                                stringResource(R.string.craft_install_all_ready)
+                            } else {
+                                stringResource(R.string.craft_start_download)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                plan.components.forEach { component ->
+                    val transferring = when {
+                        component.appId == null -> pythonState is PythonRuntimeState.Installing
+                        else -> progress?.appId == component.appId
+                    }
+                    val pipColor by animateColorAsState(
+                        targetValue = when {
+                            component.ready -> onContainer
+                            transferring -> onContainer.copy(alpha = 0.55f)
+                            else -> onContainer.copy(alpha = 0.16f)
+                        },
+                        animationSpec = if (reducedMotion) tween(0) else tween(220),
+                        label = "craftBatchPip",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .background(pipColor, RoundedCornerShape(2.dp)),
+                    )
+                }
+            }
+            if (batch.installing) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val stageFraction = batchStageFraction(batch, progress, pythonState)
+                    val animatedStage by animateFloatAsState(
+                        targetValue = stageFraction ?: 0f,
+                        animationSpec = if (reducedMotion) tween(0) else MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "craftBatchStage",
+                    )
+                    if (reducedMotion) {
+                        LinearProgressIndicator(
+                            progress = { stageFraction ?: 0f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (stageFraction != null) {
+                        LinearWavyProgressIndicator(
+                            progress = { animatedStage },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.craft_batch_component_progress,
+                            batch.done,
+                            batch.total,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onContainer.copy(alpha = 0.82f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 一键下载中的当前阶段文案: Python → 某个 Craft 工具 → 收尾。 */
+@Composable
+private fun batchStageLabel(
+    batch: CraftBatchState,
+    progress: CraftInstallProgress?,
+    pythonState: PythonRuntimeState,
+): String = when {
+    batch.pythonStage -> when (val installing = pythonState as? PythonRuntimeState.Installing) {
+        null -> stringResource(R.string.craft_python_installing_unknown)
+        else -> installing.progress?.let {
+            stringResource(R.string.craft_python_installing, (it * 100).toInt())
+        } ?: stringResource(R.string.craft_python_installing_unknown)
+    }
+    progress != null -> progressStageLabel(progress)
+    batch.currentAppId != null -> stringResource(
+        R.string.craft_batch_installing_app,
+        stringResourceForApp(batch.currentAppId),
+    )
+    else -> stringResource(R.string.craft_wait_install)
+}
+
+/** 当前阶段的进度比例; 未知时返回 null 表示不确定进度。 */
+private fun batchStageFraction(
+    batch: CraftBatchState,
+    progress: CraftInstallProgress?,
+    pythonState: PythonRuntimeState,
+): Float? = when {
+    batch.pythonStage -> (pythonState as? PythonRuntimeState.Installing)?.progress
+    progress != null -> progress.totalBytes?.takeIf { it > 0 }?.let {
+        (progress.bytesRead.toFloat() / it).coerceIn(0f, 1f)
+    }
+    else -> null
+}
+
+/** 单个组件安装阶段文案, 与 InstallProgress 保持一致的口径。 */
+@Composable
+private fun progressStageLabel(progress: CraftInstallProgress): String {
+    val total = progress.totalBytes?.takeIf { it > 0 }
+    return when {
+        progress.stage == CraftInstallProgress.Stage.VERIFYING -> stringResource(R.string.craft_tool_verifying)
+        progress.stage == CraftInstallProgress.Stage.EXTRACTING -> stringResource(R.string.craft_tool_extracting_short)
+        progress.stage == CraftInstallProgress.Stage.SMOKE_TEST -> stringResource(R.string.craft_tool_smoke)
+        progress.stage == CraftInstallProgress.Stage.DONE -> stringResource(R.string.craft_tool_done)
+        total != null -> stringResource(
+            R.string.craft_tool_downloading,
+            "%.1f".format(progress.bytesRead / 1024.0 / 1024.0),
+            formatMegabytes(total),
+        )
+        else -> stringResource(R.string.craft_tool_downloading_short)
+    }
+}
+
+/** Python 运行时独立一条: 版本、体积、状态, 可单独安装/卸载。 */
+@Composable
+private fun PythonRuntimeRow(
+    pythonState: PythonRuntimeState,
+    busy: Boolean,
+    onInstall: () -> Unit,
+    onUninstall: () -> Unit,
+) {
+    val installed = pythonState as? PythonRuntimeState.Installed
+    val failed = pythonState as? PythonRuntimeState.Failed
+    val installing = pythonState as? PythonRuntimeState.Installing
+    val reducedMotion = remember { !ValueAnimator.areAnimatorsEnabled() }
+    val statusColor by animateColorAsState(
+        targetValue = when {
+            installed != null -> MaterialTheme.colorScheme.primary
+            failed != null -> MaterialTheme.colorScheme.error
+            installing != null -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.outline
+        },
+        animationSpec = if (reducedMotion) tween(0) else tween(220),
+        label = "craftPythonStatus",
+    )
+    val description = when {
+        installed != null -> stringResource(
+            R.string.craft_python_installed,
+            installed.version,
+            formatMegabytes(installed.sizeBytes),
+        )
+        installing != null -> installing.progress?.let {
+            stringResource(R.string.craft_python_installing, (it * 100).toInt())
+        } ?: stringResource(R.string.craft_python_installing_unknown)
+        failed != null -> stringResource(R.string.craft_python_failed, failed.reason)
+        else -> stringResource(
+            R.string.craft_python_desc,
+            formatMegabytes(PythonRuntimeManager.APPROX_DOWNLOAD_BYTES),
+        )
+    }
+    CardGroup(title = { Text(stringResource(R.string.craft_python_group)) }) {
+        item(
+            leadingContent = {
+                CardGroupIcon(
+                    icon = HugeIcons.Code,
+                    containerColor = if (installed != null) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (installed != null) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            },
+            headlineContent = {
+                Text(stringResource(R.string.craft_python_base, PythonRuntimeManager.PYTHON_VERSION))
+            },
+            supportingContent = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (failed != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    Text(
+                        text = stringResource(R.string.craft_python_bundled_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                    )
+                    installing?.progress?.let { fraction ->
+                        if (reducedMotion) {
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            LinearWavyProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when {
+                            installing != null -> Unit
+                            installed != null -> CraftAction(
+                                text = stringResource(R.string.craft_python_uninstall),
+                                onClick = onUninstall,
+                                enabled = !busy,
+                                destructive = true,
+                            )
+                            failed != null -> CraftAction(
+                                text = stringResource(R.string.craft_python_retry),
+                                onClick = onInstall,
+                                enabled = !busy,
+                                icon = HugeIcons.Download04,
+                            )
+                            else -> CraftAction(
+                                text = stringResource(R.string.craft_python_download),
+                                onClick = onInstall,
+                                enabled = !busy,
+                                icon = HugeIcons.Download04,
+                            )
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

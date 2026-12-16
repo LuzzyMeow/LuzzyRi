@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,20 +10,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -33,36 +28,36 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.ai.provider.providers.local.LocalSamplingSettings
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.localmodels.LocalModelCatalog
 import me.rerere.rikkahub.data.localmodels.LocalModelDownloadManager
 import me.rerere.rikkahub.data.localmodels.LocalModelEntry
 import me.rerere.rikkahub.data.localmodels.LocalModelKind
-import me.rerere.rikkahub.data.localmodels.RemoteModelDetail
+import me.rerere.rikkahub.data.localmodels.LocalModelSamplingAdvisor
+import me.rerere.rikkahub.data.localmodels.LocalModelSamplingRecommendation
+import me.rerere.rikkahub.data.localmodels.LocalSamplingRecommendationSource
+import me.rerere.rikkahub.data.localmodels.LocalModelSource
 import me.rerere.rikkahub.data.localmodels.RemoteModelCatalog
+import me.rerere.rikkahub.data.localmodels.RemoteModelDetail
 import me.rerere.rikkahub.data.localmodels.RemoteModelFile
 import me.rerere.rikkahub.data.localmodels.totalByteSize
+import me.rerere.rikkahub.data.localmodels.urlFor
+import java.io.File
 import java.util.Locale
 
-/** 详情页右侧/底部面板的三种状态；列表与详情都由页面统一持有。 */
+/** 详情页右侧/底部面板的加载状态，列表与详情都由页面统一持有。 */
 internal sealed interface RemoteDetailState {
     data object Idle : RemoteDetailState
     data object Loading : RemoteDetailState
@@ -70,13 +65,13 @@ internal sealed interface RemoteDetailState {
     data object Failed : RemoteDetailState
 }
 
-/** ModelScope 仓库探测结果。hf-mirror 与 HuggingFace 与 HF 同仓库，恒可用。 */
+/** ModelScope 仓库探测结果：hf-mirror 与 HuggingFace 是 HF 同仓库，不用探测。 */
 internal enum class SourceProbe { PROBING, AVAILABLE, UNAVAILABLE }
 
 internal object ModelHub {
     const val WIDE_BREAKPOINT_DP = 720
 
-    /** 列表 0.45 / 详情 0.55 的左右分栏宽度比。 */
+    /** 列表 0.45 / 详情 0.55 的左右分栏比例。 */
     const val LIST_WEIGHT = 0.45f
     const val DETAIL_WEIGHT = 0.55f
 }
@@ -94,7 +89,7 @@ internal fun formatModelCount(count: Long): String = when {
     else -> count.toString()
 }
 
-/** 远程详情日期只取日期部分，避免把 ISO 时间串原样塞进列表。 */
+/** 远端更新时间只取日期部分，保留 ISO 时间串原样，不在列表里做时区换算。 */
 internal fun formatModelDate(value: String?): String? =
     value?.takeIf { it.isNotBlank() }?.take(10)
 
@@ -150,7 +145,7 @@ internal fun buildRemoteEntry(
         license = detail.license ?: "unknown",
         languages = emptyList(),
         tags = detail.tags,
-        kind = LocalModelKind.CHAT,
+        kind = inferRemoteKind(detail),
         verified = true,
         modelScopeRepository = if (modelScopeAvailable) detail.id else null,
         modelScopeRevision = "master",
@@ -158,6 +153,21 @@ internal fun buildRemoteEntry(
     )
 }
 
+/**
+ * 远端条目的类型跟随目录里同一仓库的声明。
+ *
+ * 类型是仓库的属性而不是某个量化文件的属性：`Qwen/Qwen3-Embedding-0.6B-GGUF` 的所有量化都是
+ * 嵌入模型。原实现一律按 [LocalModelKind.CHAT] 构造，导致从「发现」页下载非目录命中的量化版本
+ * 后拿不到「设为记忆向量模型」入口（只有 repository + fileName + sha256 三者全等才命中目录条目）。
+ * 目录里没有这个仓库时仍按聊天模型处理，因为发现页下载的绝大多数是聊天模型。
+ */
+internal fun inferRemoteKind(detail: RemoteModelDetail): LocalModelKind =
+    LocalModelCatalog.models.firstOrNull { it.repository == detail.id }?.kind
+        ?: LocalModelKind.CHAT
+
+/**
+ * 远端模型详情面板。宽屏右栏与窄屏底部弹层共用这一份实现，只由调用方传 modifier。
+ */
 @Composable
 internal fun RemoteModelDetailPanel(
     state: RemoteDetailState,
@@ -167,15 +177,21 @@ internal fun RemoteModelDetailPanel(
     entry: LocalModelEntry?,
     downloadState: LocalModelDownloadManager.DownloadState?,
     installed: Boolean,
+    downloadSource: LocalModelSource,
     onDownload: (LocalModelEntry) -> Unit,
     onPause: (LocalModelEntry) -> Unit,
     onDelete: (LocalModelEntry) -> Unit,
+    onSetChatModel: (LocalModelEntry) -> Unit,
     onRetry: () -> Unit,
     catalog: RemoteModelCatalog,
     modifier: Modifier = Modifier,
 ) {
     when (state) {
-        RemoteDetailState.Idle -> DetailPlaceholder(modifier)
+        RemoteDetailState.Idle -> HubPlaceholder(
+            title = stringResource(R.string.model_hub_detail_empty),
+            hint = stringResource(R.string.model_hub_detail_empty_hint),
+            modifier = modifier,
+        )
         RemoteDetailState.Loading -> Box(modifier, contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
@@ -201,37 +217,13 @@ internal fun RemoteModelDetailPanel(
             entry = entry,
             downloadState = downloadState,
             installed = installed,
+            downloadSource = downloadSource,
             onDownload = onDownload,
             onPause = onPause,
             onDelete = onDelete,
+            onSetChatModel = onSetChatModel,
             catalog = catalog,
             modifier = modifier,
-        )
-    }
-}
-
-@Composable
-private fun DetailPlaceholder(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Image(
-            painter = painterResource(R.mipmap.ic_launcher_foreground),
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.model_hub_detail_empty),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.model_hub_detail_empty_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -245,9 +237,11 @@ private fun RemoteModelDetailContent(
     entry: LocalModelEntry?,
     downloadState: LocalModelDownloadManager.DownloadState?,
     installed: Boolean,
+    downloadSource: LocalModelSource,
     onDownload: (LocalModelEntry) -> Unit,
     onPause: (LocalModelEntry) -> Unit,
     onDelete: (LocalModelEntry) -> Unit,
+    onSetChatModel: (LocalModelEntry) -> Unit,
     catalog: RemoteModelCatalog,
     modifier: Modifier = Modifier,
 ) {
@@ -302,15 +296,21 @@ private fun RemoteModelDetailContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SourceChip(stringResource(R.string.model_hub_source_hf_mirror), SourceProbe.AVAILABLE)
-                    SourceChip(stringResource(R.string.model_hub_source_huggingface), SourceProbe.AVAILABLE)
-                    SourceChip(stringResource(R.string.model_hub_source_modelscope), modelScopeProbe)
+                    val selectedEntry = entry
+                    LocalModelSource.entries.forEach { source ->
+                        SourceChip(
+                            label = stringResource(source.labelRes()),
+                            state = sourceStateOf(source, selectedEntry, modelScopeProbe),
+                            selected = source == downloadSource,
+                        )
+                    }
                 }
             }
             Text(
                 text = stringResource(R.string.model_hub_readme),
                 style = MaterialTheme.typography.labelLarge,
             )
+            // README 是 untrusted 内容：只做纯文本展示，不解析 Markdown / HTML。
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shape = RoundedCornerShape(8.dp),
@@ -337,14 +337,33 @@ private fun RemoteModelDetailContent(
             onDownload = onDownload,
             onPause = onPause,
             onDelete = onDelete,
+            onSetChatModel = onSetChatModel,
         )
     }
+}
+
+/** 该条目在某个源上有没有地址；ModelScope 还要叠加仓库探测结果。 */
+private fun sourceStateOf(
+    source: LocalModelSource,
+    entry: LocalModelEntry?,
+    modelScopeProbe: SourceProbe,
+): SourceProbe = when {
+    entry == null -> SourceProbe.PROBING
+    source == LocalModelSource.MODEL_SCOPE && modelScopeProbe != SourceProbe.AVAILABLE ->
+        SourceProbe.UNAVAILABLE
+    entry.urlFor(source) == null -> SourceProbe.UNAVAILABLE
+    else -> SourceProbe.AVAILABLE
 }
 
 @Composable
 private fun DetailHeader(detail: RemoteModelDetail, catalog: RemoteModelCatalog) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ModelAvatar(author = detail.author, catalog = catalog, size = 32.dp)
+        ModelAvatar(
+            author = detail.author,
+            catalog = catalog,
+            size = 40.dp,
+            avatarUrl = detail.avatarUrl,
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = detail.name,
@@ -396,42 +415,42 @@ private fun GgufFileSelector(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = selectedFile?.let { it.quantLabel ?: it.fileName }
+                            text = selectedFile?.fileName
                                 ?: stringResource(R.string.model_hub_select_file),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (selectedFile != null) {
-                            val file = selectedFile
-                            Text(
-                                text = file.byteSize?.let { formatModelBytes(it) }
-                                    ?: stringResource(R.string.model_hub_file_size_unknown),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
+                        val size = selectedFile?.byteSize
+                        Text(
+                            text = if (size != null && size > 0L) {
+                                formatModelBytes(size)
+                            } else {
+                                stringResource(R.string.model_hub_file_size_unknown)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    Icon(HugeIcons.ArrowDown01, contentDescription = null)
                 }
-                DropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                ) {
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     files.forEach { file ->
                         DropdownMenuItem(
                             text = {
                                 Column {
                                     Text(
-                                        text = file.quantLabel ?: file.fileName,
-                                        style = MaterialTheme.typography.labelLarge,
+                                        text = file.fileName,
+                                        style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val size = file.byteSize
                                     Text(
-                                        text = file.byteSize?.let { formatModelBytes(it) }
-                                            ?: stringResource(R.string.model_hub_file_size_unknown),
+                                        text = if (size != null && size > 0L) {
+                                            formatModelBytes(size)
+                                        } else {
+                                            stringResource(R.string.model_hub_file_size_unknown)
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -450,11 +469,11 @@ private fun GgufFileSelector(
 }
 
 @Composable
-private fun SourceChip(label: String, state: SourceProbe) {
-    val container = when (state) {
-        SourceProbe.AVAILABLE -> MaterialTheme.colorScheme.secondaryContainer
-        SourceProbe.PROBING -> MaterialTheme.colorScheme.surfaceContainerHighest
-        SourceProbe.UNAVAILABLE -> MaterialTheme.colorScheme.surfaceContainerLow
+private fun SourceChip(label: String, state: SourceProbe, selected: Boolean) {
+    val container = when {
+        selected -> MaterialTheme.colorScheme.secondaryContainer
+        state == SourceProbe.AVAILABLE -> MaterialTheme.colorScheme.surfaceContainerHighest
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
     val content = when (state) {
         SourceProbe.AVAILABLE -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -467,24 +486,14 @@ private fun SourceChip(label: String, state: SourceProbe) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (state == SourceProbe.PROBING) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    strokeWidth = 1.dp,
-                    color = content,
-                )
-            }
             Text(text = label, style = MaterialTheme.typography.labelSmall)
-            if (state == SourceProbe.PROBING) {
-                Text(
-                    text = stringResource(R.string.model_hub_source_probing),
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            } else if (state == SourceProbe.UNAVAILABLE) {
-                Text(
-                    text = stringResource(R.string.model_hub_source_unavailable),
-                    style = MaterialTheme.typography.labelSmall,
-                )
+            val suffix = when (state) {
+                SourceProbe.AVAILABLE -> null
+                SourceProbe.PROBING -> stringResource(R.string.model_hub_source_probing)
+                SourceProbe.UNAVAILABLE -> stringResource(R.string.model_hub_source_unavailable)
+            }
+            if (suffix != null) {
+                Text(text = suffix, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -499,10 +508,7 @@ private fun HubTag(text: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -517,8 +523,9 @@ private fun DetailActionBar(
     onDownload: (LocalModelEntry) -> Unit,
     onPause: (LocalModelEntry) -> Unit,
     onDelete: (LocalModelEntry) -> Unit,
+    onSetChatModel: (LocalModelEntry) -> Unit,
 ) {
-    val phase = downloadState?.phase
+    val ui = downloadUiState(downloadState)
     // 下载必须同时具备文件 SHA-256 与正数 byteSize：前者用于落盘校验，后者用于长度校验。
     val fileHash = selectedFile?.sha256?.takeIf { it.isNotBlank() }
     val fileSize = selectedFile?.byteSize?.takeIf { it > 0L }
@@ -550,138 +557,190 @@ private fun DetailActionBar(
         } else {
             val model = entry
             when {
-            installed || phase == LocalModelDownloadManager.Phase.INSTALLED -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                installed || ui.phase == HubDownloadPhase.INSTALLED -> {
                     Text(
                         text = stringResource(R.string.model_hub_installed),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { onDelete(model) }) {
-                        Text(stringResource(R.string.delete))
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.model_hub_chat_picker_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            phase == LocalModelDownloadManager.Phase.DOWNLOADING ||
-                phase == LocalModelDownloadManager.Phase.VERIFYING -> {
-                val progress = downloadState?.progress() ?: 0f
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                val downloadingLabel = stringResource(R.string.model_hub_downloading)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = buildString {
-                            append(downloadingLabel)
-                            append(' ')
-                            append(formatModelBytes(downloadState?.downloadedBytes ?: 0L))
-                            append(" / ")
-                            append(formatModelBytes(downloadState?.totalBytes ?: 0L))
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (phase == LocalModelDownloadManager.Phase.DOWNLOADING) {
-                        TextButton(onClick = { onPause(model) }) {
-                            Text(stringResource(R.string.model_hub_pause))
+                    // 只有聊天模型能设为当前聊天模型；嵌入模型只用于记忆召回。
+                    if (model.kind == LocalModelKind.CHAT) {
+                        Button(
+                            onClick = { onSetChatModel(model) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.model_hub_set_chat_model))
                         }
                     }
-                }
-            }
-            phase == LocalModelDownloadManager.Phase.PAUSED -> {
-                val progress = downloadState?.progress() ?: 0f
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                Text(
-                    text = stringResource(
-                        R.string.model_hub_paused_bytes,
-                        formatModelBytes(downloadState?.downloadedBytes ?: 0L),
-                        formatModelBytes(downloadState?.totalBytes ?: 0L),
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (downloadState?.supportsResume == true) {
-                    Text(
-                        text = stringResource(R.string.model_hub_resume_supported),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(onClick = { onDownload(model) }, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.model_hub_resume))
-                    }
-                    TextButton(onClick = { onDelete(model) }) {
-                        Text(stringResource(R.string.delete))
-                    }
-                }
-            }
-            else -> {
-                if (phase == LocalModelDownloadManager.Phase.FAILED) {
-                    Text(
-                        text = stringResource(
-                            R.string.model_hub_download_failed,
-                            downloadState?.error.orEmpty(),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(onClick = { onDownload(model) }, modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            stringResource(
-                                if (phase == LocalModelDownloadManager.Phase.FAILED) {
-                                    R.string.model_hub_retry
+                            text = stringResource(
+                                if (model.kind == LocalModelKind.CHAT) {
+                                    R.string.model_hub_chat_picker_hint
                                 } else {
-                                    R.string.model_hub_download
-                                },
-                            )
+                                    R.string.local_models_installed_embedding_hint
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ConfirmDeleteButton(
+                            label = stringResource(R.string.delete),
+                            modelName = model.displayName,
+                            onConfirm = { onDelete(model) },
                         )
                     }
-                    if (phase == LocalModelDownloadManager.Phase.FAILED ||
-                        downloadState == null
+                }
+                ui.isActive -> HubDownloadProgress(
+                    state = downloadState ?: LocalModelDownloadManager.DownloadState(),
+                    onPause = if (ui.canPause) ({ onPause(model) }) else null,
+                )
+                else -> {
+                    if (ui.showError) {
+                        Text(
+                            text = stringResource(
+                                R.string.model_hub_download_failed,
+                                downloadState?.error.orEmpty(),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TextButton(onClick = { onDelete(model) }) {
-                            Text(stringResource(R.string.delete))
+                        Button(onClick = { onDownload(model) }, modifier = Modifier.weight(1f)) {
+                            Text(
+                                stringResource(
+                                    if (ui.showError) R.string.model_hub_retry else R.string.model_hub_download,
+                                )
+                            )
+                        }
+                        if (ui.canDelete) {
+                            ConfirmDeleteButton(
+                                label = stringResource(R.string.delete),
+                                modelName = model.displayName,
+                                onConfirm = { onDelete(model) },
+                            )
                         }
                     }
-                }
                 }
             }
         }
     }
 }
 
-private fun LocalModelDownloadManager.DownloadState.progress(): Float =
-    if (totalBytes <= 0L) 0f else (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+/**
+ * 删除入口：二次确认。
+ *
+ * 已安装的模型动辄几个 GB，误触后要重新下载，所以删除一律走对话框确认。
+ */
+@Composable
+internal fun ConfirmDeleteButton(
+    label: String,
+    modelName: String,
+    onConfirm: () -> Unit,
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    TextButton(onClick = { showDialog = true }) {
+        Text(label)
+    }
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text(stringResource(R.string.model_hub_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.model_hub_delete_confirm_message, modelName)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDialog = false
+                        onConfirm()
+                    },
+                ) {
+                    Text(stringResource(R.string.delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
 
+/**
+ * 本机（已安装）模型详情面板。宽屏右栏与窄屏底部弹层共用这一份实现。
+ *
+ * CHAT 模型提供「设为当前聊天模型」；EMBEDDING 模型只说明它用于记忆召回。
+ */
 @Composable
 internal fun LocalModelDetailPanel(
     entry: LocalModelEntry,
     installPath: String,
     catalog: RemoteModelCatalog,
     onDelete: () -> Unit,
+    onSetChatModel: () -> Unit,
+    onSetEmbeddingModel: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 该模型当前保存的采样参数；null 表示 settings 里还没有对应模型（尚未刷新到本地 Provider）。 */
+    sampling: LocalSamplingSettings? = null,
+    onSamplingChange: (LocalSamplingSettings) -> Unit = {},
 ) {
+    val normalizedSampling = sampling?.normalized()
+    // 只读 GGUF 头部；进程内缓存按 entryId + 路径 + mtime/长度 失效，重组/旋转不重复解析。
+    // 结果带上查询 key：切换模型时 produceState 可能短暂保留上一个模型的值，绝不能把它写给新模型。
+    val recommendationKey = "${entry.id}|${entry.kind}|$installPath"
+    val recommendationState by produceState<Pair<String, LocalModelSamplingRecommendation?>>(
+        initialValue = "" to null,
+        entry.id,
+        installPath,
+        entry.kind,
+    ) {
+        val loaded = if (entry.kind == LocalModelKind.CHAT) {
+            withContext(Dispatchers.IO) {
+                LocalModelSamplingAdvisor.recommendCached(entry.id, File(installPath))
+            }
+        } else {
+            null
+        }
+        value = recommendationKey to loaded
+    }
+    val recommendationValue = recommendationState.takeIf { it.first == recommendationKey }?.second
+    // 未自定义（全空，或当前值本身就是上次自动填入）时自动写回推荐值；用户手动改过的一律不覆盖。
+    // 写入仍走页面的 onSamplingChange → writeLocalSampling 链路，那里会在原子更新时再次校验是否已被用户自定义。
+    LaunchedEffect(entry.kind, entry.id, recommendationValue, normalizedSampling) {
+        if (entry.kind != LocalModelKind.CHAT) return@LaunchedEffect
+        val recommended = recommendationValue?.settings ?: return@LaunchedEffect
+        val current = normalizedSampling ?: return@LaunchedEffect
+        if (current.autoFillSuppressed) return@LaunchedEffect
+        if (current.isCustomized) return@LaunchedEffect
+        val target = recommended.copy(autoFilled = true).normalized()
+        if (target.isAutoFilled && target != current) {
+            onSamplingChange(target)
+        }
+    }
+    val samplingSourceHint: String? = when {
+        entry.kind != LocalModelKind.CHAT || recommendationValue == null -> null
+        normalizedSampling?.isAutoFilled == true -> when (recommendationValue.source) {
+            LocalSamplingRecommendationSource.GGUF_METADATA ->
+                stringResource(R.string.model_sampling_source_gguf)
+            LocalSamplingRecommendationSource.MODEL_FAMILY ->
+                stringResource(
+                    R.string.model_sampling_source_family,
+                    recommendationValue.familyLabel ?: recommendationValue.source.name,
+                )
+            LocalSamplingRecommendationSource.NONE -> null
+        }
+        normalizedSampling?.isCustomized == true ->
+            stringResource(R.string.model_sampling_source_custom)
+        else -> null
+    }
     Column(modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -694,13 +753,19 @@ internal fun LocalModelDetailPanel(
                 text = stringResource(R.string.model_hub_local_detail_title),
                 style = MaterialTheme.typography.titleSmall,
             )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 ModelAvatar(
                     author = entry.repository.substringBefore('/'),
                     catalog = catalog,
-                    size = 32.dp,
+                    size = 40.dp,
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = entry.displayName,
                         style = MaterialTheme.typography.titleMedium,
@@ -708,13 +773,7 @@ internal fun LocalModelDetailPanel(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = stringResource(
-                            if (entry.kind == LocalModelKind.CHAT) {
-                                R.string.local_models_kind_chat
-                            } else {
-                                R.string.local_models_kind_embedding
-                            }
-                        ),
+                        text = stringResource(entry.kind.labelRes()),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -742,36 +801,72 @@ internal fun LocalModelDetailPanel(
                 value = entry.sha256,
                 mono = true,
             )
+            // 采样参数只对能真正推理的聊天模型展示；嵌入模型不采样，展示出来就是假控件。
+            if (entry.kind == LocalModelKind.CHAT && sampling != null) {
+                LocalModelSamplingSection(
+                    entryId = entry.id,
+                    sampling = sampling,
+                    onSamplingChange = onSamplingChange,
+                    sourceHint = samplingSourceHint,
+                )
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = stringResource(
-                        if (entry.kind == LocalModelKind.CHAT) {
-                            R.string.local_models_installed_chat_hint
-                        } else {
-                            R.string.local_models_installed_embedding_hint
-                        }
-                    ),
+                    text = stringResource(entry.kind.installedHintRes()),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
                 )
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(onClick = onDelete) {
-                Text(
-                    text = stringResource(R.string.delete),
-                    color = MaterialTheme.colorScheme.error,
+            // 四类本地模型的「设为…」入口都放在本地模型页：聊天与嵌入有本地推理实现，
+            // 图像没有本地引擎，给出原因而不是假装可设置。
+            when {
+                entry.kind == LocalModelKind.CHAT -> {
+                    Button(onClick = onSetChatModel, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.model_hub_set_chat_model))
+                    }
+                    Text(
+                        text = stringResource(R.string.model_hub_set_chat_model_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                entry.kind == LocalModelKind.EMBEDDING -> {
+                    Button(onClick = onSetEmbeddingModel, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.model_hub_set_embedding_model))
+                    }
+                    Text(
+                        text = stringResource(R.string.model_hub_set_embedding_model_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> Text(
+                    text = stringResource(R.string.local_models_no_inference_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spacer(Modifier.weight(1f))
+                ConfirmDeleteButton(
+                    label = stringResource(R.string.delete),
+                    modelName = entry.displayName,
+                    onConfirm = onDelete,
                 )
             }
         }
@@ -780,60 +875,19 @@ internal fun LocalModelDetailPanel(
 
 @Composable
 private fun LocalInfoLine(label: String, value: String, mono: Boolean = false) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.widthIn(min = 88.dp),
         )
-        SelectionContainer(modifier = Modifier.weight(1f)) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default,
-            )
-        }
-    }
-}
-
-/**
- * 模型作者头像：先查作者组织/用户头像，找不到或加载失败时回退应用图标。
- * 数据层已按作者做内存缓存，因此列表滚动不会重复请求。
- */
-@Composable
-internal fun ModelAvatar(
-    author: String,
-    catalog: RemoteModelCatalog,
-    size: Dp,
-    modifier: Modifier = Modifier,
-) {
-    val avatarUrl by produceState<String?>(initialValue = null, author, catalog) {
-        value = if (author.isBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) { catalog.authorAvatarUrl(author) }
-        }
-    }
-    val fallback = painterResource(R.mipmap.ic_launcher_foreground)
-    if (avatarUrl.isNullOrBlank()) {
-        Image(
-            painter = fallback,
-            contentDescription = null,
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape),
-        )
-    } else {
-        AsyncImage(
-            model = avatarUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            placeholder = fallback,
-            error = fallback,
-            modifier = modifier
-                .size(size)
-                .clip(CircleShape),
+        Text(
+            text = value,
+            style = if (mono) {
+                MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
         )
     }
 }

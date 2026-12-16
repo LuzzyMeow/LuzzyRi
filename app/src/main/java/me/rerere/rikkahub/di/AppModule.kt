@@ -58,7 +58,7 @@ val appModule = module {
     single<BilibiliDataSource> { BilibiliRepository(get(), get(), get()) }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {

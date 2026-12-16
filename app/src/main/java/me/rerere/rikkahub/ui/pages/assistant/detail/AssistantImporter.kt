@@ -82,10 +82,12 @@ fun AssistantImporter(
         },
     )
 
-    fun chooseMemoryThenImport(onResult: (Assistant, AssistantMemoryMode) -> Unit): (Assistant) -> Unit = { assistant ->
+    fun chooseMemoryThenImport(
+        onResult: (Assistant, AssistantMemoryMode, Boolean) -> Unit,
+    ): (Assistant, Boolean) -> Unit = { assistant, importedRoleCard ->
         pendingChoice = null
         pendingImport = { mode ->
-            onResult(assistant.copy(memoryMode = mode, memoryModeChosen = true), mode)
+            onResult(assistant.copy(memoryMode = mode, memoryModeChosen = true), mode, importedRoleCard)
         }
     }
 
@@ -95,8 +97,13 @@ fun AssistantImporter(
         modifier = modifier,
     ) {
         SillyTavernImporter(
-            onImport = chooseMemoryThenImport { assistant, _ ->
-                onUpdate(assistant)
+            onImport = chooseMemoryThenImport { assistant, mode, importedRoleCard ->
+                val configured = if (importedRoleCard && mode == AssistantMemoryMode.RP) {
+                    assistant.withRpCardDefaults()
+                } else {
+                    assistant.copy(useGlobalMemory = false)
+                }
+                onUpdate(configured)
             },
         )
     }
@@ -104,7 +111,7 @@ fun AssistantImporter(
 
 @Composable
 private fun SillyTavernImporter(
-    onImport: (Assistant) -> Unit
+    onImport: (Assistant, Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val filesManager: FilesManager = koinInject()
@@ -214,7 +221,7 @@ private data class ImportResult(
 private suspend fun importAssistantFromUri(
     context: Context,
     uri: Uri,
-    onImport: (Assistant) -> Unit,
+    onImport: (Assistant, Boolean) -> Unit,
     filesManager: FilesManager,
     settingsStore: SettingsStore,
 ) {
@@ -253,14 +260,14 @@ private suspend fun importAssistantFromUri(
     val root = Json.parseToJsonElement(jsonString).jsonObject
     val result = parseAssistant(context, root, background, imageAssets)
     persistImport(settingsStore, result)
-    onImport(result.assistant)
+    onImport(result.assistant, true)
 }
 
 /** 不带 card.json 的普通图片按普通角色导入：图片即头像 */
 private suspend fun importPlainImage(
     context: Context,
     uri: Uri,
-    onImport: (Assistant) -> Unit,
+    onImport: (Assistant, Boolean) -> Unit,
     filesManager: FilesManager,
 ) {
     val (avatar, name) = withContext(Dispatchers.IO) {
@@ -276,7 +283,8 @@ private suspend fun importPlainImage(
             name = name,
             avatar = Avatar.Image(avatar),
             background = avatar,
-        ).withRpCardDefaults()
+        ),
+        false,
     )
 }
 
@@ -284,7 +292,7 @@ private suspend fun importPlainImage(
 private suspend fun importCharx(
     context: Context,
     uri: Uri,
-    onImport: (Assistant) -> Unit,
+    onImport: (Assistant, Boolean) -> Unit,
     filesManager: FilesManager,
     settingsStore: SettingsStore,
 ): Boolean {
@@ -309,7 +317,7 @@ private suspend fun importCharx(
     )
     val bound = result.copy(assistant = assistant, lorebooks = lorebooks, uiScript = script)
     persistImport(settingsStore, bound)
-    onImport(bound.assistant)
+    onImport(bound.assistant, true)
     return true
 }
 
@@ -378,12 +386,13 @@ private fun parseAssistant(
     val assistant = Assistant(
         name = name,
         avatar = background?.let { Avatar.Image(it) } ?: Avatar.Dummy,
+        backgroundOpacity = 0.7f,
         systemPrompt = prompt,
         presetMessages = buildPresetMessages(firstMessage, imageAssets, background),
         background = background,
         imageAssets = imageAssets,
         lorebookIds = lorebooks.mapTo(linkedSetOf()) { it.id },
-    ).withRpCardDefaults()
+    )
     return ImportResult(assistant = assistant, lorebooks = lorebooks)
 }
 

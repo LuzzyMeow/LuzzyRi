@@ -12,6 +12,7 @@ import me.rerere.ai.local.llamacpp.LlamaCppError
 import me.rerere.ai.local.llamacpp.LlamaCppEvent
 import me.rerere.ai.local.llamacpp.LlamaCppRequest
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderSetting
@@ -19,6 +20,7 @@ import me.rerere.ai.provider.EmbeddingGenerationParams
 import me.rerere.ai.provider.EmbeddingGenerationResult
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.ToolChoiceMode
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -75,23 +77,43 @@ class LocalModelProvider(
         if (installed.type != me.rerere.ai.provider.ModelType.CHAT) {
             invalid("Local text generation requires an installed chat model")
         }
-        if (messages.isEmpty() || params.tools.isNotEmpty() || params.model.tools.isNotEmpty()) {
-            invalid("Local text generation requires messages and does not support tool execution")
+        if (params.toolChoice == ToolChoiceMode.REQUIRED) {
+            invalid("Local model does not support forced tool calls")
         }
-        val chat = messages.map { message ->
-            if (message.role == MessageRole.TOOL || message.parts.any {
-                    it !is UIMessagePart.Text && it !is UIMessagePart.Reasoning && it !is UIMessagePart.Notice
-                }) {
-                invalid("Local model supports text messages with system, user, or assistant roles")
-            }
-            LlamaCppChatMessage(message.role.name.lowercase(), message.toText())
+        if (params.model.tools.isNotEmpty()) {
+            invalid(
+                "Local model does not support built-in tools " +
+                    "(${params.model.tools.joinToString { it.localToolLabel() }}); disable them for this model"
+            )
         }
+        if (messages.isEmpty()) {
+            invalid("Local text generation requires messages")
+        }
+        // 本地 llama.cpp 只接受纯文本对话：工具列表与工具历史在这里降级为纯文本投影，而不是直接报错。
+        // 不使用 UIMessage.toText()，它会为被丢弃的 part 插入多余换行。
+        val chat = messages.mapNotNull { message ->
+            if (message.role == MessageRole.TOOL) return@mapNotNull null
+            val content = message.parts
+                .filterIsInstance<UIMessagePart.Text>()
+                .joinToString(separator = "\n") { it.text }
+            if (content.isBlank()) return@mapNotNull null
+            LlamaCppChatMessage(message.role.name.lowercase(), content)
+        }
+        if (chat.isEmpty()) {
+            invalid("Local model requires at least one message with text content")
+        }
+        val sampling = params.model.localSampling.normalized()
         val request = LlamaCppRequest(
             modelPath = installed.absolutePath,
             prompt = "",
-            temperature = params.temperature ?: LlamaCppRequest.DEFAULT_TEMPERATURE,
-            topP = params.topP ?: LlamaCppRequest.DEFAULT_TOP_P,
-            maxTokens = params.maxTokens ?: LlamaCppRequest.DEFAULT_MAX_TOKENS,
+            // 优先级：模型级采样设置 > 请求级（角色设置）> 内置默认。
+            // 模型级排在前面，是因为「本地模型 → 采样参数」是用户针对这个模型显式调的值；
+            // 角色设置是全局默认，被模型级覆盖才符合用户在模型页看到的值。
+            temperature = sampling.temperature ?: params.temperature ?: LlamaCppRequest.DEFAULT_TEMPERATURE,
+            topP = sampling.topP ?: params.topP ?: LlamaCppRequest.DEFAULT_TOP_P,
+            topK = sampling.topK ?: LlamaCppRequest.DEFAULT_TOP_K,
+            repeatPenalty = sampling.repeatPenalty ?: LlamaCppRequest.DEFAULT_REPEAT_PENALTY,
+            maxTokens = sampling.maxTokens ?: params.maxTokens ?: LlamaCppRequest.DEFAULT_MAX_TOKENS,
             chatMessages = chat,
         )
         val responseId = Uuid.random().toString()
@@ -167,4 +189,11 @@ private fun Throwable.toLocalException(prefix: String): Throwable {
         is LlamaCppError.Backend -> LocalModelProviderError.BACKEND
     }
     return LocalModelProviderException(code, message ?: prefix, this)
+}
+
+// 内置工具在错误信息里的可读名字：用户能对上设置页的「联网搜索 / 图片生成」等开关。
+private fun BuiltInTools.localToolLabel(): String = when (this) {
+    BuiltInTools.Search -> "search"
+    BuiltInTools.UrlContext -> "url_context"
+    BuiltInTools.ImageGeneration -> "image_generation"
 }

@@ -34,4 +34,6 @@ data class ConversationEntity(
     val folderId: String = "",
     @ColumnInfo("config", defaultValue = "")
     val config: String = "",
+    @ColumnInfo("title_manually_edited", defaultValue = "1")
+    val titleManuallyEdited: Boolean = false,
 )

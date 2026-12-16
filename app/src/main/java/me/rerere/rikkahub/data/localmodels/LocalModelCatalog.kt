@@ -1,18 +1,52 @@
 package me.rerere.rikkahub.data.localmodels
 
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import me.rerere.ai.provider.ModelType
+
 /** 本地模型目录：数据逐项取自已固定的 Operit2 commit 46f252e3（LocalChatCatalog.rs 的 GgufChatModel 与 LocalModelCatalog.rs 的清单）。 */
-enum class LocalModelKind { CHAT, EMBEDDING }
+@Serializable
+@SerialName("LocalModelKind")
+enum class LocalModelKind { CHAT, IMAGE, EMBEDDING }
+
+/**
+ * 该类型是否有本地推理实现。
+ *
+ * llama.cpp 引擎目前只实现聊天与嵌入两条链路；[IMAGE] 条目可以出现在目录与注册表里
+ * （例如从「发现」页下载的图像 GGUF），但没有本地推理实现，界面必须明确说明而不是假装可推理。
+ */
+fun LocalModelKind.hasLocalInference(): Boolean = when (this) {
+    LocalModelKind.CHAT, LocalModelKind.EMBEDDING -> true
+    LocalModelKind.IMAGE -> false
+}
+
+/** 本地条目类型 → Provider 模型类型。这是 LocalModelKind 与 ModelType 的唯一映射点。 */
+fun LocalModelKind.toModelType(): ModelType = when (this) {
+    LocalModelKind.CHAT -> ModelType.CHAT
+    LocalModelKind.IMAGE -> ModelType.IMAGE
+    LocalModelKind.EMBEDDING -> ModelType.EMBEDDING
+}
 
 /** 本地推理引擎。没有对应引擎时条目只能展示元数据，不能视为可推理模型。 */
+@Serializable
+@SerialName("LocalModelEngine")
 enum class LocalModelEngine { LLAMA_CPP }
 
 /** 按目录安装的多文件模型的单个文件。 */
+@Serializable
 data class LocalModelFile(
     val relativePath: String,
     val sha256: String,
     val byteSize: Long,
 )
 
+/**
+ * 本地模型条目。
+ *
+ * 加 @Serializable 是为了让 [InstalledLocalModelRegistry] 能把动态构造的条目（含「发现」页的 `remote-*`）
+ * 原样落盘并读回；字段语义与默认值保持不变，新增字段必须带默认值，否则旧 registry.json 会读不出来。
+ */
+@Serializable
 data class LocalModelEntry(
     val id: String,
     val displayName: String,

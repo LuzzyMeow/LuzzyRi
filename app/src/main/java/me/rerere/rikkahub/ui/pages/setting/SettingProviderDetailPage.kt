@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,14 +65,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -93,9 +99,15 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ProviderBackend
+import me.rerere.ai.provider.ProviderKeyModelGroup
+import me.rerere.ai.provider.ProviderProtocol
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.distinctByModelId
 import me.rerere.ai.provider.filterByKeywords
+import me.rerere.ai.provider.mergeModels
+import me.rerere.ai.provider.providerKeyLabel
 import me.rerere.ai.provider.supportsQuota
+import me.rerere.ai.provider.providers.openai.OpenAIProvider
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
@@ -167,7 +179,7 @@ private enum class ProviderDetailTab(
         @Composable get() = stringResource(labelRes)
 }
 
-private enum class ModelFormTab(
+internal enum class ModelFormTab(
     override val icon: ImageVector,
     @param:StringRes private val labelRes: Int,
 ) : PagerTab {
@@ -178,6 +190,12 @@ private enum class ModelFormTab(
     override val label: String
         @Composable get() = stringResource(labelRes)
 }
+
+/** 模型编辑弹层的页签：全部类型都保留既有页签集合（重排模型已移除，不再需要按类型过滤）。 */
+internal fun modelFormTabsFor(type: ModelType): List<ModelFormTab> = ModelFormTab.entries
+
+/** 文本模型的采样/上下文/能力字段只对 [ModelType.CHAT] 展示。 */
+internal fun Model.showsChatModelSettings(): Boolean = type == ModelType.CHAT
 
 @Composable
 fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
@@ -342,11 +360,24 @@ private fun SettingProviderConfigPage(
 
             // 账号类的额度查询写死在 Provider 里，没有这一项
             (internalProvider as? ProviderSetting.ApiKey)?.let { apiKeyProvider ->
+                // 多密钥时额度只查其中一把（见 ai 层 auxiliaryKey 的选取规则），标注来源避免误解
+                val quotaSourceLabel = quotaSourceKeyLabel(provider)
                 SettingProviderQuotaQuery(
                     provider = apiKeyProvider,
                     // 额度按已保存的配置查，没开就不留这一行
                     supportingContent = if (provider.supportsQuota) {
-                        { ProviderQuotaText(providerSetting = provider) }
+                        {
+                            Column {
+                                ProviderQuotaText(providerSetting = provider)
+                                quotaSourceLabel?.let { label ->
+                                    Text(
+                                        text = stringResource(R.string.provider_models_quota_source, label),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     } else null,
                     onEdit = { internalProvider = apiKeyProvider.withQuotaQuery(it) }
                 )
@@ -498,10 +529,22 @@ private fun ModelList(
     val remoteModels by produceState(RemoteModels(), listKey, refreshCount) {
         value = value.copy(loading = true, error = null)
         value = try {
-            val models = providerManager.getProviderByType(listKey)
-                .listModels(listKey)
-                .sortedBy { it.modelId }
-            RemoteModels(models = models)
+            val provider = providerManager.getProviderByType(listKey)
+            // 多密钥 OpenAI 逐 Key 发现：每把 Key 一组，失败只影响自己那一组
+            val groups = if (listKey is ProviderSetting.OpenAI && listKey.keyEntries.isNotEmpty()) {
+                (provider as? OpenAIProvider)?.listModelsByKey(listKey)
+                    ?.map { group -> group.copy(models = group.models.sortedBy { it.modelId }) }
+                    ?: emptyList()
+            } else {
+                listOf(
+                    ProviderKeyModelGroup(
+                        keyId = listKey.id,
+                        label = "",
+                        models = provider.listModels(listKey).sortedBy { it.modelId },
+                    )
+                )
+            }
+            RemoteModels(groups = groups, models = groups.mergeModels())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -589,7 +632,16 @@ private fun ModelSettingsForm(
     isEdit: Boolean,
     parentProvider: ProviderSetting? = null
 ) {
-    val pagerState = rememberPagerState { ModelFormTab.entries.size }
+    val tabs = modelFormTabsFor(model.type)
+    // 页签数量随模型类型变化（重排模型没有内置工具页签）；rememberPagerState 只捕获第一次的 lambda，
+    // 因此用 rememberUpdatedState 间接读取最新数量，并在类型切换后把越界的当前页拉回最后一页。
+    val latestTabs = rememberUpdatedState(tabs)
+    val pagerState = rememberPagerState { latestTabs.value.size }
+    LaunchedEffect(tabs.size) {
+        if (pagerState.currentPage > tabs.lastIndex) {
+            pagerState.scrollToPage(tabs.lastIndex)
+        }
+    }
 
     fun setModelId(id: String) {
         val inputModality = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id)
@@ -609,14 +661,14 @@ private fun ModelSettingsForm(
     Column {
         PagerTabs(
             pagerState = pagerState,
-            tabs = ModelFormTab.entries,
+            tabs = tabs,
         )
 
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
-            when (ModelFormTab.entries[page]) {
+            when (tabs[page]) {
                 ModelFormTab.BASIC -> {
                     // 基本设置页面
                     Column(
@@ -676,7 +728,7 @@ private fun ModelSettingsForm(
                             }
                         )
 
-                        if (model.type == ModelType.CHAT) {
+                        if (model.showsChatModelSettings()) {
                             ModalAbilitySelector(
                                 abilities = model.abilities,
                                 onUpdateAbilities = {
@@ -691,6 +743,7 @@ private fun ModelSettingsForm(
                                 }
                             )
                         }
+
                     }
                 }
 
@@ -744,12 +797,100 @@ private fun ModelSettingsForm(
     }
 }
 
-/** 提供商远端的可用模型列表，[error] 不为空时 [models] 是上次成功拿到的结果 */
+/**
+ * 提供商远端的可用模型列表。
+ *
+ * [groups] 保留逐密钥的来源信息（多密钥 OpenAI 时每把 Key 一组；单密钥/非 OpenAI 时只有一个合成分组），
+ * [models] 仍是所有成功分组的并集去重结果，供「已添加判断/徽标/全选」沿用旧语义。
+ * [error] 不为空时 [models]/[groups] 是上次成功拿到的结果。
+ */
 private data class RemoteModels(
+    val groups: List<ProviderKeyModelGroup> = emptyList(),
     val models: List<Model> = emptyList(),
     val loading: Boolean = false,
     val error: Throwable? = null,
 )
+
+/**
+ * 模型选择弹层里的一个分组小节。
+ *
+ * [models] 已经过「关键词过滤 + 跨组按 modelId 去重」，即这个分组实际要渲染的行；
+ * [totalModelCount] 是该密钥过滤前的模型数，用于标题上显示「N 个模型」而不随搜索变化。
+ * [keyCounts] 记录每个 modelId 被多少把密钥看到，>1 时行尾显示「N 把密钥」。
+ * [error] 非空表示这把密钥拉取失败，此时 [models] 为空但小节仍保留，以便把失败原因显示出来。
+ */
+internal data class ProviderModelGroupSection(
+    val keyId: Uuid,
+    val label: String,
+    val models: List<Model>,
+    val totalModelCount: Int,
+    val keyCounts: Map<String, Int>,
+    val error: String? = null,
+)
+
+/**
+ * 把逐密钥结果整理成可渲染的小节。
+ *
+ * 规则：
+ * - 失败的分组永远保留（哪怕没有模型），否则用户看不到「为什么这把 Key 没有模型」；
+ * - 搜索关键词在组内生效，组内过滤后为空且不是失败组时整组不显示；
+ * - 同一 modelId 只在首次出现的分组里显示一次（多把 Key 都能看到时不重复刷屏），
+ *   并在 [ProviderModelGroupSection.keyCounts] 里记下它被几把密钥看到；
+ * - 分组顺序与入参一致（即 keyEntries 顺序）。
+ */
+internal fun buildModelGroupSections(
+    groups: List<ProviderKeyModelGroup>,
+    filterText: String,
+): List<ProviderModelGroupSection> {
+    // 被多少把密钥看到：只看成功分组，且同一把 Key 内重复的 modelId 只算一次
+    val keyCounts = HashMap<String, Int>()
+    groups.forEach { group ->
+        if (group.error != null) return@forEach
+        group.models.distinctByModelId().forEach { model ->
+            keyCounts[model.modelId] = (keyCounts[model.modelId] ?: 0) + 1
+        }
+    }
+
+    val seenModelIds = HashSet<String>()
+    val sections = ArrayList<ProviderModelGroupSection>(groups.size)
+    groups.forEach { group ->
+        val visible = group.models
+            .filterByKeywords(filterText)
+            // 跨组去重：同一 modelId 只在首次出现的小节里渲染
+            .filter { seenModelIds.add(it.modelId) }
+        if (visible.isEmpty() && group.error == null) return@forEach
+        sections += ProviderModelGroupSection(
+            keyId = group.keyId,
+            label = group.label,
+            models = visible,
+            totalModelCount = group.models.size,
+            keyCounts = visible.associate { it.modelId to (keyCounts[it.modelId] ?: 1) },
+            error = group.error,
+        )
+    }
+    return sections
+}
+
+/** 分组小节里过滤后可见的全部模型，「全选/取消全选」只作用于此。 */
+internal fun List<ProviderModelGroupSection>.visibleModels(): List<Model> =
+    flatMap { it.models }
+
+/**
+ * 额度查询实际会用到的那把密钥的展示名，用于在额度旁标注来源。
+ *
+ * 与 ai 层 `OpenAIProvider.auxiliaryKey()` 的选取规则一致：优先第一把启用且协议为
+ * OpenAI Chat Completions 的密钥，否则退到第一把启用密钥。没有多密钥时返回 null
+ * （单密钥/旧 apiKey 路径无需标注）。
+ */
+internal fun quotaSourceKeyLabel(providerSetting: ProviderSetting): String? {
+    val openAi = providerSetting as? ProviderSetting.OpenAI ?: return null
+    if (openAi.keyEntries.isEmpty()) return null
+    val active = openAi.keyEntries.withIndex().filter { it.value.enabled && it.value.key.isNotBlank() }
+    // 只有一把可用密钥时标注没有信息量，保持原来的单行额度显示
+    if (active.size < 2) return null
+    val preferred = active.firstOrNull { it.value.protocol == ProviderProtocol.OPENAI_CHAT } ?: active.first()
+    return providerKeyLabel(index = preferred.index, key = preferred.value.key)
+}
 
 @Composable
 private fun AddModelButton(
@@ -932,7 +1073,13 @@ private fun ModelPicker(
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         ) {
             var filterText by remember { mutableStateOf("") }
-            val filteredModels = remoteModels.models.filterByKeywords(filterText)
+            // 分组 + 组内过滤 + 跨组去重；失败组保留，空组隐藏
+            val sections = buildModelGroupSections(remoteModels.groups, filterText)
+            // 「全选/取消全选」只作用于过滤后可见的模型
+            val filteredModels = sections.visibleModels()
+            // 只有一个分组时（单密钥 / 非 OpenAI）不显示分组标题，保持原样
+            val showGroupHeaders = remoteModels.groups.size > 1
+            val collapsedGroups = remember { mutableStateMapOf<Uuid, Boolean>() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1018,70 +1165,40 @@ private fun ModelPicker(
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                     contentPadding = PaddingValues(8.dp),
                 ) {
-                    itemsIndexed(filteredModels) { index, it ->
-                        Surface(
-                            shape = cardGroupItemShape(index, filteredModels.size),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(
-                                    12.dp
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
-                            ) {
-                                AutoAIIcon(
-                                    it.modelId,
-                                    Modifier.size(32.dp)
+                    sections.forEach { section ->
+                        if (showGroupHeaders) {
+                            val collapsed = collapsedGroups[section.keyId] == true
+                            item(key = "header-${section.keyId}") {
+                                ModelGroupHeader(
+                                    section = section,
+                                    collapsed = collapsed,
+                                    onToggle = {
+                                        collapsedGroups[section.keyId] = !collapsed
+                                    },
                                 )
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(
-                                        4.dp
-                                    ),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = it.modelId,
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        val modelMeta = remember(it) {
-                                            it.copy(
-                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
-                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
-                                                abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
-                                            )
-                                        }
-                                        ModelModalityTag(
-                                            model = modelMeta,
-                                        )
-                                        ModelAbilityTag(
-                                            model = modelMeta,
-                                        )
-                                    }
-                                }
-                                val added = selectedModels.any { model -> model.modelId == it.modelId }
-                                FilledTonalIconToggleButton(
-                                    checked = added,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            onModelSelected(it)
-                                        } else {
-                                            // 从selectedModels中计算出要删除的model，因为删除需要id匹配，而不是ModelId
-                                            onModelDeselected(selectedModels.firstOrNull { model -> model.modelId == it.modelId }
-                                                ?: it)
-                                        }
-                                    }
-                                ) {
-                                    Icon(if (added) HugeIcons.Tick01 else HugeIcons.Add01, null)
-                                }
                             }
+                            if (collapsed) return@forEach
+                        }
+                        itemsIndexed(
+                            items = section.models,
+                            key = { _, model -> "${section.keyId}-${model.modelId}" },
+                        ) { index, model ->
+                            RemoteModelRow(
+                                model = model,
+                                shape = cardGroupItemShape(index, section.models.size),
+                                added = selectedModels.any { it.modelId == model.modelId },
+                                keyCount = section.keyCounts[model.modelId] ?: 1,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        onModelSelected(model)
+                                    } else {
+                                        // 从selectedModels中计算出要删除的model，因为删除需要id匹配，而不是ModelId
+                                        onModelDeselected(
+                                            selectedModels.firstOrNull { it.modelId == model.modelId } ?: model
+                                        )
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -1114,6 +1231,136 @@ private fun ModelPicker(
             }
         ) {
             Icon(HugeIcons.Package01, null)
+        }
+    }
+}
+
+/**
+ * 一把密钥的小节标题：可点按折叠，显示 label + 该密钥的模型数，失败时追加一行红色说明。
+ * 只在有多个密钥分组时出现，单密钥/非 OpenAI 保持原来的扁平列表。
+ */
+@Composable
+private fun ModelGroupHeader(
+    section: ProviderModelGroupSection,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = HugeIcons.ArrowDown01,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(16.dp)
+                    .rotate(if (collapsed) -90f else 0f),
+            )
+            Text(
+                text = section.label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Text(
+                text = stringResource(R.string.provider_models_group_count, section.totalModelCount),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        section.error?.let { message ->
+            Text(
+                text = stringResource(R.string.provider_models_group_failed, message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 远端模型行，沿用原来的卡片样式；多把密钥都能看到该模型时行尾显示「N 把密钥」。 */
+@Composable
+private fun RemoteModelRow(
+    model: Model,
+    shape: Shape,
+    added: Boolean,
+    keyCount: Int,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+        ) {
+            AutoAIIcon(model.modelId, Modifier.size(32.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = model.modelId,
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (keyCount > 1) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.provider_models_key_count, keyCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val modelMeta = remember(model) {
+                        model.copy(
+                            inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
+                            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
+                            abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId),
+                        )
+                    }
+                    ModelModalityTag(model = modelMeta)
+                    ModelAbilityTag(model = modelMeta)
+                }
+            }
+            FilledTonalIconToggleButton(
+                checked = added,
+                onCheckedChange = onCheckedChange,
+            ) {
+                Icon(if (added) HugeIcons.Tick01 else HugeIcons.Add01, null)
+            }
         }
     }
 }

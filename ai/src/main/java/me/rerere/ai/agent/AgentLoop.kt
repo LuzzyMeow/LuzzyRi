@@ -57,7 +57,9 @@ internal class AgentLoop(
                 executeTools()
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
-                return finish(AgentFinishReason.Completed)
+                val continued = hooks.continueAfterStep(current)
+                    ?: return finish(AgentFinishReason.Completed)
+                update(continued)
             }
             if (steps == request.maxSteps) return finish(AgentFinishReason.StepLimitReached)
             // 只在刚执行完工具时问：接着一条已经执行完的消息继续时不问，否则暂停之后再运行又会立刻暂停

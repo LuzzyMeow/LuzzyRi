@@ -45,11 +45,13 @@ class DefaultAssistantInitializer(
             ?.id
         settingsStore.update { current ->
             val existing = current.assistants.firstOrNull { it.id == DefaultAssistant.id }
-        val builtIn = DefaultAssistant.applyFixed(
-            assistant = existing ?: DefaultAssistant.defaults(),
-            embeddingModelId = embeddingModelId,
-            phoneUseSupported = PhoneUseManager.isSupported,
-        )
+            // applyFixed 从 DefaultAssistant.workspaceId 取工作区，上面刚换成工作区实体的真实 id，
+            // 所以内置助手无论资源是否就绪都会绑到默认工作区
+            val builtIn = DefaultAssistant.applyFixed(
+                assistant = existing ?: DefaultAssistant.defaults(),
+                embeddingModelId = embeddingModelId,
+                phoneUseSupported = PhoneUseManager.isSupported,
+            )
             val others = current.assistants
                 .filterNot { it.id == DefaultAssistant.id }
                 .map { assistant ->

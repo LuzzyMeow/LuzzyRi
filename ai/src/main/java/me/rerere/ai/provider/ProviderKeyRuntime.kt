@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -28,7 +27,6 @@ import me.rerere.common.http.await
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.uuid.Uuid
 
@@ -43,19 +41,27 @@ data class ProviderKeyUsage(
 /**
  * 多密钥轮换的并发与消费运行时。
  *
- * - 请求按密钥列表顺序轮换，选中的密钥会独占一个并发槽直到流结束；
+ * - 请求按密钥列表配置顺序轮换，选中的密钥会独占一个并发槽直到流结束；
+ * - 游标记录「上次成功分配出去的 Key ID」，不用候选列表下标（候选子集随协议/工具过滤变化会错位）；
  * - 消费金额按站点 `/api/status` 与 `/api/pricing` 的公开倍率估算，仅用于本机停用密钥；
  * - 运行数据独立持久化，不写入设置，也不与 LuzzyRP 同步。
+ *
+ * 主构造器接受运行数据文件，便于在不依赖 Android Context 的单元测试中验证轮换语义。
  */
-class ProviderKeyRuntime(
-    context: Context,
+class ProviderKeyRuntime internal constructor(
+    private val file: File,
     private val client: OkHttpClient,
+    private val acquireTimeoutMs: Long = ACQUIRE_TIMEOUT_MS,
+    private val acquirePollMs: Long = ACQUIRE_POLL_MS,
 ) {
+    constructor(context: Context, client: OkHttpClient) : this(
+        file = File(context.filesDir, RUNTIME_FILE_NAME),
+        client = client,
+    )
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val file = File(context.filesDir, "provider-key-runtime.json")
     private val mutex = Mutex()
-    private val cursors = ConcurrentHashMap<String, AtomicInteger>()
-    private val slots = ConcurrentHashMap<String, KeySlot>()
+    private val scheduler = ProviderKeyScheduler { providerId, entry -> isOverBudget(providerId, entry) }
     private val pricingCache = ConcurrentHashMap<String, CachedPricing>()
     private val _usage = MutableStateFlow(loadUsage())
 
@@ -64,35 +70,32 @@ class ProviderKeyRuntime(
     fun usageOf(providerId: Uuid, keyId: Uuid): ProviderKeyUsage =
         _usage.value[runtimeKey(providerId, keyId)] ?: ProviderKeyUsage()
 
+    /**
+     * 取得一个密钥租约。
+     *
+     * 扫描、预算/并发槽检查、占槽与游标推进都在 [ProviderKeyScheduler.tryClaim] 的同一个短临界区里完成，
+     * 因此不会出现「两个请求同时选中同一个 Key」或「游标回写互相覆盖」；
+     * HTTP、价格查询与等待都在临界区之外。失败或忙等不推进游标，忙等每轮都从当前游标重新扫描。
+     */
     suspend fun acquire(providerId: Uuid, entries: List<ProviderKeyEntry>): Lease {
         val usable = entries.filter { it.enabled && it.key.isNotBlank() }
         require(usable.isNotEmpty()) { "No enabled API keys" }
-        val cursor = cursors.getOrPut(providerId.toString()) { AtomicInteger(0) }
-        // 并发请求同时进入时也各自拿到不同的起点，避免都挤在同一个密钥上。
-        val start = cursor.getAndUpdate { current ->
-            if (current >= usable.lastIndex) 0 else current + 1
-        }.coerceIn(0, usable.lastIndex)
-        val deadline = System.currentTimeMillis() + ACQUIRE_TIMEOUT_MS
+        val providerKey = providerId.toString()
+        val deadline = System.currentTimeMillis() + acquireTimeoutMs
         while (true) {
-            var budgetBlocked = true
-            for (offset in usable.indices) {
-                val index = (start + offset) % usable.size
-                val entry = usable[index]
-                if (isOverBudget(providerId, entry)) continue
-                budgetBlocked = false
-                val semaphore = semaphoreFor(providerId, entry)
-                if (semaphore == null || semaphore.tryAcquire()) {
-                    cursor.set((index + 1) % usable.size)
-                    return Lease(providerId, entry, semaphore)
+            when (val result = scheduler.tryClaim(providerKey, usable)) {
+                is ClaimResult.Granted -> return Lease(providerId, result.entry, result.gate)
+
+                ClaimResult.AllOverBudget ->
+                    error("All API keys reached the configured spend limit")
+
+                ClaimResult.AllBusy -> {
+                    if (System.currentTimeMillis() >= deadline) {
+                        error("All API keys are busy; try again later")
+                    }
+                    delay(acquirePollMs)
                 }
             }
-            if (budgetBlocked) {
-                error("All API keys reached the configured spend limit")
-            }
-            if (System.currentTimeMillis() >= deadline) {
-                error("All API keys are busy; try again later")
-            }
-            delay(ACQUIRE_POLL_MS)
         }
     }
 
@@ -133,20 +136,10 @@ class ProviderKeyRuntime(
         withContext(Dispatchers.IO) { persist(updated) }
     }
 
-    private fun isOverBudget(providerId: Uuid, entry: ProviderKeyEntry): Boolean {
+    private fun isOverBudget(providerId: String, entry: ProviderKeyEntry): Boolean {
         if (entry.spendLimit <= 0.0) return false
-        val spent = _usage.value[runtimeKey(providerId, entry.id)]?.spentUsd ?: 0.0
+        val spent = _usage.value["$providerId/${entry.id}"]?.spentUsd ?: 0.0
         return spent >= entry.spendLimit
-    }
-
-    private fun semaphoreFor(providerId: Uuid, entry: ProviderKeyEntry): Semaphore? {
-        if (entry.maxConcurrency <= 0) return null
-        val key = "${providerId}/${entry.id}"
-        val slot = slots.compute(key) { _, existing ->
-            if (existing?.limit == entry.maxConcurrency) existing
-            else KeySlot(entry.maxConcurrency, Semaphore(entry.maxConcurrency))
-        } ?: return null
-        return slot.semaphore
     }
 
     private suspend fun estimateCost(
@@ -246,16 +239,14 @@ class ProviderKeyRuntime(
     inner class Lease internal constructor(
         private val providerId: Uuid,
         val entry: ProviderKeyEntry,
-        private val semaphore: Semaphore?,
+        private val gate: ConcurrencyGate?,
     ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
 
         override fun close() {
-            if (closed.compareAndSet(false, true)) semaphore?.release()
+            if (closed.compareAndSet(false, true)) gate?.release()
         }
     }
-
-    private data class KeySlot(val limit: Int, val semaphore: Semaphore)
 
     private data class CachedPricing(val pricing: PricingSnapshot, val loadedAt: Long = System.currentTimeMillis())
 
@@ -289,8 +280,114 @@ class ProviderKeyRuntime(
         runCatching { this[name]?.jsonPrimitive?.longOrNull }.getOrNull()
 
     private companion object {
+        const val RUNTIME_FILE_NAME = "provider-key-runtime.json"
         const val ACQUIRE_TIMEOUT_MS = 30_000L
         const val ACQUIRE_POLL_MS = 80L
         const val PRICING_TTL_MS = 10 * 60 * 1000L
+    }
+}
+
+internal sealed interface ClaimResult {
+    data class Granted(val entry: ProviderKeyEntry, val gate: ConcurrencyGate?) : ClaimResult
+
+    /** 所有候选 Key 都超过了本机配置的消费上限。 */
+    data object AllOverBudget : ClaimResult
+
+    /** 仍有在预算内的候选 Key，但并发槽都占满了。 */
+    data object AllBusy : ClaimResult
+}
+
+/**
+ * 轮换与并发槽的纯内存逻辑，不依赖 Android、网络与协程调度，便于单元测试。
+ *
+ * 游标记的是「上次成功分配出去的 Key ID」：
+ * 候选列表是 keyEntries 按协议/内置工具过滤后的子集，子集变化时下标会错位，
+ * 而 Key ID 是稳定的。下一次扫描从该 Key 在**当前**候选顺序里的下一个开始；
+ * 如果它已不在当前候选里，就沿着上次候选顺序找到第一个仍在当前候选中的后继 Key。
+ */
+internal class ProviderKeyScheduler(
+    private val isOverBudget: (providerId: String, entry: ProviderKeyEntry) -> Boolean,
+) {
+    private data class Cursor(val lastKeyId: Uuid, val order: List<Uuid>)
+
+    private val cursors = HashMap<String, Cursor>()
+    private val gates = HashMap<String, ConcurrencyGate>()
+
+    /**
+     * 在同一个短临界区里完成：定位起点 → 预算检查 → 占并发槽 → 推进游标。
+     * 全部是内存操作（不含 HTTP、价格查询、delay），所以可以安全地用同步锁保护。
+     */
+    @Synchronized
+    fun tryClaim(providerId: String, candidates: List<ProviderKeyEntry>): ClaimResult {
+        require(candidates.isNotEmpty()) { "No enabled API keys" }
+        val start = startIndex(providerId, candidates)
+        var anyWithinBudget = false
+        for (offset in candidates.indices) {
+            val entry = candidates[(start + offset) % candidates.size]
+            if (isOverBudget(providerId, entry)) continue
+            anyWithinBudget = true
+            val gate = gateFor(providerId, entry)
+            if (gate == null || gate.tryAcquire()) {
+                cursors[providerId] = Cursor(entry.id, candidates.map { it.id })
+                return ClaimResult.Granted(entry, gate)
+            }
+        }
+        return if (anyWithinBudget) ClaimResult.AllBusy else ClaimResult.AllOverBudget
+    }
+
+    private fun startIndex(providerId: String, candidates: List<ProviderKeyEntry>): Int {
+        val cursor = cursors[providerId] ?: return 0
+        val direct = candidates.indexOfFirst { it.id == cursor.lastKeyId }
+        if (direct >= 0) return (direct + 1) % candidates.size
+        val lastPosition = cursor.order.indexOf(cursor.lastKeyId)
+        if (lastPosition >= 0) {
+            for (offset in 1..cursor.order.size) {
+                val successorId = cursor.order[(lastPosition + offset) % cursor.order.size]
+                val index = candidates.indexOfFirst { it.id == successorId }
+                if (index >= 0) return index
+            }
+        }
+        return 0
+    }
+
+    /**
+     * 同一个 (providerId, keyId) 永远只有这一个闸门实例，限额变化就地调整。
+     *
+     * 边界：调低限额不会中断已经在飞行中的请求，只拒绝新请求，
+     * 因此调低的那一刻在飞数量可能短暂高于新限额，等这些请求结束后才真正回落。
+     */
+    private fun gateFor(providerId: String, entry: ProviderKeyEntry): ConcurrencyGate? {
+        if (entry.maxConcurrency <= 0) return null
+        val gate = gates.getOrPut("$providerId/${entry.id}") { ConcurrencyGate() }
+        gate.updateLimit(entry.maxConcurrency)
+        return gate
+    }
+}
+
+/**
+ * 单个 (providerId, keyId) 的可变并发闸门，替代原来「限额一变就换一个 Semaphore」的做法。
+ *
+ * 旧 Semaphore 换新时，已经在旧 Semaphore 上拿到许可的请求仍会放行，
+ * 新旧两批许可并存就会超过新的并发上限；这里用单一实例 + 计数避免这个问题。
+ */
+internal class ConcurrencyGate {
+    private var limit = 0
+    private var inFlight = 0
+
+    @Synchronized
+    fun updateLimit(newLimit: Int) {
+        limit = newLimit.coerceAtLeast(0)
+    }
+
+    @Synchronized
+    fun tryAcquire(): Boolean {
+        if (limit > 0 && inFlight >= limit) return false
+        inFlight++
+        return true
+    }
+
+    @Synchronized
+    fun release() {
+        if (inFlight > 0) inFlight--
     }
 }

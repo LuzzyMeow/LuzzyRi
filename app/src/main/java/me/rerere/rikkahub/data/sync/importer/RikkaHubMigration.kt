@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
 import me.rerere.rikkahub.data.datastore.normalized
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.withRpCardDefaults
 import me.rerere.rikkahub.utils.JsonInstant
 import java.io.BufferedInputStream
@@ -50,7 +51,13 @@ object RikkaHubMigration {
         val modelIds = providers.flatMap { it.models }.mapTo(HashSet()) { it.id }
         val assistants = mergeById(
             current.assistants,
-            imported.assistants.map { it.withRpCardDefaults() },
+            imported.assistants.map { assistant ->
+                if (assistant.memoryModeChosen && assistant.memoryMode == AssistantMemoryMode.RP) {
+                    assistant.withRpCardDefaults(clearUserFeatures = false)
+                } else {
+                    assistant
+                }
+            },
         ) { it.id }.let { (merged, count) ->
             merged.map { assistant ->
                 if (assistant.chatModelId != null && assistant.chatModelId !in modelIds) {

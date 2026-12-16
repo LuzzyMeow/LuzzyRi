@@ -101,6 +101,9 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.uuid.Uuid
 
+/** 模型在列表里的显示名：本地 provider 的模型可能没有 displayName，回退到 modelId 避免空白条目。 */
+internal fun Model.listDisplayName(): String = displayName.ifBlank { modelId }
+
 class ModelListState internal constructor(
     modelId: Uuid?,
     providers: List<ProviderSetting>,
@@ -225,7 +228,7 @@ internal fun ModelSelectorButton(
                     )
                 }
                 Text(
-                    text = model?.displayName ?: stringResource(R.string.model_list_select_model),
+                    text = model?.listDisplayName() ?: stringResource(R.string.model_list_select_model),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelMedium,
@@ -294,7 +297,7 @@ internal fun ModelField(
                 )
             }
             Text(
-                text = model?.displayName ?: placeholder,
+                text = model?.listDisplayName() ?: placeholder,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -834,7 +837,7 @@ private fun ModelItem(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = model.displayName,
+                        text = model.listDisplayName(),
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

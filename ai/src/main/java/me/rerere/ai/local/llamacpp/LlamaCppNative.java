@@ -26,7 +26,7 @@ public final class LlamaCppNative {
             throws NativeFailure;
 
     static native void nativeGenerate(long handle, byte[] prompt, boolean applyChatTemplate,
-            int maxTokens, float temperature, int topK, float topP, int seed,
+            int maxTokens, float temperature, int topK, float topP, float repeatPenalty, int seed,
             byte[][] stopSequences, Callback callback, byte[][] chatRoles, byte[][] chatContents);
 
     static native void nativeCancel(long handle);

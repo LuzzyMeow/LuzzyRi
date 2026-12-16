@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -28,7 +29,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -52,6 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Calendar03
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.ChartLineData01
@@ -60,6 +62,7 @@ import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Dice
 import me.rerere.hugeicons.stroke.FileEdit
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.GlobalSearch
 import me.rerere.hugeicons.stroke.JavaScript
 import me.rerere.hugeicons.stroke.MessageQuestion
@@ -73,6 +76,7 @@ import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.DefaultAssistant
+import me.rerere.rikkahub.data.model.withTimeInfoEnabled
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.bilibili.BilibiliDataSource
 import me.rerere.rikkahub.data.bilibili.BilibiliLoginState
@@ -85,6 +89,7 @@ import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
+import me.rerere.rikkahub.ui.components.knowledge.KnowledgeBaseBindingSheet
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -92,6 +97,7 @@ import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionInfo
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
+import me.rerere.rikkahub.ui.pages.knowledge.rememberKnowledgeRepository
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.hasUsageStatsPermission
@@ -192,6 +198,16 @@ private fun AssistantLocalToolContent(
     var enableCalendarAfterPermission by remember { mutableStateOf(false) }
     var bilibiliLogin by remember { mutableStateOf<BilibiliLoginState?>(null) }
     var checkingBilibiliLogin by remember { mutableStateOf(false) }
+    var showKnowledgeBindingSheet by remember { mutableStateOf(false) }
+    val knowledgeRepository = rememberKnowledgeRepository()
+    // 绑定数量只用于「已绑定 N 个库」这一行文案；面板关掉后重算，保证与知识库页改动的结果一致
+    var boundKnowledgeCount by remember { mutableStateOf(0) }
+    LaunchedEffect(assistant.id, showKnowledgeBindingSheet) {
+        if (showKnowledgeBindingSheet) return@LaunchedEffect
+        boundKnowledgeCount = runCatching {
+            knowledgeRepository.accessibleBaseIds(assistant.id.toString()).size
+        }.getOrDefault(0)
+    }
 
     fun refreshBilibiliLogin() {
         scope.launch {
@@ -241,6 +257,10 @@ private fun AssistantLocalToolContent(
 
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
         if (assistant.id == DefaultAssistant.id && option == LocalToolOption.BilibiliVideo && !enabled) return
+        if (option == LocalToolOption.TimeInfo) {
+            onUpdate(assistant.withTimeInfoEnabled(enabled))
+            return
+        }
         // 没有悬浮窗就看不到 AI 在做什么、也不方便随时停下，先去把它打开，这次不开启工具
         if (enabled && option == LocalToolOption.PhoneUse &&
             !isFloatingChatWindowOn(context, settingsStore.settingsFlow.value)
@@ -276,6 +296,10 @@ private fun AssistantLocalToolContent(
 
     fun setLocalTool(option: LocalToolOption, enabled: Boolean) {
         if (assistant.id == DefaultAssistant.id && option == LocalToolOption.BilibiliVideo && !enabled) return
+        if (option == LocalToolOption.TimeInfo) {
+            onUpdate(assistant.withTimeInfoEnabled(enabled))
+            return
+        }
         onUpdate(
             assistant.copy(
                 localTools = if (enabled) {
@@ -401,7 +425,7 @@ private fun AssistantLocalToolContent(
             else -> error("Not a code tool")
         }
     }
-    val rpOptions = listOf(LocalToolOption.RpGrep, LocalToolOption.RpRandom)
+    val rpOptions = listOf(LocalToolOption.RpGrep, LocalToolOption.RpRandom, LocalToolOption.RpEnhanced)
     val rpEnabled = rpOptions.count { it in assistant.localTools }
     val visiblePresetCount = LuzzyPresetRules.visible(settings.modeInjections)
         .count { it.id in assistant.modeInjectionIds }
@@ -489,18 +513,23 @@ private fun AssistantLocalToolContent(
             stringResource(R.string.assistant_page_local_tools_bilibili_title),
             stringResource(R.string.assistant_page_local_tools_bilibili_desc),
         )
-        val showWebSearch = showSearch
+        val showKnowledge = groupAllowed("Media") && matches(
+            stringResource(R.string.assistant_page_local_tools_knowledge_title),
+            stringResource(R.string.assistant_page_local_tools_knowledge_desc),
+        )
         val showCode = groupAllowed("Code") && codeMatches.isNotEmpty()
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpMatches = rpOptions.filter { option ->
             val title = when(option) {
                 LocalToolOption.RpGrep -> stringResource(R.string.assistant_page_tool_rp_grep_title)
-                else -> stringResource(R.string.assistant_page_tool_rp_random_title)
+                LocalToolOption.RpRandom -> stringResource(R.string.assistant_page_tool_rp_random_title)
+                LocalToolOption.RpEnhanced -> stringResource(R.string.assistant_page_tool_rp_enhanced_title)
+                else -> ""
             }
             matches(title, null)
         }.toSet()
         val showRp = groupAllowed("RP") && rpMatches.isNotEmpty()
-        val anyResults = showStrategy || showSearch || showBilibili || showCode || showCraft || showRp ||
+        val anyResults = showStrategy || showSearch || showBilibili || showKnowledge || showCode || showCraft || showRp ||
             showPresets || showLorebooks || showQuickMessages || showSkills
         if ((searchFilter.isNotBlank() || selectedToolGroup != null) && !anyResults) {
             Text(
@@ -516,10 +545,17 @@ private fun AssistantLocalToolContent(
             title = stringResource(R.string.assistant_page_tool_strategy_title),
             summary = stringResource(R.string.assistant_page_tool_strategy_desc),
         ) {
-            CardGroup {
-            if (showStrategy) formItem(
-                headlineContent = { Text(stringResource(R.string.assistant_page_tool_strategy_label)) },
-                supportingContent = { Text(stringResource(R.string.assistant_page_tool_strategy_desc)) },
+            if (showStrategy) ToolFormRow(
+                icon = HugeIcons.AiMagic,
+                title = stringResource(R.string.assistant_page_tool_strategy_label),
+                dividerBefore = false,
+                description = {
+                    Text(
+                        text = stringResource(R.string.assistant_page_tool_strategy_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
             ) {
                 val modes = me.rerere.ai.provider.ToolChoiceMode.entries
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -542,16 +578,15 @@ private fun AssistantLocalToolContent(
                     }
                 }
             }
-            if (showWebSearch) item(
-                headlineContent = {
-                    Text(
-                        text = stringResource(R.string.assistant_detail_web_search),
-                        modifier = Modifier.clickable {
-                            navController.navigate(Screen.SettingSearch)
-                        },
-                    )
-                },
-                supportingContent = {
+            ToolSwitchRow(
+                icon = HugeIcons.GlobalSearch,
+                title = stringResource(R.string.assistant_detail_web_search),
+                checked = assistant.enableWebSearch,
+                enabled = !assistant.isBuiltIn,
+                onCheckedChange = { enabled -> onUpdate(assistant.copy(enableWebSearch = enabled)) },
+                dividerBefore = !showStrategy,
+                visible = showSearch,
+                description = {
                     Text(
                         text = stringResource(
                             R.string.assistant_detail_search_desc,
@@ -565,18 +600,7 @@ private fun AssistantLocalToolContent(
                         },
                     )
                 },
-                trailingContent = {
-                    Switch(
-                        checked = assistant.enableWebSearch,
-                        enabled = !assistant.isBuiltIn,
-                        onCheckedChange = { enabled ->
-                            onUpdate(assistant.copy(enableWebSearch = enabled))
-                        },
-                    )
-                },
-                leadingContent = { CardGroupIcon(HugeIcons.GlobalSearch) },
             )
-            }
         }
 
         if (showBilibili) {
@@ -585,31 +609,77 @@ private fun AssistantLocalToolContent(
                 title = stringResource(R.string.assistant_page_local_tools_bilibili_title),
                 summary = stringResource(R.string.assistant_page_local_tools_bilibili_desc),
             ) {
-                Column {
+                ToolSwitchRow(
+                    icon = HugeIcons.Video01,
+                    title = stringResource(R.string.assistant_page_local_tools_bilibili_title),
+                    checked = assistant.id == DefaultAssistant.id || LocalToolOption.BilibiliVideo in assistant.localTools,
+                    enabled = assistant.id != DefaultAssistant.id,
+                    onCheckedChange = { toggleLocalTool(LocalToolOption.BilibiliVideo, it) },
+                    dividerBefore = false,
+                    description = {
+                        Text(if (assistant.id == DefaultAssistant.id) {
+                            stringResource(R.string.assistant_page_local_tools_bilibili_locked)
+                        } else {
+                            stringResource(R.string.assistant_page_local_tools_bilibili_desc)
+                        })
+                    },
+                )
+                BilibiliLoginRow(
+                    loginState = bilibiliLogin,
+                    checking = checkingBilibiliLogin,
+                    onLogin = { navController.navigate(Screen.BilibiliLogin) },
+                    onLogout = {
+                        scope.launch {
+                            bilibiliRepository.logout()
+                            refreshBilibiliLogin()
+                        }
+                    },
+                )
+            }
+        }
+
+        if (showKnowledge) {
+            ToolCatalogSection(
+                icon = HugeIcons.Book01,
+                title = stringResource(R.string.assistant_page_local_tools_knowledge_title),
+                summary = stringResource(R.string.assistant_page_local_tools_knowledge_desc),
+            ) {
+                ToolSwitchRow(
+                    icon = HugeIcons.Book01,
+                    title = stringResource(R.string.assistant_page_local_tools_knowledge_title),
+                    checked = LocalToolOption.KnowledgeBase in assistant.localTools,
+                    enabled = true,
+                    onCheckedChange = { toggleLocalTool(LocalToolOption.KnowledgeBase, it) },
+                    dividerBefore = false,
+                    description = {
+                        Text(stringResource(R.string.assistant_page_local_tools_knowledge_desc))
+                    },
+                )
+                // 只有开启后才展示绑定入口：工具关着时绑定没有意义，留着只会让用户困惑
+                if (LocalToolOption.KnowledgeBase in assistant.localTools) {
                     ToolSwitchRow(
-                        icon = HugeIcons.Video01,
-                        title = stringResource(R.string.assistant_page_local_tools_bilibili_title),
-                        checked = assistant.id == DefaultAssistant.id || LocalToolOption.BilibiliVideo in assistant.localTools,
-                        enabled = assistant.id != DefaultAssistant.id,
-                        onCheckedChange = { toggleLocalTool(LocalToolOption.BilibiliVideo, it) },
-                        dividerBefore = false,
+                        icon = HugeIcons.Folder01,
+                        title = stringResource(R.string.assistant_page_local_tools_knowledge_bind),
+                        checked = true,
+                        enabled = true,
+                        onCheckedChange = {},
+                        onClick = { showKnowledgeBindingSheet = true },
                         description = {
-                            Text(if (assistant.id == DefaultAssistant.id) {
-                                stringResource(R.string.assistant_page_local_tools_bilibili_locked)
-                            } else {
-                                stringResource(R.string.assistant_page_local_tools_bilibili_desc)
-                            })
+                            Text(
+                                text = stringResource(
+                                    R.string.assistant_page_local_tools_knowledge_bound_count,
+                                    boundKnowledgeCount,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         },
-                    )
-                    BilibiliLoginRow(
-                        loginState = bilibiliLogin,
-                        checking = checkingBilibiliLogin,
-                        onLogin = { navController.navigate(Screen.BilibiliLogin) },
-                        onLogout = {
-                            scope.launch {
-                                bilibiliRepository.logout()
-                                refreshBilibiliLogin()
-                            }
+                        trailing = {
+                            Icon(
+                                imageVector = HugeIcons.ArrowRight01,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         },
                     )
                 }
@@ -772,6 +842,16 @@ private fun AssistantLocalToolContent(
             title = stringResource(R.string.assistant_page_tool_group_rp),
             summary = stringResource(R.string.assistant_page_tool_group_rp_summary, rpEnabled, rpOptions.size),
         ) {
+            ToolSwitchRow(
+                icon = HugeIcons.AiMagic,
+                title = stringResource(R.string.assistant_page_tool_rp_enhanced_title),
+                checked = LocalToolOption.RpEnhanced in assistant.localTools,
+                enabled = !assistant.isBuiltIn,
+                onCheckedChange = { setLocalTool(LocalToolOption.RpEnhanced, it) },
+                dividerBefore = false,
+                description = { Text(stringResource(R.string.assistant_page_tool_rp_enhanced_desc)) },
+                visible = LocalToolOption.RpEnhanced in rpMatches,
+            )
             val grepEnabled = LocalToolOption.RpGrep in assistant.localTools
             ToolSwitchRow(
                 icon = HugeIcons.Search01,
@@ -788,19 +868,20 @@ private fun AssistantLocalToolContent(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(stringResource(R.string.assistant_page_tool_rp_grep_count))
+                ToolFormRow(
+                    icon = HugeIcons.Search01,
+                    title = stringResource(R.string.assistant_page_tool_rp_grep_count),
+                    description = {
                         Text(
-                            stringResource(
+                            text = stringResource(
                                 R.string.assistant_page_tool_rp_grep_count_value,
                                 assistant.rpGrepResultCount.coerceIn(5, 10),
-                            )
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
+                    },
+                ) {
                     Slider(
                         value = assistant.rpGrepResultCount.coerceIn(5, 10).toFloat(),
                         enabled = !assistant.isBuiltIn,
@@ -855,6 +936,7 @@ private fun AssistantLocalToolContent(
                             title = preset.name,
                             checked = preset.id in assistant.modeInjectionIds,
                             enabled = !assistant.isBuiltIn,
+                            icon = HugeIcons.Sparkles,
                             visible = matches(preset.name, null),
                             onCheckedChange = { checked ->
                                 onUpdate(
@@ -889,6 +971,7 @@ private fun AssistantLocalToolContent(
                             title = book.name,
                             checked = book.id in assistant.lorebookIds,
                             enabled = !assistant.isBuiltIn,
+                            icon = HugeIcons.FileEdit,
                             description = book.description.takeIf { it.isNotBlank() },
                             visible = matches(book.name, book.description),
                             onCheckedChange = { checked ->
@@ -935,6 +1018,7 @@ private fun AssistantLocalToolContent(
                             title = message.title.ifBlank { message.content.take(40) },
                             checked = message.id in assistant.quickMessageIds,
                             enabled = true,
+                            icon = HugeIcons.MessageQuestion,
                             visible = matches(message.title.ifBlank { message.content }, message.content),
                             onCheckedChange = { checked ->
                                 onUpdate(
@@ -969,6 +1053,7 @@ private fun AssistantLocalToolContent(
                             title = skill.name,
                             checked = skill.name in assistant.enabledSkills,
                             enabled = true,
+                            icon = HugeIcons.Puzzle,
                             description = skill.description.takeIf { it.isNotBlank() },
                             visible = matches(skill.name, skill.description),
                             onCheckedChange = { checked ->
@@ -999,6 +1084,13 @@ private fun AssistantLocalToolContent(
                 onInstall = { installCraft(it) },
                 onUninstall = { uninstallCraft(it) },
                 onDismiss = { craftAppSheetId = null },
+            )
+        }
+
+        if (showKnowledgeBindingSheet) {
+            KnowledgeBaseBindingSheet(
+                assistantId = assistant.id.toString(),
+                onDismiss = { showKnowledgeBindingSheet = false },
             )
         }
     }

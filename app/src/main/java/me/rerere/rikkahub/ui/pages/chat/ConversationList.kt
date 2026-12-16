@@ -8,6 +8,15 @@ import me.rerere.hugeicons.stroke.PinOff
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Delete01
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -28,6 +37,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
@@ -55,9 +65,12 @@ import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.mirrorForRtl
-import me.rerere.rikkahub.utils.toLocalString
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import kotlin.uuid.Uuid
 
 /**
@@ -83,6 +96,8 @@ fun ColumnScope.ConversationList(
     listState: LazyListState,
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)? = null,
+    // 行尾显示哪个时间：列表按哪种时间排序就显示哪种，和日期分组保持一致
+    sortOrder: ConversationSortOrder = ConversationSortOrder.UPDATE_TIME,
     onClick: (Conversation) -> Unit = {},
     onDelete: (Conversation) -> Unit = {},
     onRegenerateTitle: (Conversation) -> Unit = {},
@@ -169,6 +184,10 @@ fun ColumnScope.ConversationList(
                         conversation = item.conversation,
                         selected = item.conversation.id == current.id,
                         loading = item.conversation.id in conversationJobs,
+                        time = when (sortOrder) {
+                            ConversationSortOrder.UPDATE_TIME -> item.conversation.updateAt
+                            ConversationSortOrder.CREATE_TIME -> item.conversation.createAt
+                        },
                         onClick = onClick,
                         onDelete = onDelete,
                         onRegenerateTitle = onRegenerateTitle,
@@ -235,11 +254,20 @@ private fun PinnedHeader(
     }
 }
 
+private val ShortTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+
+/** 行尾的更新时间：日期分组已经写了哪一天，这里只补当天的时刻 */
+private fun Instant.toShortTime(): String =
+    ShortTimeFormatter.withLocale(Locale.getDefault())
+        .format(atZone(ZoneId.systemDefault()))
+
 @Composable
 private fun ConversationItem(
     conversation: Conversation,
     selected: Boolean,
     loading: Boolean,
+    time: Instant,
     modifier: Modifier = Modifier,
     onDelete: (Conversation) -> Unit = {},
     onRegenerateTitle: (Conversation) -> Unit = {},
@@ -250,17 +278,19 @@ private fun ConversationItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focusManager = LocalFocusManager.current
-    val backgroundColor = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        Color.Transparent
-    }
+    val colorScheme = MaterialTheme.colorScheme
+    // 选中底色渐变，切换会话时不会硬切
+    val backgroundColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "conversationItemBackground",
+    )
     var showDropdownMenu by remember {
         mutableStateOf(false)
     }
     Box(
         modifier = modifier
-            .clip(MaterialTheme.shapes.small)
+            .clip(MaterialTheme.shapes.medium)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -276,38 +306,44 @@ private fun ConversationItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = conversation.title.ifBlank { stringResource(id = R.string.chat_page_new_message) },
                 modifier = Modifier.weight(1f),
-                style = if (selected) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                // 选中只加粗，不换字号，行高和宽度都不会跳
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                ),
+                color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
 
-            // 置顶图标
-            AnimatedVisibility(conversation.isPinned) {
+            if (loading) {
+                ConversationLoadingDot()
+            }
+            // 只做淡入淡出：默认的展开动画会挤动标题宽度
+            AnimatedVisibility(
+                visible = conversation.isPinned,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
                 Icon(
                     imageVector = HugeIcons.Pin,
-                    contentDescription = "Pinned",
+                    contentDescription = null,
                     modifier = Modifier.size(12.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = colorScheme.primary
                 )
             }
-            AnimatedVisibility(loading) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.extendColors.green6)
-                        .size(4.dp)
-                        .semantics {
-                            contentDescription = "Loading"
-                        }
-                )
-            }
+            Text(
+                text = time.toShortTime(),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) colorScheme.onPrimaryContainer.copy(alpha = 0.72f) else colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
             DropdownMenu(
                 expanded = showDropdownMenu,
                 onDismissRequest = { showDropdownMenu = false },
@@ -379,9 +415,37 @@ private fun ConversationItem(
                     },
                     leadingIcon = {
                         Icon(HugeIcons.Delete01, null)
-                    }
+                    },
+                    colors = MenuDefaults.itemColors(
+                        textColor = colorScheme.error,
+                        leadingIconColor = colorScheme.error,
+                    ),
                 )
             }
         }
     }
+}
+
+/** 会话正在后台生成：呼吸闪烁的小绿点 */
+@Composable
+private fun ConversationLoadingDot() {
+    val transition = rememberInfiniteTransition(label = "conversationLoading")
+    val alpha by transition.animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "conversationLoadingAlpha",
+    )
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.extendColors.green6.copy(alpha = alpha))
+            .size(6.dp)
+            .semantics {
+                contentDescription = "Loading"
+            }
+    )
 }

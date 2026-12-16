@@ -17,6 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import me.rerere.ai.provider.ModelType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
@@ -40,6 +43,7 @@ import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.computeRpMemoryCompression
 import me.rerere.rikkahub.data.model.RpMemoryEntry
+import me.rerere.rikkahub.data.model.RpMemoryRecallTrace
 import me.rerere.rikkahub.data.model.RpMemoryMode
 import me.rerere.rikkahub.data.repository.rpMemoryStats
 import me.rerere.rikkahub.ui.components.ai.ModelField
@@ -91,6 +95,11 @@ internal fun RpMemoryContent(
     val currentConversationTitle = selectedConversation?.title?.takeIf { it.isNotBlank() }
     var confirmClear by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<RpMemoryEntry?>(null) }
+    var recallQuery by remember(initialConversationId) { mutableStateOf("") }
+    var recallTrace by remember(initialConversationId) { mutableStateOf<RpMemoryRecallTrace?>(null) }
+    var recallTested by remember(initialConversationId) { mutableStateOf(false) }
+    var recallRunning by remember(initialConversationId) { mutableStateOf(false) }
+    val recallScope = rememberCoroutineScope()
     val summaryModel = rememberModelListState(
         modelId = settings.memoryModelId ?: settings.resolvedChatModelId,
         providers = settings.providers,
@@ -177,6 +186,100 @@ internal fun RpMemoryContent(
                         ) {
                             if (selectedConversation == null) {
                                 Text(stringResource(R.string.luzzy_memory_current_empty))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (settings.rpMemory.enabled) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        CardGroup(title = { Text(stringResource(R.string.luzzy_memory_recall_title)) }) {
+                            formItem(
+                                supportingContent = {
+                                    Text(stringResource(R.string.luzzy_memory_embedding_query_desc))
+                                },
+                            ) {
+                                OutlinedTextField(
+                                    value = recallQuery,
+                                    onValueChange = {
+                                        recallQuery = it
+                                        recallTested = false
+                                    },
+                                    label = { Text(stringResource(R.string.luzzy_memory_embedding_query)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                )
+                                FilledTonalButton(
+                                    enabled = recallQuery.isNotBlank() && !recallRunning && selectedConversation != null,
+                                    onClick = {
+                                        val conversationId = selectedConversation?.id?.toString() ?: return@FilledTonalButton
+                                        recallRunning = true
+                                        recallTested = false
+                                        recallScope.launch {
+                                            recallTrace = vm.testRecall(
+                                                conversationId = conversationId,
+                                                query = recallQuery.trim(),
+                                                entries = selectedMemories,
+                                            )
+                                            recallTested = true
+                                            recallRunning = false
+                                        }
+                                    },
+                                ) {
+                                    Text(stringResource(R.string.luzzy_memory_embedding_test))
+                                }
+                                if (recallRunning) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                if (recallTested) {
+                                    when {
+                                        settings.rpMemory.mode != RpMemoryMode.ENHANCED ||
+                                            settings.rpMemory.embeddingModelId == null || recallTrace == null ->
+                                            Text(stringResource(R.string.luzzy_memory_embedding_not_available))
+
+                                        recallTrace?.error != null ->
+                                            Text(
+                                                stringResource(
+                                                    R.string.luzzy_memory_embedding_failed,
+                                                    recallTrace?.error.orEmpty(),
+                                                ),
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+
+                                        recallTrace?.recalls.isNullOrEmpty() ->
+                                            Text(stringResource(R.string.luzzy_memory_embedding_no_result))
+
+                                        else -> {
+                                            val trace = recallTrace ?: return@formItem
+                                            Text(
+                                                stringResource(
+                                                    R.string.luzzy_memory_embedding_recalled,
+                                                    trace.recalls.size,
+                                                ),
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                            trace.recalls.forEach { recall ->
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text(
+                                                        "M" + recall.entry.memoryNo + " · " +
+                                                            stringResource(
+                                                                R.string.luzzy_memory_embedding_similarity,
+                                                                "%.1f".format(recall.score * 100f),
+                                                            ),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                    Text(
+                                                        recall.entry.summary,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

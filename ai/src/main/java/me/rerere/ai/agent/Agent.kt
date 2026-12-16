@@ -50,6 +50,12 @@ interface AgentHooks {
     suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage = message
 
     /**
+     * Called after a completed model step with no pending tool calls. Return an updated message to insert an
+     * intermediate node and ask the model for another step, or null to finish the turn.
+     */
+    suspend fun continueAfterStep(message: UIMessage): UIMessage? = null
+
+    /**
      * 请求模型之前、[prepareStep] 之前调用，返回要追加到本轮助手消息末尾的 part，通常是 [UIMessagePart.Notice]。
      *
      * 只在轮到模型回复时调用：新的一轮开始时，一批工具执行完之后，或消息以通知结尾时；续写已有的回复时不调用，

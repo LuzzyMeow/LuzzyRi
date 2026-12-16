@@ -1,42 +1,34 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
@@ -50,12 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -63,22 +53,29 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ProviderBackend
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.local.LocalSamplingSettings
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Download04
-import me.rerere.hugeicons.stroke.Refresh01
-import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.refreshLocalProviderModels
 import me.rerere.rikkahub.data.localmodels.LocalModelCatalog
 import me.rerere.rikkahub.data.localmodels.LocalModelDownloadManager
 import me.rerere.rikkahub.data.localmodels.LocalModelEntry
 import me.rerere.rikkahub.data.localmodels.LocalModelKind
+import me.rerere.rikkahub.data.localmodels.LlamaCppEngineVersion
+import me.rerere.rikkahub.data.localmodels.LlamaCppReleaseChecker
+import me.rerere.rikkahub.data.localmodels.LlamaCppUpdateStatus
 import me.rerere.rikkahub.data.localmodels.RemoteModelCatalog
 import me.rerere.rikkahub.data.localmodels.RemoteModelSummary
-import me.rerere.rikkahub.data.localmodels.totalByteSize
+import me.rerere.rikkahub.data.localmodels.RemoteSearchResult
+import me.rerere.rikkahub.data.localmodels.hasLocalInference
+import me.rerere.rikkahub.ui.components.ai.ModelListSheet
+import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import okhttp3.OkHttpClient
 import org.koin.compose.koinInject
@@ -90,17 +87,20 @@ internal enum class ModelHubSort(val apiValue: String) {
     LATEST("lastModified"),
 }
 
-private sealed interface RemoteListState {
-    data object Loading : RemoteListState
-    data class Ready(val items: List<RemoteModelSummary>) : RemoteListState
-}
-
+/** 需要常驻在下载入口 Badge 上的阶段。 */
 private val ACTIVE_DOWNLOAD_PHASES = setOf(
     LocalModelDownloadManager.Phase.DOWNLOADING,
     LocalModelDownloadManager.Phase.VERIFYING,
     LocalModelDownloadManager.Phase.PAUSED,
 )
 
+/**
+ * 模型中心 · 本地模型页。
+ *
+ * 这里只做状态装配与事件分发：列表、工具条、详情、下载面板分别在
+ * [ModelHubLists]、[ModelHubToolbar]、[LocalModelHubDetail]、[LocalModelDownloadsSheet]，
+ * 进度渲染与阶段映射在 [ModelHubDownloadUi]。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalModelsPage() {
@@ -110,7 +110,9 @@ fun LocalModelsPage() {
     val client = koinInject<OkHttpClient>()
     val catalog = remember(client) { RemoteModelCatalog(client) }
     val states by manager.states.collectAsStateWithLifecycle()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var tab by rememberSaveable { mutableStateOf(ModelHubTab.DISCOVER) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -131,9 +133,51 @@ fun LocalModelsPage() {
     var showDownloads by remember { mutableStateOf(false) }
     var downloadedEntries by remember { mutableStateOf<Map<String, LocalModelEntry>>(emptyMap()) }
 
+    // 搜索源与下载源已合并为同一份设置（settings.localModelPreferredSource，沿用原 DataStore key，
+    // 旧值按枚举 name 读取、未知值回退 HF_MIRROR）。用户选哪个源搜索，就在哪个站下载。
+    val source = settings.localModelPreferredSource
+    // 本地 Provider 里的 Model 列表：采样参数存在这些 Model 上（Model.localSampling）。
+    val localModels = remember(settings.providers) {
+        settings.providers.filterIsInstance<ProviderSetting.OpenAI>()
+            .filter { it.backend == ProviderBackend.LOCAL_LLAMA_CPP }
+            .flatMap { it.models }
+    }
+    val writeLocalSampling: (LocalModelEntry, LocalSamplingSettings) -> Unit =
+        { entry, sampling ->
+            val incoming = sampling.normalized()
+            scope.launch {
+                settingsStore.update { current ->
+                    current.copy(
+                        providers = current.providers.map { provider ->
+                            if (provider !is ProviderSetting.OpenAI || provider.backend != ProviderBackend.LOCAL_LLAMA_CPP) {
+                                provider
+                            } else {
+                                provider.copy(
+                                    models = provider.models.map { model ->
+                                        if (model.modelId == entry.id) {
+                                            // 自动填入只允许写入尚未自定义的模型：即使用户在异步识别完成前刚好手动改了值，
+                                            // 这里在原子更新内基于最新存储判断，用户手动值永远不会被推荐值覆盖。
+                                            val existing = model.localSampling.normalized()
+                                            val next = if (incoming.isAutoFilled && existing.isCustomized) {
+                                                existing
+                                            } else {
+                                                incoming
+                                            }
+                                            if (next == model.localSampling) model else model.copy(localSampling = next)
+                                        } else {
+                                            model
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        }
     val isWide = LocalConfiguration.current.screenWidthDp >= ModelHub.WIDE_BREAKPOINT_DP
 
-    // 旋转到宽屏后不再需要底部详情面板，关闭以免与右侧详情重复。
+    // 旋转到宽屏时用分栏代替底部弹层；关闭弹层避免同时出现两套详情。
     LaunchedEffect(isWide) {
         if (isWide) {
             showRemoteSheet = false
@@ -141,14 +185,14 @@ fun LocalModelsPage() {
         }
     }
 
-    // 搜索输入 debounce 300ms，避免每次按键都打网络/重排列表。
+    // 搜索输入 300ms 防抖；每次按键都重启计时，只有停下来才真正查询。
     LaunchedEffect(query) {
         delay(300)
         debouncedQuery = query
     }
 
-    // 保留旧页面的认领逻辑：升级前已下载的文件复核 SHA-256 后补写指纹；
-    // 每次安装/删除后重新计算已安装列表并同步本地 Provider 模型列表。
+    // 每次安装/删除后重新扫描已安装列表，并同步 Provider 的本地模型列表，
+    // 让「发现」页下载的 remote-* 条目也能被 LocalModelProvider 列出。
     LaunchedEffect(dataRevision) {
         val result = withContext(Dispatchers.IO) {
             val legacy = LocalModelCatalog.downloadable.filter {
@@ -168,16 +212,23 @@ fun LocalModelsPage() {
         if (result.first) dataRevision += 1
     }
 
-    LaunchedEffect(tab, debouncedQuery, sort, remoteRefresh) {
+    // 远程搜索：序号令牌丢弃过期结果，避免慢请求覆盖新关键词的结果。
+    LaunchedEffect(tab, debouncedQuery, sort, source, remoteRefresh) {
         if (tab != ModelHubTab.DISCOVER) return@LaunchedEffect
         remoteListState = RemoteListState.Loading
-        val items = withContext(Dispatchers.IO) {
-            catalog.search(debouncedQuery.trim(), sort.apiValue)
+        val result = withContext(Dispatchers.IO) {
+            catalog.searchResult(debouncedQuery.trim(), sort.apiValue, source)
         }
-        remoteListState = RemoteListState.Ready(items)
+        remoteListState = when (result) {
+            is RemoteSearchResult.Ready -> RemoteListState.Ready(result.items)
+            is RemoteSearchResult.Failed -> RemoteListState.Error(result.message)
+            // 目前所有源都支持搜索，这里只做扩展位的兜底。
+            RemoteSearchResult.SourceUnsupported -> RemoteListState.Error(null)
+        }
     }
 
-    LaunchedEffect(selectedRemoteId, detailRefresh) {
+    // 详情：切换模型时重置文件选择与来源探测（键是 detail.id，见下面的 remember）。
+    LaunchedEffect(selectedRemoteId, detailRefresh, source) {
         val id = selectedRemoteId
         if (id == null) {
             detailState = RemoteDetailState.Idle
@@ -185,7 +236,8 @@ fun LocalModelsPage() {
         }
         detailState = RemoteDetailState.Loading
         detailState = withContext(Dispatchers.IO) {
-            catalog.detail(id)?.let { RemoteDetailState.Ready(it) } ?: RemoteDetailState.Failed
+            catalog.detail(id, source)?.let { RemoteDetailState.Ready(it) }
+                ?: RemoteDetailState.Failed
         }
     }
 
@@ -227,6 +279,11 @@ fun LocalModelsPage() {
     val knownEntries = remember(downloadedEntries) {
         LocalModelCatalog.models.associateBy { it.id } + downloadedEntries
     }
+    // 「发现」卡片按远端仓库名取状态：下载管理器用的是 entry id，两者必须在这里换键，
+    // 否则 states[summary.id] 永远取不到值，卡片内联进度条不会渲染。
+    val downloadStatesByRepository = remember(states, knownEntries) {
+        pickRepositoryDownloadStates(states, knownEntries)
+    }
     val downloadTasks = remember(states, knownEntries) {
         states.mapNotNull { (id, state) -> knownEntries[id]?.let { ModelDownloadTask(it, state) } }
             .sortedWith(compareBy({ phaseOrder(it.state.phase) }, { it.entry.displayName.lowercase() }))
@@ -235,10 +292,11 @@ fun LocalModelsPage() {
         states.values.count { it.phase in ACTIVE_DOWNLOAD_PHASES }
     }
 
+    // 下载一律带上当前选择的下载源；失败会按 orderFor() 自动回退，不影响用户选择。
     val downloadModel: (LocalModelEntry) -> Unit = { entry ->
         downloadedEntries = downloadedEntries + (entry.id to entry)
         scope.launch {
-            manager.download(entry)
+            manager.download(entry, source)
             dataRevision += 1
         }
     }
@@ -268,6 +326,41 @@ fun LocalModelsPage() {
         if (!isWide) showLocalSheet = true
     }
 
+    // 设为当前聊天模型：先同步 Provider 模型列表，再按 modelId 匹配。
+    val chatModelAppliedText = stringResource(R.string.model_hub_set_chat_model_done)
+    val chatModelNotFoundText = stringResource(R.string.model_hub_set_chat_model_not_found)
+    val setAsChatModel: (LocalModelEntry) -> Unit = { entry ->
+        scope.launch {
+            val result = applyLocalChatModel(
+                entry = entry,
+                settingsStore = settingsStore,
+                providerManager = providerManager,
+            )
+            snackbarHostState.showSnackbar(
+                if (result == LocalModelApplyResult.Applied) chatModelAppliedText else chatModelNotFoundText
+            )
+        }
+    }
+
+    val embeddingModelAppliedText = stringResource(R.string.model_hub_set_embedding_model_done)
+    val embeddingModelNotFoundText = stringResource(R.string.model_hub_set_embedding_model_not_found)
+    val setAsEmbeddingModel: (LocalModelEntry) -> Unit = { entry ->
+        scope.launch {
+            val result = applyLocalEmbeddingModel(
+                entry = entry,
+                settingsStore = settingsStore,
+                providerManager = providerManager,
+            )
+            snackbarHostState.showSnackbar(
+                if (result == LocalModelApplyResult.Applied) {
+                    embeddingModelAppliedText
+                } else {
+                    embeddingModelNotFoundText
+                }
+            )
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -278,9 +371,7 @@ fun LocalModelsPage() {
                         BadgedBox(
                             badge = {
                                 if (activeDownloadCount > 0) {
-                                    Badge {
-                                        Text(activeDownloadCount.toString())
-                                    }
+                                    Badge { Text(activeDownloadCount.toString()) }
                                 }
                             }
                         ) {
@@ -297,6 +388,7 @@ fun LocalModelsPage() {
                 ),
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.surface,
     ) { innerPadding ->
         Column(
@@ -327,17 +419,24 @@ fun LocalModelsPage() {
                     }
                 }
             }
-            HubToolbar(
+            ModelHubToolbar(
                 tab = tab,
                 query = query,
                 onQueryChange = { query = it },
                 sort = sort,
                 onSortChange = { sort = it },
-                onRefresh = {
-                    remoteRefresh += 1
-                    dataRevision += 1
+                source = source,
+                onSourceChange = { picked ->
+                    scope.launch { settingsStore.update { it.copy(localModelPreferredSource = picked) } }
                 },
+                searching = tab == ModelHubTab.DISCOVER &&
+                    remoteListState is RemoteListState.Loading &&
+                    debouncedQuery == query,
             )
+            // 引擎版本条目（独立区块）：只在「本机」Tab 显示，告知内置 llama.cpp 版本并检查镜像更新。
+            if (tab == ModelHubTab.ON_DEVICE) {
+                LocalEngineVersionCard(modifier = Modifier.padding(horizontal = 16.dp))
+            }
             if (isWide) {
                 Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     Surface(
@@ -346,22 +445,19 @@ fun LocalModelsPage() {
                             .fillMaxSize(),
                         color = MaterialTheme.colorScheme.surface,
                     ) {
-                        if (tab == ModelHubTab.DISCOVER) {
-                            DiscoverList(
-                                state = remoteListState,
-                                selectedId = selectedRemoteId,
-                                onSelect = onSelectRemote,
-                                catalog = catalog,
-                            )
-                        } else {
-                            LocalModelList(
-                                entries = installedEntries,
-                                filter = debouncedQuery,
-                                selectedId = selectedLocalId,
-                                onSelect = onSelectLocal,
-                                catalog = catalog,
-                            )
-                        }
+                        HubListPane(
+                            tab = tab,
+                            remoteListState = remoteListState,
+                            installedEntries = installedEntries,
+                            filter = debouncedQuery,
+                            selectedRemoteId = selectedRemoteId,
+                            selectedLocalId = selectedLocalId,
+                            downloadStatesByRepository = downloadStatesByRepository,
+                            onSelectRemote = onSelectRemote,
+                            onSelectLocal = onSelectLocal,
+                            onRetry = { remoteRefresh += 1 },
+                            catalog = catalog,
+                        )
                     }
                     Surface(
                         modifier = Modifier
@@ -369,65 +465,62 @@ fun LocalModelsPage() {
                             .fillMaxSize(),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        if (tab == ModelHubTab.DISCOVER) {
-                            RemoteModelDetailPanel(
-                                state = if (selectedRemoteId == null) {
-                                    RemoteDetailState.Idle
-                                } else {
-                                    detailState
-                                },
-                                selectedFile = selectedFile,
-                                onSelectFile = { selectedFileName = it.fileName },
-                                modelScopeProbe = modelScopeProbe,
-                                entry = remoteEntry,
-                                downloadState = remoteDownloadState,
-                                installed = remoteInstalled,
-                                onDownload = downloadModel,
-                                onPause = pauseModel,
-                                onDelete = deleteModel,
-                                onRetry = { detailRefresh += 1 },
-                                catalog = catalog,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            if (selectedLocal == null) {
-                                LocalDetailPlaceholder(Modifier.fillMaxSize())
-                            } else {
-                                val local = selectedLocal
-                                LocalModelDetailPanel(
-                                    entry = local,
-                                    installPath = manager.fileOf(local).absolutePath,
-                                    catalog = catalog,
-                                    onDelete = { deleteLocal(local) },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
+                        HubDetailPane(
+                            tab = tab,
+                            detailState = detailState,
+                            selectedRemoteId = selectedRemoteId,
+                            selectedFile = selectedFile,
+                            onSelectFile = { selectedFileName = it.fileName },
+                            modelScopeProbe = modelScopeProbe,
+                            remoteEntry = remoteEntry,
+                            remoteDownloadState = remoteDownloadState,
+                            remoteInstalled = remoteInstalled,
+                            downloadSource = source,
+                            selectedLocal = selectedLocal,
+                            installPath = selectedLocal?.let { manager.fileOf(it).absolutePath },
+                            localSampling = selectedLocal?.let { entry ->
+                                localModels.firstOrNull { it.modelId == entry.id }?.localSampling?.normalized()
+                            },
+                            onSamplingChange = { updated ->
+                                selectedLocal?.let { writeLocalSampling(it, updated) }
+                            },
+                            onDownload = downloadModel,
+                            onPause = pauseModel,
+                            onDelete = deleteModel,
+                            onDeleteLocal = deleteLocal,
+                            onSetChatModel = setAsChatModel,
+                            onSetEmbeddingModel = setAsEmbeddingModel,
+                            onRetry = { detailRefresh += 1 },
+                            onClearSelection = {
+                                selectedRemoteId = null
+                                selectedLocalId = null
+                            },
+                            catalog = catalog,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
                 }
             } else {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    if (tab == ModelHubTab.DISCOVER) {
-                        DiscoverList(
-                            state = remoteListState,
-                            selectedId = selectedRemoteId,
-                            onSelect = onSelectRemote,
-                            catalog = catalog,
-                        )
-                    } else {
-                        LocalModelList(
-                            entries = installedEntries,
-                            filter = debouncedQuery,
-                            selectedId = selectedLocalId,
-                            onSelect = onSelectLocal,
-                            catalog = catalog,
-                        )
-                    }
+                    HubListPane(
+                        tab = tab,
+                        remoteListState = remoteListState,
+                        installedEntries = installedEntries,
+                        filter = debouncedQuery,
+                        selectedRemoteId = selectedRemoteId,
+                        selectedLocalId = selectedLocalId,
+                        downloadStatesByRepository = downloadStatesByRepository,
+                        onSelectRemote = onSelectRemote,
+                        onSelectLocal = onSelectLocal,
+                        onRetry = { remoteRefresh += 1 },
+                        catalog = catalog,
+                    )
                 }
             }
         }
     }
 
+    // 详情 Sheet 与下载 Sheet 互斥：打开其一时关掉另一个。
     if (showRemoteSheet) {
         val sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -445,9 +538,11 @@ fun LocalModelsPage() {
                 entry = remoteEntry,
                 downloadState = remoteDownloadState,
                 installed = remoteInstalled,
+                downloadSource = source,
                 onDownload = downloadModel,
                 onPause = pauseModel,
                 onDelete = deleteModel,
+                onSetChatModel = setAsChatModel,
                 onRetry = { detailRefresh += 1 },
                 catalog = catalog,
                 modifier = Modifier
@@ -471,6 +566,10 @@ fun LocalModelsPage() {
                 installPath = manager.fileOf(selectedLocal).absolutePath,
                 catalog = catalog,
                 onDelete = { deleteLocal(selectedLocal) },
+                onSetChatModel = { setAsChatModel(selectedLocal) },
+                onSetEmbeddingModel = { setAsEmbeddingModel(selectedLocal) },
+                sampling = localModels.firstOrNull { it.modelId == selectedLocal.id }?.localSampling?.normalized(),
+                onSamplingChange = { updated -> writeLocalSampling(selectedLocal, updated) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.85f),
@@ -482,6 +581,7 @@ fun LocalModelsPage() {
         LocalModelDownloadsSheet(
             tasks = downloadTasks,
             catalog = catalog,
+            downloadSource = source,
             onDismiss = { showDownloads = false },
             onPause = pauseModel,
             onResume = downloadModel,
@@ -490,375 +590,94 @@ fun LocalModelsPage() {
     }
 }
 
+/*
+ * ---------------------------------------------------------------------------------------------
+ * 以下为「本地模型 4 项」任务独立追加的区块（引擎版本条目），不改动上方既有页面结构。
+ * ---------------------------------------------------------------------------------------------
+ */
+
+/**
+ * llama.cpp 引擎版本与更新检查条目。
+ *
+ * **如实说明无法热更新**：llama.cpp 通过 CMake `add_subdirectory` + `BUILD_SHARED_LIBS OFF`
+ * 静态编进 `libllamacpp_jni.so`，与 App 原生库是同一个二进制文件，App 内没有任何替换途径。
+ * 因此这里只展示：
+ * - 内置版本（[LlamaCppEngineVersion]，真值来自 `ai/src/main/cpp/UPSTREAM.md`，有单测防漂移）；
+ * - 镜像（GitCode，官方 GitHub 在获取子模块时不可达）上最新 release tag 的比对结果；
+ * - 若有新版本或同名 tag 被重打，明确提示「需要更新 App 版本」，不提供假升级按钮。
+ * 检查失败显示失败原因，绝不显示成「已是最新」。
+ */
 @Composable
-private fun HubToolbar(
-    tab: ModelHubTab,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    sort: ModelHubSort,
-    onSortChange: (ModelHubSort) -> Unit,
-    onRefresh: () -> Unit,
-) {
-    var sortExpanded by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+internal fun LocalEngineVersionCard(modifier: Modifier = Modifier) {
+    val client: OkHttpClient = koinInject()
+    val checker = remember(client) { LlamaCppReleaseChecker(client) }
+    var status by remember { mutableStateOf<LlamaCppUpdateStatus?>(null) }
+    var checking by remember { mutableStateOf(true) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        checking = true
+        status = checker.check()
+        checking = false
+    }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.weight(1f),
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            placeholder = {
-                Text(
-                    text = stringResource(
-                        if (tab == ModelHubTab.DISCOVER) {
-                            R.string.model_hub_search_discover
-                        } else {
-                            R.string.model_hub_search_on_device
-                        }
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            leadingIcon = {
-                Icon(HugeIcons.Search01, contentDescription = null)
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(
-                            imageVector = HugeIcons.Cancel01,
-                            contentDescription = stringResource(R.string.model_hub_search_clear),
-                        )
-                    }
-                }
-            },
-        )
-        Box {
-            AssistChip(
-                onClick = { sortExpanded = true },
-                label = {
-                    Text(
-                        stringResource(
-                            if (sort == ModelHubSort.RECOMMENDED) {
-                                R.string.model_hub_sort_recommended
-                            } else {
-                                R.string.model_hub_sort_latest
-                            }
-                        )
-                    )
-                },
-                trailingIcon = {
-                    Icon(HugeIcons.ArrowDown01, contentDescription = null)
-                },
-            )
-            DropdownMenu(
-                expanded = sortExpanded,
-                onDismissRequest = { sortExpanded = false },
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.model_hub_sort_recommended)) },
-                    onClick = {
-                        sortExpanded = false
-                        onSortChange(ModelHubSort.RECOMMENDED)
-                    },
+                Text(
+                    text = stringResource(R.string.model_hub_engine_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f),
                 )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.model_hub_sort_latest)) },
-                    onClick = {
-                        sortExpanded = false
-                        onSortChange(ModelHubSort.LATEST)
-                    },
-                )
-            }
-        }
-        IconButton(onClick = onRefresh) {
-            Icon(
-                imageVector = HugeIcons.Refresh01,
-                contentDescription = stringResource(R.string.model_hub_refresh),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DiscoverList(
-    state: RemoteListState,
-    selectedId: String?,
-    onSelect: (RemoteModelSummary) -> Unit,
-    catalog: RemoteModelCatalog,
-    modifier: Modifier = Modifier,
-) {
-    when (state) {
-        RemoteListState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        is RemoteListState.Ready -> {
-            if (state.items.isEmpty()) {
-                EmptyListState(
-                    title = stringResource(R.string.model_hub_search_empty),
-                    hint = stringResource(R.string.model_hub_search_empty_hint),
-                    modifier = modifier,
-                )
-            } else {
-                LazyColumn(
-                    modifier = modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(state.items, key = { it.id }) { summary ->
-                        RemoteModelCard(
-                            summary = summary,
-                            selected = summary.id == selectedId,
-                            onClick = { onSelect(summary) },
-                            catalog = catalog,
-                        )
+                if (!checking) {
+                    TextButton(onClick = { attempt += 1 }) {
+                        Text(stringResource(R.string.model_hub_engine_check_again))
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun RemoteModelCard(
-    summary: RemoteModelSummary,
-    selected: Boolean,
-    onClick: () -> Unit,
-    catalog: RemoteModelCatalog,
-) {
-    val updatedDate = formatModelDate(summary.updatedAt)
-    val updatedLabel = if (updatedDate != null) {
-        stringResource(R.string.model_hub_updated, updatedDate)
-    } else {
-        null
-    }
-    val stats = stringResource(
-        R.string.model_hub_stats,
-        formatModelCount(summary.downloads),
-        formatModelCount(summary.likes),
-    )
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-        ),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ModelAvatar(author = summary.author, catalog = catalog, size = 32.dp)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = summary.name,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = summary.author,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (updatedLabel != null) "$stats · $updatedLabel" else stats,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LocalModelList(
-    entries: List<LocalModelEntry>,
-    filter: String,
-    selectedId: String?,
-    onSelect: (LocalModelEntry) -> Unit,
-    catalog: RemoteModelCatalog,
-    modifier: Modifier = Modifier,
-) {
-    val needle = filter.trim()
-    val filtered = remember(entries, needle) {
-        if (needle.isEmpty()) {
-            entries
-        } else {
-            entries.filter { entry ->
-                entry.displayName.contains(needle, ignoreCase = true) ||
-                    entry.repository.contains(needle, ignoreCase = true) ||
-                    entry.fileName.contains(needle, ignoreCase = true)
-            }
-        }
-    }
-    if (filtered.isEmpty()) {
-        EmptyListState(
-            title = stringResource(
-                if (needle.isEmpty()) R.string.model_hub_local_empty else R.string.model_hub_search_empty
-            ),
-            hint = stringResource(
-                if (needle.isEmpty()) R.string.model_hub_local_empty_hint else R.string.model_hub_search_empty_hint
-            ),
-            modifier = modifier,
-        )
-        return
-    }
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(filtered, key = { it.id }) { entry ->
-            InstalledModelCard(
-                entry = entry,
-                selected = entry.id == selectedId,
-                onClick = { onSelect(entry) },
-                catalog = catalog,
+            Text(
+                text = stringResource(
+                    R.string.model_hub_engine_installed,
+                    LlamaCppEngineVersion.TAG,
+                    LlamaCppEngineVersion.shortCommit,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val current = status
+            Text(
+                text = when {
+                    checking || current == null -> stringResource(R.string.model_hub_engine_checking)
+                    current is LlamaCppUpdateStatus.UpToDate ->
+                        stringResource(R.string.model_hub_engine_up_to_date, current.latestTag)
+                    current is LlamaCppUpdateStatus.UpdateAvailable && current.tagRepointed ->
+                        stringResource(
+                            R.string.model_hub_engine_tag_repointed,
+                            current.latestTag,
+                            current.latestCommit.take(12),
+                            LlamaCppEngineVersion.shortCommit,
+                        )
+                    current is LlamaCppUpdateStatus.UpdateAvailable ->
+                        stringResource(R.string.model_hub_engine_update_available, current.latestTag)
+                    current is LlamaCppUpdateStatus.Failed ->
+                        stringResource(R.string.model_hub_engine_check_failed, current.message)
+                    else -> ""
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (current is LlamaCppUpdateStatus.Failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
     }
-}
-
-@Composable
-private fun InstalledModelCard(
-    entry: LocalModelEntry,
-    selected: Boolean,
-    onClick: () -> Unit,
-    catalog: RemoteModelCatalog,
-) {
-    val kindLabel = stringResource(
-        if (entry.kind == LocalModelKind.CHAT) {
-            R.string.local_models_kind_chat
-        } else {
-            R.string.local_models_kind_embedding
-        }
-    )
-    val summary = buildString {
-        append(quantLabelOf(entry.fileName) ?: entry.fileName)
-        append(" · ")
-        append(formatModelBytes(entry.totalByteSize()))
-        append(" · ")
-        append(kindLabel)
-    }
-    Card(
-        onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
-        ),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            ModelAvatar(
-                author = entry.repository.substringBefore('/'),
-                catalog = catalog,
-                size = 32.dp,
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = entry.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyListState(
-    title: String,
-    hint: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Image(
-            painter = painterResource(R.mipmap.ic_launcher_foreground),
-            contentDescription = null,
-            modifier = Modifier.size(48.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(text = title, style = MaterialTheme.typography.titleSmall)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = hint,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun LocalDetailPlaceholder(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Image(
-            painter = painterResource(R.mipmap.ic_launcher_foreground),
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.model_hub_local_detail_empty),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = stringResource(R.string.model_hub_local_detail_empty_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private fun phaseOrder(phase: LocalModelDownloadManager.Phase): Int = when (phase) {
-    LocalModelDownloadManager.Phase.DOWNLOADING -> 0
-    LocalModelDownloadManager.Phase.VERIFYING -> 1
-    LocalModelDownloadManager.Phase.PAUSED -> 2
-    LocalModelDownloadManager.Phase.FAILED -> 3
-    LocalModelDownloadManager.Phase.INSTALLED -> 4
-    LocalModelDownloadManager.Phase.IDLE -> 5
 }

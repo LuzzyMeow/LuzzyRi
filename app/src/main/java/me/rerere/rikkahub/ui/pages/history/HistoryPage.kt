@@ -129,7 +129,9 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                         ) {
                             Icon(
                                 HugeIcons.Delete01,
-                                contentDescription = stringResource(R.string.history_page_delete_all)
+                                contentDescription = stringResource(R.string.history_page_delete_all),
+                                // 破坏性操作单独用错误色，和旁边的搜索、多选区分开
+                                tint = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
@@ -145,7 +147,9 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     onDelete = { showDeleteSelectedDialog = true },
                 )
             }
-        }
+        },
+        // 和其他设置页统一用 surface：深色主题下 background 比 surface 更黑
+        containerColor = MaterialTheme.colorScheme.surface,
     ) { contentPadding ->
         LazyColumn(
             contentPadding = contentPadding + PaddingValues(16.dp),
@@ -215,7 +219,8 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     onClick = {
                         vm.deleteAllConversations()
                         showDeleteAllDialog = false
-                    }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Text(stringResource(R.string.history_page_delete))
                 }

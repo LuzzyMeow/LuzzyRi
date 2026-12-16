@@ -323,6 +323,11 @@ val DEFAULT_PROVIDERS: List<ProviderSetting> = listOf(
         apiKey = "",
         enabled = true,
         builtIn = true,
+        quotaQuery = QuotaQuery(
+            enabled = true,
+            url = "https://sta1n.ai/api/usage/token",
+            resultPath = "data.total_available / 500000",
+        ),
         description = {
             Text(
                 text = buildAnnotatedString {
@@ -348,6 +353,11 @@ val DEFAULT_PROVIDERS: List<ProviderSetting> = listOf(
         apiKey = "",
         enabled = true,
         builtIn = true,
+        quotaQuery = QuotaQuery(
+            enabled = true,
+            url = "https://api2.ssll.asia/api/usage/token",
+            resultPath = "data.total_available / 500000",
+        ),
         description = {
             Text(
                 text = buildAnnotatedString {
@@ -374,8 +384,8 @@ val DEFAULT_PROVIDERS: List<ProviderSetting> = listOf(
         builtIn = true,
         quotaQuery = QuotaQuery(
             enabled = true,
-            url = "{{baseUrl}}/user/balance",
-            resultPath = "balance_infos[0].total_balance"
+            url = "https://api.deepseek.com/user/balance",
+            resultPath = "balance_infos[0].total_balance",
         )
     ),
 )

@@ -1,0 +1,142 @@
+package me.rerere.rikkahub.data.knowledge
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.rerere.common.android.Logging
+import me.rerere.rikkahub.data.db.dao.KnowledgeEmbeddingDao
+import me.rerere.rikkahub.data.db.dao.KnowledgeItemDao
+import me.rerere.rikkahub.data.db.entity.KnowledgeEmbeddingRow
+import me.rerere.rikkahub.data.model.cosineSimilarity
+import me.rerere.rikkahub.data.repository.KnowledgeRepository
+
+/** 召回测试的一条命中（`docs/knowledge-base-design.md` §6.5）。 */
+data class KnowledgeRecallHit(
+    val chunkId: String,
+    val itemId: String,
+    val itemTitle: String,
+    val ordinal: Int,
+    val heading: String?,
+    val text: String,
+    val score: Float,
+    /** `cosine` / `rrf`，UI 要能区分量纲（§6.5）。P1 只会产出 `cosine`。 */
+    val scoreKind: String,
+)
+
+/**
+ * 知识库召回测试（P1 纯向量内存余弦，§6.3 / §6.5）。
+ *
+ * 严格只读：不写库、不写记忆、不产生审计节点、不创建聊天 UI 节点。
+ * 与 `MemoryFileRecall.runMemoryRecallTest()` 完全独立，不共用函数（§6.5 明确要求）。
+ *
+ * 依赖形状：库级配置走 [repository]（`getBase` 拿到 `generation` / `dimensions` / 模型 ID），
+ * 向量与条目标题直接走两个只读 DAO——`KnowledgeRepository` 目前没有「按库取 embedding 行」的公开方法，
+ * 而本次改动不允许修改已有文件，因此不从 Repository 上开新口子。
+ */
+class KnowledgeRecallTester(
+    private val repository: KnowledgeRepository,
+    private val resolver: KnowledgeEmbeddingGateway,
+    private val embeddingDao: KnowledgeEmbeddingDao,
+    private val itemDao: KnowledgeItemDao,
+) {
+    companion object {
+        private const val TAG = "KnowledgeRecallTester"
+
+        /** §6.3：超过这个规模就该分批流式打分；这里直接按批载入，避免后期返工。 */
+        const val SCORE_BATCH_SIZE = 2000
+
+        /** P1 只有纯向量余弦，量纲固定。 */
+        const val SCORE_KIND_COSINE = "cosine"
+    }
+
+    /**
+     * 用 [query] 在 [baseId] 里做一次向量召回。
+     *
+     * @param threshold 作用于最终分数；`0`（默认）表示不过滤（§6.3）。
+     * @return 按分数降序、最多 [topK] 条；库未配置嵌入模型 / 维度为 0 / 无向量时返回空列表，不抛异常。
+     */
+    suspend fun test(
+        baseId: String,
+        query: String,
+        topK: Int = 6,
+        threshold: Float = 0f,
+    ): List<KnowledgeRecallHit> = withContext(Dispatchers.IO) {
+        if (query.isBlank() || topK <= 0) return@withContext emptyList()
+
+        val base = repository.getBase(baseId) ?: return@withContext emptyList()
+        // §6.5：dimensions == 0 表示库里没有可用向量，直接返回空（不抛异常）。
+        if (base.dimensions <= 0) return@withContext emptyList()
+
+        val resolved = resolver.resolveForBase(base) ?: run {
+            Logging.log(TAG, "库 $baseId 没有可用的嵌入模型，跳过召回测试")
+            return@withContext emptyList()
+        }
+
+        val queryVector = runCatching {
+            resolver.requestEmbeddings(resolved, listOf(query)).firstOrNull()?.toFloatArray()
+        }.onFailure {
+            Logging.log(TAG, "查询向量化失败：${it.message}")
+        }.getOrNull() ?: return@withContext emptyList()
+
+        if (queryVector.isEmpty() || queryVector.size != base.dimensions) return@withContext emptyList()
+
+        val rows = embeddingDao.listByBase(baseId, base.generation, resolved.modelId)
+        if (rows.isEmpty()) return@withContext emptyList()
+
+        val scored = ArrayList<ScoredRow>(rows.size)
+        rows.chunked(SCORE_BATCH_SIZE).forEach { batch ->
+            batch.forEach { row ->
+                val vector = decodeVector(row)
+                if (vector.isEmpty() || vector.size != queryVector.size) return@forEach
+                val score = cosineSimilarity(queryVector, vector)
+                // cosineSimilarity 在维度不符 / 零向量时返回 -1，那不是有效分数。
+                if (!score.isFinite() || score < 0f) return@forEach
+                if (threshold > 0f && score < threshold) return@forEach
+                scored += ScoredRow(row = row, score = score)
+            }
+        }
+
+        scored
+            .sortedWith(
+                compareByDescending<ScoredRow> { it.score }
+                    .thenBy { it.row.itemId }
+                    .thenBy { it.row.ordinal }
+            )
+            .take(topK)
+            .map { hit -> hit.toRecallHit() }
+    }
+
+    private data class ScoredRow(
+        val row: KnowledgeEmbeddingRow,
+        val score: Float,
+    )
+
+    private suspend fun ScoredRow.toRecallHit(): KnowledgeRecallHit = KnowledgeRecallHit(
+        chunkId = row.embedding.chunkId,
+        itemId = row.itemId,
+        // 标题只用于展示，查不到时给空串而不是失败。
+        itemTitle = runCatching { itemDao.getById(row.itemId)?.title }.getOrNull().orEmpty(),
+        ordinal = row.ordinal,
+        heading = row.heading,
+        text = row.text,
+        score = score,
+        scoreKind = SCORE_KIND_COSINE,
+    )
+
+    /**
+     * 反量化一条存储的向量。
+     *
+     * 校验语义与 `RpMemory.dequantizeEmbedding` 一致（scale 必须有限且 > 0、字节数必须等于维度），
+     * 但那个函数以 `RpMemoryEntry` 为入参，这里读的是 `KnowledgeEmbeddingEntity`，无法复用。
+     */
+    private fun decodeVector(row: KnowledgeEmbeddingRow): FloatArray {
+        val embedding = row.embedding
+        if (embedding.dimensions <= 0) return FloatArray(0)
+        if (!embedding.scale.isFinite() || embedding.scale <= 0f) return FloatArray(0)
+        return runCatching {
+            val bytes = java.util.Base64.getDecoder().decode(embedding.vectorQ)
+            if (bytes.size != embedding.dimensions) return FloatArray(0)
+            FloatArray(bytes.size) { index -> bytes[index] * embedding.scale }
+                .takeIf { values -> values.all { it.isFinite() } } ?: FloatArray(0)
+        }.getOrDefault(FloatArray(0))
+    }
+}

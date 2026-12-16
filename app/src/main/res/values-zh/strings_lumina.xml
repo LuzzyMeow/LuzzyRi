@@ -3,9 +3,4 @@
   <string name="lumina_streaming_title">流光吐字</string>
   <string name="lumina_streaming_enabled_title">启用流光吐字</string>
   <string name="lumina_streaming_enabled_desc">流式生成时文字逐字显现，并带流动渐变与光晕拖尾</string>
-  <string name="lumina_streaming_preset_title">流光样式</string>
-  <string name="lumina_streaming_preset_desc">柔和为单色微光，流光为三色流转，华彩为彩虹多色</string>
-  <string name="lumina_streaming_preset_soft">柔和</string>
-  <string name="lumina_streaming_preset_flow">流光</string>
-  <string name="lumina_streaming_preset_vivid">华彩</string>
 </resources>

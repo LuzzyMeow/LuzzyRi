@@ -116,6 +116,9 @@ import me.rerere.rikkahub.ui.pages.preview.FilePreviewPage
 import me.rerere.rikkahub.ui.pages.preview.PreviewSource
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
+import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeBaseDetailPage
+import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeBaseListPage
+import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeNoteEditorPage
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
@@ -125,7 +128,6 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
-import me.rerere.rikkahub.ui.pages.setting.SettingMigrationPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
@@ -564,10 +566,6 @@ class RouteActivity : ComponentActivity() {
                                 SettingAboutPage()
                             }
 
-                            entry<Screen.SettingMigration> {
-                                SettingMigrationPage()
-                            }
-
                             entry<Screen.SettingSearch> {
                                 SettingSearchPage()
                             }
@@ -700,6 +698,22 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Stats> {
                                 StatsPage()
+                            }
+
+                            entry<Screen.KnowledgeBaseList> {
+                                KnowledgeBaseListPage()
+                            }
+
+                            entry<Screen.KnowledgeBaseDetail> { key ->
+                                KnowledgeBaseDetailPage(baseId = key.id)
+                            }
+
+                            entry<Screen.KnowledgeNoteEditor> { key ->
+                                KnowledgeNoteEditorPage(
+                                    baseId = key.baseId,
+                                    itemId = key.itemId,
+                                    parentId = key.parentId,
+                                )
                             }
                         }
                     )
@@ -888,9 +902,6 @@ sealed interface Screen : NavKey {
     data object SettingAbout : Screen
 
     @Serializable
-    data object SettingMigration : Screen
-
-    @Serializable
     data object SettingSearch : Screen
 
     @Serializable
@@ -968,4 +979,19 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Stats : Screen
+
+    /** 知识库列表（`docs/knowledge-base-ui.md` §2.2）。 */
+    @Serializable
+    data object KnowledgeBaseList : Screen
+
+    @Serializable
+    data class KnowledgeBaseDetail(val id: String) : Screen
+
+    /** [itemId] 为 null 表示新建笔记；[parentId] 是新建时归属的目录。 */
+    @Serializable
+    data class KnowledgeNoteEditor(
+        val baseId: String,
+        val itemId: String? = null,
+        val parentId: String? = null,
+    ) : Screen
 }

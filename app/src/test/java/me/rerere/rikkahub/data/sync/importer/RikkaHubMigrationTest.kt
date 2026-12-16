@@ -85,8 +85,8 @@ class RikkaHubMigrationTest {
         assertNull(migratedAssistant.chatModelId)
         assertTrue(LocalToolOption.RpGrep in migratedAssistant.localTools)
         assertTrue(LocalToolOption.RpRandom in migratedAssistant.localTools)
-        assertTrue(migratedAssistant.modeInjectionIds.containsAll(LuzzyRpPresets.allIds))
-        assertTrue(LuzzyExtraPresets.luzzyId in migratedAssistant.modeInjectionIds)
+        assertTrue(migratedAssistant.modeInjectionIds.none { it in LuzzyRpPresets.allIds })
+        assertTrue(LuzzyExtraPresets.luzzyId !in migratedAssistant.modeInjectionIds)
         assertEquals(false, migratedAssistant.useGlobalMemory)
         assertTrue(merged.modeInjections.any { it.id == importedInjection.id })
         assertTrue(merged.lorebooks.any { it.id == importedLorebook.id })
@@ -147,7 +147,7 @@ class RikkaHubMigrationTest {
     }
 
     @Test
-    fun importedAssistantUsesRpDefaultsAndKeepsOnlyItsOwnWorldBookBinding() {
+    fun importedSettingsPreserveRoleChoicesWithoutApplyingRoleCardDefaults() {
         val quickMessageId = id(91)
         val lorebook = Lorebook(id = id(92), name = "imported only")
         val imported = Settings(
@@ -171,11 +171,11 @@ class RikkaHubMigrationTest {
         val assistant = plan.settings.assistants.single()
 
         assertEquals(setOf(lorebook.id), assistant.lorebookIds)
-        assertTrue(assistant.quickMessageIds.isEmpty())
-        assertTrue(assistant.enabledSkills.isEmpty())
-        assertTrue(LocalToolOption.RpGrep in assistant.localTools)
-        assertTrue(LocalToolOption.RpRandom in assistant.localTools)
-        assertTrue(assistant.modeInjectionIds.containsAll(LuzzyRpPresets.allIds))
+        assertEquals(setOf(quickMessageId), assistant.quickMessageIds)
+        assertEquals(setOf("imported-skill"), assistant.enabledSkills)
+        assertTrue(LocalToolOption.RpGrep !in assistant.localTools)
+        assertTrue(LocalToolOption.RpRandom !in assistant.localTools)
+        assertTrue(assistant.modeInjectionIds.none { it in LuzzyRpPresets.allIds })
     }
 
     @Test

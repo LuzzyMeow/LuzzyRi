@@ -449,6 +449,7 @@ class ConversationRepository(
         return ConversationEntity(
             id = conversation.id.toString(),
             title = conversation.title,
+            titleManuallyEdited = conversation.titleManuallyEdited,
             nodes = "[]", // nodes 现在存储在单独的表中
             createAt = conversation.createAt.toEpochMilli(),
             updateAt = conversation.updateAt.toEpochMilli(),
@@ -471,6 +472,7 @@ class ConversationRepository(
         return Conversation(
             id = Uuid.parse(conversationEntity.id),
             title = conversationEntity.title,
+            titleManuallyEdited = conversationEntity.titleManuallyEdited,
             messageNodes = messageNodes.filter { it.messages.isNotEmpty() },
             createAt = Instant.ofEpochMilli(conversationEntity.createAt),
             updateAt = Instant.ofEpochMilli(conversationEntity.updateAt),
@@ -520,8 +522,13 @@ class ConversationRepository(
         )
     }
 
-    suspend fun updateTitle(conversationId: Uuid, title: String) {
-        conversationDAO.updateTitle(conversationId.toString(), title)
+    suspend fun updateTitle(conversationId: Uuid, title: String, manuallyEdited: Boolean? = null) {
+        val current = conversationDAO.getConversationById(conversationId.toString())
+        conversationDAO.updateTitle(
+            conversationId.toString(),
+            title,
+            manuallyEdited ?: current?.titleManuallyEdited ?: true,
+        )
     }
 
     suspend fun updateCustomSystemPrompt(conversationId: Uuid, customSystemPrompt: String?) {

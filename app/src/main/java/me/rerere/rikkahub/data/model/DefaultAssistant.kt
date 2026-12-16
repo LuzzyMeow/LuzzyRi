@@ -11,6 +11,15 @@ object DefaultAssistant {
     val id: Uuid = Uuid.parse("0950e2dc-9bd5-4801-afa3-aa887aa36b4e")
     @Volatile
     var workspaceId: String = "0950e2dc-9bd5-4801-afa3-aa887aa36b50"
+
+    /**
+     * 默认工作区 id 的强类型形式。
+     *
+     * 初始化器会把它换成工作区实体的真实 id，所以这里每次重新解析，不缓存。
+     */
+    val workspaceUuid: Uuid
+        get() = Uuid.parse(workspaceId)
+
     const val NAME = "鹿溪（默认助手）"
     const val WORKSPACE_NAME = "鹿溪的工作区"
     const val AVATAR_ASSET = "default_assistant/avatar.jpg"
@@ -116,6 +125,24 @@ object DefaultAssistant {
         )
     }
 }
+
+/**
+ * 内置默认助手的工作区是否锁定。
+ *
+ * 内置鹿溪固定绑定「鹿溪的工作区」，工作区入口只读：聊天页「+」面板与角色设置页都只展示名称，
+ * 不再允许改绑或解绑。非内置助手不受影响。
+ */
+internal fun isWorkspaceLocked(assistant: Assistant): Boolean = assistant.isBuiltIn
+
+/**
+ * 实际生效的工作区 id。
+ *
+ * 会话视角下 [Assistant.workspaceId] 会被会话快照覆盖，旧会话可能存着 null；
+ * 内置助手的工作区是固定的，这里兜回默认工作区，避免界面显示未绑定。
+ */
+internal fun Assistant.effectiveWorkspaceId(): Uuid? =
+    if (isWorkspaceLocked(this)) DefaultAssistant.workspaceUuid else workspaceId
+
     private fun legacyPromptSha256(value: String): String = java.security.MessageDigest
         .getInstance("SHA-256")
         .digest(value.replace("\r\n", "\n").toByteArray(Charsets.UTF_8))

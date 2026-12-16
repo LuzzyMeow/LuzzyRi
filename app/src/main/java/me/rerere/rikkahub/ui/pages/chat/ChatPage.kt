@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenuGroup
@@ -89,6 +89,7 @@ import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.getStoredAssistantOf
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
@@ -415,7 +416,8 @@ private fun ConversationLoadingPlaceholder(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator()
+            // 和消息列表里的生成指示器用同一种，切换会话时不会换样式
+            ContainedLoadingIndicator()
             Spacer(Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.luzzy_chat_loading_conversation),
@@ -871,6 +873,8 @@ private fun TopBar(
     onDelete: () -> Unit,
     onUpdateTitle: (String) -> Unit
 ) {
+    val assistantName = settings.getStoredAssistantOf(conversation).name
+        .ifBlank { stringResource(R.string.assistant_page_default_assistant) }
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val titleState = useEditState<String> {
@@ -921,7 +925,7 @@ private fun TopBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = chatModel?.displayName?.let { "LuzzyRi · $it" } ?: stringResource(R.string.app_name),
+                        text = chatModel?.displayName?.let { "$assistantName · $it" } ?: assistantName,
                         overflow = TextOverflow.Ellipsis,
                         maxLines = 1,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

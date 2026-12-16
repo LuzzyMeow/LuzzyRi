@@ -3,9 +3,4 @@
   <string name="lumina_streaming_title">Lumina streaming</string>
   <string name="lumina_streaming_enabled_title">Enable lumina streaming</string>
   <string name="lumina_streaming_enabled_desc">Reveal streamed text glyph by glyph with a flowing gradient and glow trail</string>
-  <string name="lumina_streaming_preset_title">Streaming style</string>
-  <string name="lumina_streaming_preset_desc">Soft is a subtle single-color shimmer, Flow is a three-color sweep, Vivid is a rainbow</string>
-  <string name="lumina_streaming_preset_soft">Soft</string>
-  <string name="lumina_streaming_preset_flow">Flow</string>
-  <string name="lumina_streaming_preset_vivid">Vivid</string>
 </resources>

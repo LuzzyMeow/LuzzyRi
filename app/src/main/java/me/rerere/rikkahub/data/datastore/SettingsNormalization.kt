@@ -11,6 +11,7 @@ import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.NarrativePerspective
 import me.rerere.rikkahub.data.model.normalized
+import me.rerere.rikkahub.data.model.synchronizeTimeInfoSettings
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.search.SearchServiceOptions
 
@@ -35,11 +36,18 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
         val recommendedProvider = RECOMMENDED_PROVIDERS.find { it.id == provider.id }
         when {
-            defaultProvider != null -> provider.copyProvider(
-                builtIn = defaultProvider.builtIn,
-                description = defaultProvider.description,
-                shortDescription = defaultProvider.shortDescription,
-            )
+            defaultProvider != null -> {
+                val normalized = provider.copyProvider(
+                    builtIn = defaultProvider.builtIn,
+                    description = defaultProvider.description,
+                    shortDescription = defaultProvider.shortDescription,
+                )
+                if (defaultProvider.id in MULTI_KEY_PROVIDER_IDS && defaultProvider is ProviderSetting.OpenAI) {
+                    (normalized as ProviderSetting.ApiKey).withQuotaQuery(defaultProvider.quotaQuery)
+                } else {
+                    normalized
+                }
+            }
 
             // 描述不落盘，从推荐列表添加的提供商读盘后按 id 补回
             recommendedProvider != null -> provider.copyProvider(
@@ -71,51 +79,43 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
             )
         )
     }
-    val assistantsWithLuzzyPresets = (if (hasLuzzyPresets) {
-        assistants.map { it.copy(useGlobalMemory = false) }
-    } else {
-        assistants.map { assistant ->
-            assistant.copy(
-                modeInjectionIds = assistant.modeInjectionIds + LuzzyRpPresets.allIds,
-                useGlobalMemory = false,
-            )
-        }
-    }).map { assistant ->
+    val assistantsWithRoleDefaults = assistants.map { assistant ->
         if (assistant.rpToolsDefaultVersion < 1) {
             assistant.copy(
                 localTools = (assistant.localTools + LocalToolOption.RpGrep + LocalToolOption.RpRandom).distinct(),
                 rpToolsDefaultVersion = 1,
+                useGlobalMemory = false,
             )
         } else {
-            assistant
-        }
-    }.map { assistant ->
-        if (assistant.luzzyPresetVersion < 1) {
-            assistant.copy(
-                modeInjectionIds = assistant.modeInjectionIds + LuzzyExtraPresets.luzzyId,
-                luzzyPresetVersion = 1,
-            )
-        } else {
-            assistant
+            assistant.copy(useGlobalMemory = false)
         }
     }
     val defaultEmbeddingModelId = providers
         .flatMap { it.models }
         .firstOrNull { it.type == ModelType.EMBEDDING }
         ?.id
-    val normalizedAssistants = assistantsWithLuzzyPresets.map { assistant ->
+    val normalizedAssistants = assistantsWithRoleDefaults.map { assistant ->
         when {
-            assistant.isBuiltIn && DefaultAssistant.assetsReady ->
-                DefaultAssistant.applyFixed(
-                    assistant,
-                    defaultEmbeddingModelId,
-                    phoneUseSupported = phoneUseSupported,
-                )
+            // 内置助手的工作区是固定的：资源还没就绪时也要绑上默认工作区，
+            // 否则「+」面板会显示未绑定
+            assistant.isBuiltIn ->
+                (if (DefaultAssistant.assetsReady) {
+                    DefaultAssistant.applyFixed(
+                        assistant,
+                        defaultEmbeddingModelId,
+                        phoneUseSupported = phoneUseSupported,
+                    )
+                } else {
+                    assistant
+                }).copy(workspaceId = DefaultAssistant.workspaceUuid)
+
             !assistant.isBuiltIn && assistant.workspaceId?.toString() == DefaultAssistant.workspaceId ->
                 assistant.copy(workspaceId = null)
 
             else -> assistant
         }
+    }.map { assistant ->
+        assistant.synchronizeTimeInfoSettings()
     }.map { assistant ->
         if (assistant.id == DefaultAssistant.id) {
             assistant.copy(localTools = (assistant.localTools + LocalToolOption.BilibiliVideo).distinct())

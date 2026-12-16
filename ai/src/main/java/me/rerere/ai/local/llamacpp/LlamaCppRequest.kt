@@ -13,6 +13,13 @@ data class LlamaCppRequest(
     val temperature: Float = DEFAULT_TEMPERATURE,
     val topK: Int = DEFAULT_TOP_K,
     val topP: Float = DEFAULT_TOP_P,
+    /**
+     * 重复惩罚，语义与 llama.cpp 一致：**1.0 = 关闭**。
+     *
+     * 默认 1.0 而不是常见的 1.1，是为了保证「用户没开这个开关」时原生采样链里不插入
+     * penalties 采样器——否则本功能一上线就会改变所有本地模型既有的输出行为。
+     */
+    val repeatPenalty: Float = DEFAULT_REPEAT_PENALTY,
     val seed: Int = DEFAULT_SEED,
     val stopSequences: List<String> = emptyList(),
     val applyChatTemplate: Boolean = true,
@@ -23,11 +30,16 @@ data class LlamaCppRequest(
         const val DEFAULT_TEMPERATURE: Float = 0.8f
         const val DEFAULT_TOP_K: Int = 40
         const val DEFAULT_TOP_P: Float = 0.95f
+        const val DEFAULT_REPEAT_PENALTY: Float = 1f
 
         /** llama.cpp 约定：-1 表示随机种子。 */
         const val DEFAULT_SEED: Int = -1
         const val MAX_TEMPERATURE: Float = 2f
         const val MAX_TOP_K: Int = 256
+        const val MIN_REPEAT_PENALTY: Float = 0.5f
+        const val MAX_REPEAT_PENALTY: Float = 2f
+        /** 惩罚窗口：llama.cpp 的 penalty_last_n；-1 表示整个上下文。 */
+        const val DEFAULT_PENALTY_LAST_N: Int = 64
     }
 }
 
@@ -43,6 +55,7 @@ data class LlamaCppNativeParams(
     val temperature: Float,
     val topK: Int,
     val topP: Float,
+    val repeatPenalty: Float,
     val seed: Int,
     val stopSequences: List<String>,
     val applyChatTemplate: Boolean = true,
@@ -54,6 +67,7 @@ data class LlamaCppNativeParams(
  * - modelPath 去首尾空白后不得为空；
  * - prompt 原样传入（保留其中的空白与换行）;
  * - maxTokens 至少为 1，temperature 夹到 0..2，topK 夹到 1..256，topP 夹到 0..1；
+ * - repeatPenalty 夹到 0.5..2（1.0 表示关闭，native 侧据此决定是否插入 penalties 采样器）；
  * - 非有限（NaN/Inf）的 temperature/topP 回落到默认值，避免把坏值传进 native；
  * - 空字符串停止序列被丢弃，重复项按首次出现去重。
  */
@@ -71,6 +85,9 @@ fun LlamaCppRequest.toNativeParams(): LlamaCppNativeParams {
             .coerceIn(0f, LlamaCppRequest.MAX_TEMPERATURE),
         topK = topK.coerceIn(1, LlamaCppRequest.MAX_TOP_K),
         topP = topP.finiteOr(LlamaCppRequest.DEFAULT_TOP_P).coerceIn(0f, 1f),
+        repeatPenalty = repeatPenalty
+            .finiteOr(LlamaCppRequest.DEFAULT_REPEAT_PENALTY)
+            .coerceIn(LlamaCppRequest.MIN_REPEAT_PENALTY, LlamaCppRequest.MAX_REPEAT_PENALTY),
         seed = seed,
         stopSequences = stopSequences.filter { it.isNotEmpty() }.distinct(),
         applyChatTemplate = applyChatTemplate,

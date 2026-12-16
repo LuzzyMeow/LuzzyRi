@@ -16,6 +16,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
@@ -25,6 +26,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptVariableEngine
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
@@ -213,14 +215,29 @@ class ChatRequestFactory(
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
     ): Pair<AgentRequest, AgentHooks> {
+        val rpEnhancementEnabled = turn.assistant.memoryMode == AssistantMemoryMode.RP &&
+            LocalToolOption.RpEnhanced in turn.assistant.localTools
+        val requestMessages = if (
+            rpEnhancementEnabled && messages.lastOrNull()?.role == MessageRole.ASSISTANT
+        ) {
+            messages.dropLast(1) + messages.last().copy(
+                parts = messages.last().parts.filterNot { it is UIMessagePart.Text },
+            )
+        } else {
+            messages
+        }
+        var rpEnhancementPhase = RpEnhancementPhase.MODEL_RESPONSE
+        var rpReviewStart = 0
+        var rpReviewAttempts = 0
         val request = AgentRequest(
             provider = usageRecorder.wrap(
                 providerManager.getProviderByType(turn.providerSetting),
                 UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
             ),
             providerSetting = turn.providerSetting,
-            messages = messages,
-            tools = turn.tools,
+            messages = requestMessages,
+            // AgentLoop 会用 request.tools 覆盖每一步的 params.tools，这里同样按本地推理裁剪
+            tools = toolsForStep(turn.tools, isLocalInference(turn.providerSetting)),
             stream = turn.assistant.streamOutput,
             retry = turn.settings.retryPolicy(),
         )
@@ -230,17 +247,82 @@ class ChatRequestFactory(
                 return buildStep(turn, messages, processingStatus)
             }
 
-            override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
-                message.transformNewParts(newPartsFrom) {
+            override suspend fun previewStep(message: UIMessage, newPartsFrom: Int): UIMessage {
+                val preview = message.transformNewParts(newPartsFrom) {
                     it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
+                return if (rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE) {
+                    preview.copy(parts = preview.parts.filterNot { it is UIMessagePart.Text })
+                } else {
+                    preview
+                }
+            }
 
-            override suspend fun finishStep(message: UIMessage, newPartsFrom: Int) =
-                message.transformNewParts(newPartsFrom) {
+            override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage {
+                val finished = message.transformNewParts(newPartsFrom) {
                     it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
+                if (!rpEnhancementEnabled || rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE) {
+                    return finished
+                }
+                val reviewedParts = finished.parts.map { part ->
+                    if (part is UIMessagePart.Text && rpEnhancementPhase == RpEnhancementPhase.REVIEW) {
+                        UIMessagePart.Notice(title = "RP字段", text = part.text)
+                    } else {
+                        part
+                    }
+                }
+                return finished.copy(parts = reviewedParts.filterNot { it is UIMessagePart.Text })
+            }
+
+            override suspend fun continueAfterStep(message: UIMessage): UIMessage? {
+                if (!rpEnhancementEnabled) return null
+                return when (rpEnhancementPhase) {
+                    RpEnhancementPhase.MODEL_RESPONSE -> {
+                        // A request resumed after tool approval may already contain unreviewed prose.
+                        // Keep reasoning/tool audit parts, and remove every prose part until RP review passes.
+                        val generated = message.parts.filterNot { it is UIMessagePart.Text }
+                        val parts = generated + UIMessagePart.Notice(
+                            title = "RP增强",
+                            text = RP_ENHANCEMENT_REVIEW_REQUEST,
+                        )
+                        rpReviewStart = parts.size
+                        rpEnhancementPhase = RpEnhancementPhase.REVIEW
+                        message.copy(parts = parts)
+                    }
+
+                    RpEnhancementPhase.REVIEW -> {
+                        val review = message.parts.drop(rpReviewStart)
+                            .filterIsInstance<UIMessagePart.Notice>()
+                            .filter { it.title == "RP字段" }
+                            .joinToString("\n") { it.text }
+                            .trim()
+                            .take(RP_ENHANCEMENT_REVIEW_LIMIT)
+                        val completedFields = rpReviewFieldNumbers(review)
+                        if (completedFields.size != RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
+                            check(rpReviewAttempts == 0) { "RP增强校验未完整填写14项RP字段，已停止输出正文" }
+                            rpReviewAttempts++
+                            val preserved = message.parts.take(rpReviewStart)
+                            val retryParts = preserved + UIMessagePart.Notice(
+                                title = "RP增强",
+                                text = RP_ENHANCEMENT_RETRY_REQUEST,
+                            )
+                            rpReviewStart = retryParts.size
+                            return message.copy(parts = retryParts)
+                        }
+                        val preserved = message.parts.take(rpReviewStart)
+                        val finalParts = preserved +
+                            UIMessagePart.Notice(title = "RP分析", text = review) +
+                            UIMessagePart.Notice(title = "RP增强", text = RP_ENHANCEMENT_FINAL_REQUEST)
+                        rpEnhancementPhase = RpEnhancementPhase.FINAL_RESPONSE
+                        message.copy(parts = finalParts)
+                    }
+
+                    RpEnhancementPhase.FINAL_RESPONSE -> null
+                }
+            }
 
             override suspend fun pendingParts() = takePendingParts()
 
@@ -306,6 +388,9 @@ class ChatRequestFactory(
         applyToolStrategy: Boolean = true,
     ): StepRequest {
         val assistant = turn.assistant
+        // 本地推理没有工具调用能力：不声明工具、不强制工具策略、不写工具说明段
+        val localInference = isLocalInference(turn.providerSetting)
+        val stepTools = toolsForStep(turn.tools, localInference)
         val cleanMessages = messages.map { message ->
             message.withoutUiOnlyMemoryEmbedding().let { clean ->
                 clean.copy(
@@ -344,9 +429,9 @@ class ChatRequestFactory(
                     append(rpMemoryCitationInstruction)
                 }
                 // 工具prompt
-                turn.tools.forEach { tool ->
+                toolSystemPrompts(stepTools, turn.model, cleanMessages, localInference).forEach { prompt ->
                     appendLine()
-                    append(tool.systemPrompt(turn.model, cleanMessages))
+                    append(prompt)
                 }
                 append(UiScriptVariableEngine.mainModelInstruction(turn.settings, assistant))
             }
@@ -384,8 +469,8 @@ class ChatRequestFactory(
             temperature = assistant.temperature,
             topP = assistant.topP,
             maxTokens = assistant.maxTokens,
-            tools = turn.tools,
-            toolChoice = resolveToolChoice(assistant, cleanMessages, applyToolStrategy),
+            tools = stepTools,
+            toolChoice = toolChoiceForStep(assistant, cleanMessages, applyToolStrategy, localInference),
             reasoningLevel = assistant.reasoningLevel,
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
@@ -400,6 +485,48 @@ class ChatRequestFactory(
         return StepRequest(requestMessages, params)
     }
 }
+
+private enum class RpEnhancementPhase {
+    MODEL_RESPONSE,
+    REVIEW,
+    FINAL_RESPONSE,
+}
+
+private const val RP_ENHANCEMENT_REVIEW_LIMIT = 4_000
+private const val RP_ENHANCEMENT_REVIEW_FIELD_COUNT = 14
+private val RP_ENHANCEMENT_FIELD_PATTERN = Regex("(?m)^\\s*(\\d{1,2})[.)、]\\s*\\S+")
+
+private fun rpReviewFieldNumbers(text: String): Set<Int> =
+    RP_ENHANCEMENT_FIELD_PATTERN.findAll(text)
+        .mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { number -> number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT } }
+        .toSet()
+
+private val RP_ENHANCEMENT_REVIEW_REQUEST = """
+    完成当前轮次的 RP 前置分析。请根据对话、角色卡和可见工具结果，填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。
+    1. 叙事风格与视角
+    2. 时间与角色状态变化
+    3. 关系、边界与双方能动性
+    4. 场景与感官信息
+    5. 姿态、动作与物理连续性
+    6. 用户明示内容与可能意图（将推测标为推测）
+    7. 角色可知的外部知识
+    8. 相关前文、承诺和角色设定
+    9. 角色性格与合理变化
+    10. 各角色的信息边界
+    11. 角色心理如何影响选择（仅写简短 RP 字段，不输出逐步思维链）
+    12. 回复构成与格式约束
+    13. 已存在且未解决的伏笔
+    14. 因果、时间、知识、行动和关系一致性
+    此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出隐藏思维链。工具调用已经完成。
+""".trimIndent()
+
+private val RP_ENHANCEMENT_RETRY_REQUEST = """
+    RP 前置校验不完整。请重新输出恰好 14 行 RP 字段，每行按 1、到 14、编号。每项简短填写，有证据则写事实，无证据写“未知”，可能意图需标记为推测。不要写正文或逐步思维链。完成全部字段后才会生成正文。
+""".trimIndent()
+
+private val RP_ENHANCEMENT_FINAL_REQUEST = """
+    依据前面的 RP 分析字段和完整对话，生成最终角色回复。只输出用户应看到的正文，并遵守角色卡与既有格式规则。不要复述或解释 RP 分析，不要输出隐藏思维链。
+""".trimIndent()
 
 internal fun applyWeaveCompaction(
     messages: List<UIMessage>,
@@ -434,6 +561,46 @@ internal fun resolveToolChoice(
     } == true
     return if (continuingToolMessage) ToolChoiceMode.AUTO else assistant.toolCallStrategy
 }
+
+/**
+ * 本轮是否走本机推理（llama.cpp）。
+ *
+ * 只按 provider 的 backend 判断，不用 modelId 字符串匹配：本地推理没有工具调用能力，
+ * 远端供应商（包括自建 OpenAI 兼容站）行为必须保持原样。
+ */
+internal fun isLocalInference(providerSetting: ProviderSetting): Boolean =
+    (providerSetting as? ProviderSetting.OpenAI)?.backend == ProviderBackend.LOCAL_LLAMA_CPP
+
+/**
+ * 本轮实际声明给模型的工具。
+ *
+ * 本地推理恒为空：即使助手配置了工具或“强制”工具策略，也不把工具定义发给本地模型。
+ */
+internal fun toolsForStep(tools: List<Tool>, localInference: Boolean): List<Tool> =
+    if (localInference) emptyList() else tools
+
+/**
+ * 本轮的工具策略。本地推理恒为 [ToolChoiceMode.AUTO]：忽略助手的“强制”（REQUIRED），
+ * 否则本地 provider 会直接拒绝请求。
+ */
+internal fun toolChoiceForStep(
+    assistant: Assistant,
+    messages: List<UIMessage>,
+    applyStrategy: Boolean = true,
+    localInference: Boolean = false,
+): ToolChoiceMode =
+    if (localInference) ToolChoiceMode.AUTO else resolveToolChoice(assistant, messages, applyStrategy)
+
+/**
+ * 拼进系统提示词的工具说明段。本地推理时为空，避免模型以为自己有工具而输出工具调用文本。
+ */
+internal fun toolSystemPrompts(
+    tools: List<Tool>,
+    model: Model,
+    messages: List<UIMessage>,
+    localInference: Boolean,
+): List<String> =
+    if (localInference) emptyList() else tools.map { it.systemPrompt(model, messages) }
 
 private const val CONTINUATION_HINT =
     "The conversation history before this point was replaced by the summary above. " +

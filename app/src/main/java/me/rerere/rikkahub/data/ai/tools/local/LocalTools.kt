@@ -2,10 +2,16 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
 import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.ProviderManager
 import me.rerere.rikkahub.data.bilibili.BilibiliDataSource
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.knowledge.KnowledgeEmbeddingResolver
+import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
+import me.rerere.rikkahub.data.knowledge.KnowledgeRecallTester
+import me.rerere.rikkahub.data.repository.KnowledgeRepository
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
@@ -19,6 +25,8 @@ class LocalTools(
     private val phoneUseManager: PhoneUseManager,
     private val filesManager: FilesManager,
     private val bilibiliDataSource: BilibiliDataSource,
+    private val database: AppDatabase,
+    private val providerManager: ProviderManager,
 ) {
     val javascriptTool by lazy { buildJavascriptTool() }
 
@@ -71,11 +79,69 @@ class LocalTools(
         }
     }
 
+    /**
+     * 知识库数据层装配。
+     *
+     * 知识库的 DAO / Repository / 召回器没有注册进 Koin（`KnowledgeUiDeps` 里也是同样的 `remember` 装配），
+     * 所以这里照同样的方式用已有的 `AppDatabase` + `ProviderManager` 拼出来并 `by lazy` 住。
+     * 这是纯装配，不含业务逻辑；等 `di/` 放开后把这段换成注入即可。
+     */
+    private val knowledgeRepository: KnowledgeRepository by lazy {
+        KnowledgeRepository(
+            filesRoot = context.applicationContext.filesDir,
+            groupDao = database.knowledgeBaseGroupDao(),
+            baseDao = database.knowledgeBaseDao(),
+            bindingDao = database.knowledgeBaseAssistantDao(),
+            itemDao = database.knowledgeItemDao(),
+            noteDao = database.knowledgeNoteDao(),
+            urlSnapshotDao = database.knowledgeUrlSnapshotDao(),
+            chunkDao = database.knowledgeChunkDao(),
+            embeddingDao = database.knowledgeEmbeddingDao(),
+            indexRunDao = database.knowledgeIndexRunDao(),
+        )
+    }
+
+    private val knowledgeRecallTester: KnowledgeRecallTester by lazy {
+        KnowledgeRecallTester(
+            repository = knowledgeRepository,
+            resolver = KnowledgeEmbeddingResolver(
+                providerManager = providerManager,
+                settingsStore = settingsStore,
+            ),
+            embeddingDao = database.knowledgeEmbeddingDao(),
+            itemDao = database.knowledgeItemDao(),
+        )
+    }
+
+    /**
+     * 知识库工具。作用域在构造时按 `assistantId` 固定，工具本身没有任何换库参数。
+     *
+     * 每次 `getTools()` 都新建一份：`ChatToolFactory` 一次生成只建一次工具集，
+     * 重建成本可以忽略，换来的是「用户刚在设置里解绑，下一次生成就失效」。
+     */
+    fun knowledgeBaseTools(assistantId: String): List<Tool> = buildKnowledgeBaseTools(
+        KnowledgeBaseToolScope(
+            repository = knowledgeRepository,
+            assistantId = assistantId,
+            recall = { baseId, query, topK, threshold ->
+                knowledgeRecallTester.test(baseId, query, topK, threshold)
+            },
+            enqueueIndex = { baseId, itemId ->
+                if (itemId == null) {
+                    KnowledgeIndexWorker.enqueue(context, baseId)
+                } else {
+                    KnowledgeIndexWorker.enqueueItem(context, baseId, itemId)
+                }
+            },
+        )
+    )
+
     fun getTools(
         options: List<LocalToolOption>,
         userName: String = "",
         characterName: String = "",
         rpGrepResultCount: Int = 5,
+        assistantId: String = "",
     ): List<Tool> {
         rpGrepContext.userName = userName.ifBlank { "用户" }
         rpGrepContext.characterName = characterName.ifBlank { "角色卡" }
@@ -118,6 +184,9 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.BilibiliVideo)) {
             tools.add(bilibiliVideoTool)
+        }
+        if (options.contains(LocalToolOption.KnowledgeBase) && assistantId.isNotBlank()) {
+            tools.addAll(knowledgeBaseTools(assistantId))
         }
         return tools
     }

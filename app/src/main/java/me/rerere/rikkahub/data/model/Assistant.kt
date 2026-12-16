@@ -94,16 +94,34 @@ fun Assistant.withLockedMemoryMode(requested: Assistant): Assistant =
         requested
     }
 
-fun Assistant.withRpCardDefaults(clearUserFeatures: Boolean = true): Assistant = copy(
-    localTools = (localTools + LocalToolOption.RpGrep + LocalToolOption.RpRandom).distinct(),
-    rpToolsDefaultVersion = rpToolsDefaultVersion.coerceAtLeast(1),
-    modeInjectionIds = modeInjectionIds + LuzzyRpPresets.allIds + LuzzyExtraPresets.luzzyId,
-    luzzyPresetVersion = luzzyPresetVersion.coerceAtLeast(1),
-    quickMessageIds = if (clearUserFeatures) emptySet() else quickMessageIds,
-    enabledSkills = if (clearUserFeatures) emptySet() else enabledSkills,
-    enableWebSearch = if (clearUserFeatures) true else enableWebSearch,
-    useGlobalMemory = false,
-)
+/** Keep the time reminder and the current-time tool on the same role setting. */
+fun Assistant.withTimeInfoEnabled(enabled: Boolean): Assistant {
+    val nextEnabled = id == DefaultAssistant.id || enabled
+    val nextTools = if (nextEnabled) {
+        (localTools + LocalToolOption.TimeInfo).distinct()
+    } else {
+        localTools - LocalToolOption.TimeInfo
+    }
+    return copy(enableTimeReminder = nextEnabled, localTools = nextTools)
+}
+
+/** Reconcile saved role settings and enforce the built-in assistant invariant. */
+fun Assistant.synchronizeTimeInfoSettings(): Assistant =
+    withTimeInfoEnabled(id == DefaultAssistant.id || enableTimeReminder || LocalToolOption.TimeInfo in localTools)
+
+fun Assistant.withRpCardDefaults(clearUserFeatures: Boolean = true): Assistant {
+    if (memoryMode != AssistantMemoryMode.RP) return copy(useGlobalMemory = false)
+    return copy(
+        localTools = (localTools + LocalToolOption.RpGrep + LocalToolOption.RpRandom + LocalToolOption.RpEnhanced).distinct(),
+        rpToolsDefaultVersion = rpToolsDefaultVersion.coerceAtLeast(1),
+        modeInjectionIds = modeInjectionIds + LuzzyRpPresets.allIds + LuzzyExtraPresets.allIds,
+        luzzyPresetVersion = luzzyPresetVersion.coerceAtLeast(1),
+        quickMessageIds = if (clearUserFeatures) emptySet() else quickMessageIds,
+        enabledSkills = if (clearUserFeatures) emptySet() else enabledSkills,
+        enableWebSearch = if (clearUserFeatures) true else enableWebSearch,
+        useGlobalMemory = false,
+    )
+}
 
 @Serializable
 data class QuickMessage(

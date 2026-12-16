@@ -1,0 +1,24 @@
+# 文档索引
+
+LuzzyRi 项目文档入口（README「项目结构」中声明的 `docs/00_INDEX.md`）。
+
+- 路径相对于 `docs/` 目录。
+- 状态：`生效` = 与当前代码一致、可据此实现；`设计稿` = 已评审但未实现；`历史` = 仅追溯。
+- 本索引不收录自身，不收录纯图片资源目录（`img/`、`readme/`、`sponsors/`）中的单张图片。
+
+## 架构与开发
+
+| 路径 | 类别 | 简述 | 状态 | 标签 |
+|---|---|---|---|---|
+| `references/chat-generation-pipeline.md` | 架构 | 从用户发送消息到 AI 回复完成的完整数据流：`ChatService` / `ConversationSession` / `GenerationHandler` / 输入输出 Transformer 的核心类与阶段 | 生效 | chat, pipeline, transformer |
+| `knowledge-base-design.md` | 设计 | 知识库后端：Room 表（分组/库/条目/笔记/链接快照/分块/向量/索引任务/助手绑定）、与 NORMAL/RP 记忆的边界、解析与智能分段管线、设备端扫描件 OCR、Int8 向量召回、WorkManager 索引与代次切换、P1/P2/P3 分期。P1 已实现（AppDatabase v44），P2/P3 未实现 | 生效（P1） | knowledge-base, rag, room, embedding |
+| `knowledge-base-ui.md` | 设计 | 知识库前端/Compose：Screen 路由登记、组件清单、上传/失败横幅/召回测试/笔记编辑器/RAG 面板交互、Luzzy 暖灰主题视觉规范、性能与手势取舍。P1 已实现 | 生效（P1） | knowledge-base, compose, ui, navigation |
+
+## 参考资料
+
+| 路径 | 类别 | 简述 | 状态 | 标签 |
+|---|---|---|---|---|
+| `readme/` | 资源 | README 使用的 banner、架构图与首页截图 | 生效 | readme, assets |
+| `img/` | 资源 | 功能展示截图（聊天、模型、供应商、角色、桌面端） | 生效 | screenshots |
+| `sponsors/` | 资源 | 赞助商 logo | 生效 | sponsors |
+| `donate.png`、`icon.png` | 资源 | 应用图标与赞助二维码 | 生效 | assets |

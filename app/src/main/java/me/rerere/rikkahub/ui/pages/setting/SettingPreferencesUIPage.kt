@@ -64,7 +64,6 @@ import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FileUtils
-import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingPreset
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.resolveBracketHighlightColor
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
@@ -246,41 +245,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             }
 
             item {
-                CardGroup(title = { Text(stringResource(R.string.luzzy_bracket_highlight_title)) }) {
-                    switchItem(
-                        checked = displaySetting.enableBracketHighlight,
-                        onCheckedChange = {
-                            updateDisplaySetting(displaySetting.copy(enableBracketHighlight = it))
-                        },
-                        supportingContent = {
-                            Text(stringResource(R.string.luzzy_bracket_highlight_desc))
-                        },
-                        headlineContent = {
-                            Text(stringResource(R.string.luzzy_bracket_highlight_enable))
-                        },
-                    )
-                    if (displaySetting.enableBracketHighlight) {
-                        formItem(
-                            headlineContent = {
-                                Text(stringResource(R.string.luzzy_bracket_highlight_color_title))
-                            },
-                            supportingContent = {
-                                Text(stringResource(R.string.luzzy_bracket_highlight_color_desc))
-                            },
-                        ) {
-                            BracketColorSwatches(
-                                selected = displaySetting.bracketHighlightColor?.let(::Color),
-                                onSelect = { color ->
-                                    updateDisplaySetting(
-                                        displaySetting.copy(
-                                            bracketHighlightColor = color.toArgb().toLong() and 0xFFFFFFFFL
-                                        )
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+                BracketHighlightSettingsCard(displaySetting, ::updateDisplaySetting)
             }
 
             item {
@@ -297,37 +262,6 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             Text(stringResource(R.string.lumina_streaming_enabled_title))
                         },
                     )
-                    if (displaySetting.luminaStreamingEnabled) {
-                        formItem(
-                            headlineContent = {
-                                Text(stringResource(R.string.lumina_streaming_preset_title))
-                            },
-                            supportingContent = {
-                                Text(stringResource(R.string.lumina_streaming_preset_desc))
-                            },
-                        ) {
-                            ConnectedChoiceButtons(
-                                options = LuminaStreamingPreset.entries,
-                                selected = LuminaStreamingPreset.fromKey(displaySetting.luminaStreamingPreset),
-                                onSelect = { preset ->
-                                    updateDisplaySetting(
-                                        displaySetting.copy(luminaStreamingPreset = preset.key)
-                                    )
-                                },
-                                minHeight = 48.dp,
-                            ) { preset, _ ->
-                                Text(
-                                    stringResource(
-                                        when (preset) {
-                                            LuminaStreamingPreset.SOFT -> R.string.lumina_streaming_preset_soft
-                                            LuminaStreamingPreset.FLOW -> R.string.lumina_streaming_preset_flow
-                                            LuminaStreamingPreset.VIVID -> R.string.lumina_streaming_preset_vivid
-                                        }
-                                    )
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
@@ -476,74 +410,6 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
 }
 
 /** 预设高亮色：色相彼此拉开，去掉同一色系里肉眼难分的重复项 */
-private val BracketPresetColors = listOf(
-    Color(0xFFF59E0B),
-    Color(0xFFEF4444),
-    Color(0xFFC084FC),
-    Color(0xFF3B82F6),
-    Color(0xFF34D399),
-)
-
-@Composable
-private fun BracketColorSwatches(
-    selected: Color?,
-    onSelect: (Color) -> Unit,
-) {
-    val selectedArgb = selected?.toArgb()
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            BracketPresetColors.forEach { preset ->
-                SwatchButton(
-                    color = preset,
-                    selected = selectedArgb == preset.toArgb(),
-                    onClick = { onSelect(preset) },
-                )
-            }
-        }
-        Text(
-            text = "#%06X".format(resolveBracketHighlightColor(selected).toArgb() and 0xFFFFFF),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SwatchButton(
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(if (selected) 44.dp else 36.dp)
-                .clip(CircleShape)
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.outlineVariant,
-                    shape = CircleShape,
-                )
-                .padding(if (selected) 4.dp else 2.dp)
-                .clip(CircleShape)
-                .background(color),
-        )
-    }
-}
-
 private val CustomFontMimeTypesUI = arrayOf(
     "font/*",
     "application/x-font-ttf",

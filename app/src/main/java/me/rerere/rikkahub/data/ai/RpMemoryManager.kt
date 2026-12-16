@@ -15,7 +15,9 @@ import kotlinx.datetime.toInstant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.EmbeddingGenerationParams
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.Logging
@@ -24,6 +26,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.firstAvailableChatModel
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.knowledge.LocalEmbeddingTokenLimit
 import me.rerere.rikkahub.data.model.RpMemoryBackfillProgress
 import me.rerere.rikkahub.data.model.RpMemoryEntry
 import me.rerere.rikkahub.data.model.RpMemoryMode
@@ -219,6 +222,7 @@ class RpMemoryManager(
             if (work > 0) pendingByConversation += conversation to work
         }
         totalPending = pendingByConversation.sumOf { it.second }
+        var embeddingFailureCount = 0
         onProgress(
             RpMemoryBackfillProgress(
                 running = true,
@@ -230,6 +234,10 @@ class RpMemoryManager(
             // 已经有逐轮总结的会话也要跑一遍，否则历史数据里缺失的向量永远补不上
             val result = summarizeConversation(conversation)
             result.failedTurns.forEach { Log.e(TAG, "backfill turn $it failed in ${conversation.id}") }
+            if (result.embeddingError != null) {
+                embeddingFailureCount++
+                Logging.log(TAG, "记忆向量补录失败 " + conversation.id + ": " + result.embeddingError)
+            }
             completed += count
             onProgress(
                 RpMemoryBackfillProgress(
@@ -245,7 +253,11 @@ class RpMemoryManager(
                 running = false,
                 completed = completed,
                 total = totalPending,
-                message = "补录完成",
+                message = if (embeddingFailureCount == 0) {
+                    "补录完成"
+                } else {
+                    "$embeddingFailureCount 个会话的部分记忆仍未向量化，可再次补录"
+                },
             )
         )
     }
@@ -561,24 +573,65 @@ class RpMemoryManager(
                         it.embeddingQ == null ||
                         dequantizeEmbedding(it).isEmpty())
             }
-        sources.chunked(EMBEDDING_BATCH_SIZE).forEach { batch ->
-            val vectors = requestEmbeddings(
-                settings = settings,
-                modelId = model.id,
-                inputs = batch.map { buildSummaryEmbeddingText(it.sourceUserText, it.summary) },
-            )
-            val updates = batch.zip(vectors).mapNotNull { (entry, vector) ->
-                val packed = quantizeEmbedding(vector) ?: return@mapNotNull null
-                entry.copy(
-                    embeddingModelId = model.id.toString(),
-                    embeddingQ = packed.first,
-                    embeddingScale = packed.second,
-                    embeddingDims = packed.third,
-                    updatedAt = System.currentTimeMillis(),
+        val provider = model.findProvider(settings.providers)
+            ?: error("向量模型没有可用的提供商")
+        val isLocal = provider is ProviderSetting.OpenAI && provider.backend == ProviderBackend.LOCAL_LLAMA_CPP
+        var firstFailure: Throwable? = null
+        sources.chunked(if (isLocal) 1 else EMBEDDING_BATCH_SIZE).forEach { batch ->
+            try {
+                val vectors = requestEmbeddings(
+                    settings = settings,
+                    modelId = model.id,
+                    inputs = batch.map { buildSummaryEmbeddingText(it.sourceUserText, it.summary) },
                 )
+                val updates = batch.zip(vectors).map { (entry, vector) ->
+                    val packed = quantizeEmbedding(vector) ?: error("记忆嵌入向量无效")
+                    entry.copy(
+                        embeddingModelId = model.id.toString(),
+                        embeddingQ = packed.first,
+                        embeddingScale = packed.second,
+                        embeddingDims = packed.third,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+                repository.upsertAll(updates)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (batch.size == 1) {
+                    firstFailure = firstFailure ?: error
+                    Logging.log(TAG, "记忆向量化失败 " + batch.first().id + ": " + error.message)
+                } else {
+                    batch.forEach { entry ->
+                        try {
+                            val vector = requestEmbeddings(
+                                settings,
+                                model.id,
+                                listOf(buildSummaryEmbeddingText(entry.sourceUserText, entry.summary)),
+                            ).single()
+                            val packed = quantizeEmbedding(vector) ?: error("记忆嵌入向量无效")
+                            repository.upsertAll(
+                                listOf(
+                                    entry.copy(
+                                        embeddingModelId = model.id.toString(),
+                                        embeddingQ = packed.first,
+                                        embeddingScale = packed.second,
+                                        embeddingDims = packed.third,
+                                        updatedAt = System.currentTimeMillis(),
+                                    )
+                                )
+                            )
+                        } catch (itemError: kotlinx.coroutines.CancellationException) {
+                            throw itemError
+                        } catch (itemError: Exception) {
+                            firstFailure = firstFailure ?: itemError
+                            Logging.log(TAG, "记忆向量化失败 " + entry.id + ": " + itemError.message)
+                        }
+                    }
+                }
             }
-            repository.upsertAll(updates)
         }
+        firstFailure?.let { throw it }
     }
 
     private suspend fun requestEmbeddings(
@@ -592,11 +645,18 @@ class RpMemoryManager(
         val providerSetting = model.findProvider(settings.providers)
             ?: error("向量模型没有可用的提供商")
         val provider = providerManager.getProviderByType(providerSetting)
+        val safeInputs = if (providerSetting is ProviderSetting.OpenAI &&
+            providerSetting.backend == ProviderBackend.LOCAL_LLAMA_CPP
+        ) {
+            inputs.map(LocalEmbeddingTokenLimit::fitText)
+        } else {
+            inputs
+        }
         val result = provider.generateEmbedding(
             providerSetting = providerSetting,
             params = EmbeddingGenerationParams(
                 model = model,
-                input = inputs,
+                input = safeInputs,
                 customHeaders = model.customHeaders,
                 customBody = model.customBodies,
             ),

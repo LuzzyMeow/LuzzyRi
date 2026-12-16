@@ -135,7 +135,7 @@ fun AssistantDetailPage(id: String) {
             item {
                 val containerColor = MaterialTheme.colorScheme.primaryContainer
                 val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                CardGroup {
+                CardGroup(title = { Text(stringResource(R.string.assistant_detail_group_basics)) }) {
                     item(
                         onClick = { navController.navigate(Screen.AssistantBasic(id)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Settings03, containerColor = containerColor, contentColor = contentColor) },
@@ -164,7 +164,7 @@ fun AssistantDetailPage(id: String) {
             item {
                 val containerColor = MaterialTheme.colorScheme.tertiaryContainer
                 val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                CardGroup {
+                CardGroup(title = { Text(stringResource(R.string.assistant_detail_group_capabilities)) }) {
                     item(
                         onClick = { navController.navigate(Screen.AssistantMemory(id)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Brain02, containerColor = containerColor, contentColor = contentColor) },
@@ -226,10 +226,12 @@ fun AssistantDetailPage(id: String) {
             }
 
             item {
-                CardGroup {
+                val containerColor = MaterialTheme.colorScheme.secondaryContainer
+                val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                CardGroup(title = { Text(stringResource(R.string.assistant_detail_group_advanced)) }) {
                     item(
                         onClick = { navController.navigate(Screen.AssistantRequest(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Code) },
+                        leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.assistant_detail_request_desc)) },
                         headlineContent = { Text(stringResource(R.string.assistant_page_tab_request)) },
                     )

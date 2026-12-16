@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.theme.CustomColors
 
@@ -148,7 +149,12 @@ fun ToolSection(
     }
 }
 
-/** 工具目录分区：始终展开的卡片，不再折叠 */
+/**
+ * 工具目录分区：与 Craft 设置页一致的模块化卡片组。
+ *
+ * 组标题行显示图标色块 + 分区名 + 启用摘要，组内每行仍由 [ToolSwitchRow] /
+ * [ToolCheckRow] 提供「图标 + 标题 + 副标题 + 开关」的形态。
+ */
 @Composable
 fun ToolCatalogSection(
     icon: ImageVector,
@@ -157,16 +163,12 @@ fun ToolCatalogSection(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
+    CardGroup(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column {
+        title = {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 CardGroupIcon(
                     icon = icon,
@@ -175,9 +177,13 @@ fun ToolCatalogSection(
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                     Text(
                         text = summary,
                         style = MaterialTheme.typography.labelSmall,
@@ -186,11 +192,10 @@ fun ToolCatalogSection(
                     )
                 }
             }
-            Column(
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                content = content,
-            )
+        },
+    ) {
+        formItem {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
         }
     }
 }
@@ -201,6 +206,44 @@ fun ToolRowDivider(modifier: Modifier = Modifier) {
         modifier = modifier.padding(top = 2.dp),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
     )
+}
+
+/** 表单项：标题行下方接一块自定义内容（分段按钮、滑块等），保持图标 + 标题 + 副标题形态。 */
+@Composable
+fun ToolFormRow(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    dividerBefore: Boolean = true,
+    description: (@Composable ColumnScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (dividerBefore) ToolRowDivider()
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            CardGroupIcon(
+                icon = icon,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                description?.invoke(this)
+            }
+        }
+        Column(
+            modifier = Modifier.padding(start = 50.dp, top = 8.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -280,6 +323,7 @@ fun ToolCheckRow(
     dividerBefore: Boolean = true,
     description: String? = null,
     visible: Boolean = true,
+    icon: ImageVector? = null,
 ) {
     if (!visible) return
     Column(modifier = modifier.fillMaxWidth()) {
@@ -294,6 +338,21 @@ fun ToolCheckRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (icon != null) {
+                CardGroupIcon(
+                    icon = icon,
+                    containerColor = if (checked) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (checked) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),

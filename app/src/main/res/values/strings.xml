@@ -128,6 +128,8 @@
   <string name="assistant_page_tool_group_code">Code</string>
   <string name="assistant_page_tool_group_rp">RP</string>
   <string name="assistant_page_tool_rp_grep_title">Keyword Search</string>
+  <string name="assistant_page_tool_rp_enhanced_title">RP Enhanced</string>
+  <string name="assistant_page_tool_rp_enhanced_desc">Adds a required 14-field roleplay review card before the final reply.</string>
   <string name="assistant_page_tool_rp_grep_desc">Search the current conversation transcript by keyword and return matched turns, speakers, and snippets</string>
   <string name="assistant_page_tool_rp_random_title">Random Generator</string>
   <string name="assistant_page_tool_rp_random_desc">Generate an unbiased random integer in a range, or draw one item from custom choices</string>
@@ -142,6 +144,10 @@
   <string name="assistant_page_local_tools_bilibili_checking">Checking…</string>
   <string name="assistant_page_local_tools_bilibili_login_success">Bilibili sign-in successful</string>
   <string name="assistant_page_local_tools_bilibili_login_not_found">No Bilibili sign-in detected. Finish signing in and try again</string>
+  <string name="assistant_page_local_tools_knowledge_title">Knowledge base</string>
+  <string name="assistant_page_local_tools_knowledge_desc">Let this character search the libraries you bind to it: kb_search for passages, kb_read for a whole item, kb_list to see what is available</string>
+  <string name="assistant_page_local_tools_knowledge_bind">Bound libraries</string>
+  <string name="assistant_page_local_tools_knowledge_bound_count">%1$d bound</string>
   <string name="assistant_page_tab_mcp">MCP</string>
   <string name="assistant_page_tab_memory">Memory</string>
   <string name="assistant_page_tab_prompt">Prompts</string>
@@ -306,6 +312,8 @@
   <string name="chat_page_export_success">Exported to %1$s</string>
   <string name="chat_page_history">Chat History</string>
   <string name="chat_page_menu_ai_translator">AI Translator</string>
+  <string name="chat_page_menu_role_memory">Role Memory</string>
+  <string name="chat_page_menu_highlight_font">Highlight Settings</string>
   <string name="chat_page_menu_image_generation">Image Generation</string>
   <string name="chat_page_message_count">%d messages</string>
   <string name="chat_page_move_to_assistant">Move to Assistant</string>
@@ -2037,4 +2045,7 @@
   <string name="ui_script_regex_type_editprocess">Edit process</string>
   <string name="ui_script_regex_type_editdisplay">Edit display</string>
     <string name="assistant_page_local_tools_bilibili_locked">Bilibili is always enabled for Luxi, the default assistant.</string>
+  <string name="setting_page_search_settings_placeholder">Search settings</string>
+  <string name="setting_page_search_settings_empty">No matching settings</string>
+  <string name="setting_page_search_settings_clear">Clear search</string>
 </resources>

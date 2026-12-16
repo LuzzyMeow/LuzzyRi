@@ -1,10 +1,16 @@
 package me.rerere.ai.provider.providers.openai
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -25,13 +31,18 @@ import me.rerere.ai.provider.supportsBuiltInTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderKeyEntry
+import me.rerere.ai.provider.ProviderKeyModelGroup
 import me.rerere.ai.provider.ProviderKeyRuntime
 import me.rerere.ai.provider.ProviderProtocol
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.distinctByModelId
+import me.rerere.ai.provider.mergeModels
+import me.rerere.ai.provider.providerKeyLabel
 import me.rerere.ai.provider.runQuotaQuery
+import me.rerere.ai.provider.truncateProviderKeyError
 import me.rerere.ai.provider.providers.claude.ClaudeProvider
 import me.rerere.ai.provider.providers.google.GoogleProvider
 import me.rerere.ai.core.TokenUsage
@@ -71,35 +82,98 @@ class OpenAIProvider(
     private val claudeProvider = ClaudeProvider(client, context)
     private val googleProvider = GoogleProvider(client, context)
 
+    /**
+     * 合并所有密钥的模型列表并按 modelId 去重。
+     *
+     * 多密钥时逐 Key 拉取，任一 Key 失败只影响它自己那一组（见 [listModelsByKey]）；
+     * 单密钥（含旧版 apiKey）时行为与逐 Key 拉取一致，但失败会抛出，保持原有调用方语义。
+     */
     override suspend fun listModels(providerSetting: ProviderSetting.OpenAI): List<Model> =
         withContext(Dispatchers.IO) {
-            val key = auxiliaryKey(providerSetting)
-            val request = Request.Builder()
-                .url("${providerSetting.baseUrl}/models")
-                .headers(providerSetting.mergeCustomHeaders())
-                .addHeader("Authorization", "Bearer $key")
-                .get()
-                .build()
-
-            val response = client.newCall(request).await()
-            if (!response.isSuccessful) {
-                error("Failed to get models: ${response.code} ${response.body?.string()}")
+            val entries = providerSetting.keyEntries.filter { it.enabled && it.key.isNotBlank() }
+            if (entries.isEmpty()) {
+                return@withContext fetchModels(providerSetting, auxiliaryKey(providerSetting))
             }
+            val groups = listModelsByKey(providerSetting)
+            // 全部失败时把首个错误抛给调用方，避免「静默返回空列表」被当成「该站点没有模型」。
+            if (groups.isNotEmpty() && groups.all { it.error != null }) {
+                error(groups.first().error ?: "Failed to get models")
+            }
+            groups.mergeModels()
+        }
 
-            val bodyStr = response.body?.string() ?: ""
-            val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-            val data = bodyJson["data"]?.jsonArray ?: return@withContext emptyList()
-
-            data.mapNotNull { modelJson ->
-                val modelObj = modelJson.jsonObject
-                val id = modelObj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-
-                Model(
-                    modelId = id,
-                    displayName = id,
-                )
+    /**
+     * 对每个启用的密钥分别请求 `${baseUrl}/models`，返回带来源的分组结果。
+     *
+     * - 限并发 [MODEL_DISCOVERY_CONCURRENCY]，避免一次刷新打满站点限流；
+     * - 单个 Key 失败只写 [ProviderKeyModelGroup.error]（截断到 200 字符），不影响其他 Key；
+     * - 返回顺序与 keyEntries 一致，label 只暴露序号与末 4 位。
+     */
+    suspend fun listModelsByKey(providerSetting: ProviderSetting.OpenAI): List<ProviderKeyModelGroup> =
+        withContext(Dispatchers.IO) {
+            // 序号取完整 keyEntries 中的位置，与设置页显示的「密钥 N」一致。
+            val entries = providerSetting.keyEntries.withIndex()
+                .filter { it.value.enabled && it.value.key.isNotBlank() }
+            if (entries.isEmpty()) return@withContext emptyList()
+            val semaphore = Semaphore(MODEL_DISCOVERY_CONCURRENCY)
+            coroutineScope {
+                entries.map { (index, entry) ->
+                    async {
+                        semaphore.withPermit {
+                            val label = providerKeyLabel(index = index, key = entry.key)
+                            try {
+                                ProviderKeyModelGroup(
+                                    keyId = entry.id,
+                                    label = label,
+                                    models = fetchModels(providerSetting, entry.key).distinctByModelId(),
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // 单个 Key 的失败只记在它自己的分组里，不影响其他 Key 的结果。
+                                ProviderKeyModelGroup(
+                                    keyId = entry.id,
+                                    label = label,
+                                    models = emptyList(),
+                                    error = truncateProviderKeyError(
+                                        e.message ?: e::class.simpleName ?: "Unknown error"
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }.awaitAll()
             }
         }
+
+    /** GET `${baseUrl}/models`，沿用提供商级自定义请求头。 */
+    private suspend fun fetchModels(providerSetting: ProviderSetting.OpenAI, key: String): List<Model> {
+        val request = Request.Builder()
+            .url("${providerSetting.baseUrl}/models")
+            .headers(providerSetting.mergeCustomHeaders())
+            .addHeader("Authorization", "Bearer $key")
+            .get()
+            .build()
+
+        val response = client.newCall(request).await()
+        if (!response.isSuccessful) {
+            error("Failed to get models: ${response.code} ${response.body?.string()}")
+        }
+
+        val bodyStr = response.body?.string() ?: ""
+        val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
+        val data = bodyJson["data"]?.jsonArray ?: return emptyList()
+
+        return data.mapNotNull { modelJson ->
+            val modelObj = modelJson.jsonObject
+            val id = modelObj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+
+            Model(
+                modelId = id,
+                displayName = id,
+            )
+        }
+    }
 
     override suspend fun getQuota(providerSetting: ProviderSetting.OpenAI): ProviderQuota? =
         client.runQuotaQuery(providerSetting) {
@@ -615,5 +689,8 @@ class OpenAIProvider(
 
     companion object {
         private val SUPPORTED_EDIT_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+
+        /** 逐 Key 拉模型时的并发上限，避免一次刷新同时打满所有密钥。 */
+        private const val MODEL_DISCOVERY_CONCURRENCY = 3
     }
 }

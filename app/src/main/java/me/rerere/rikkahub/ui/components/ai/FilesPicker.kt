@@ -60,6 +60,7 @@ import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Files02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Image02
+import me.rerere.hugeicons.stroke.Lock
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Package01
@@ -76,6 +77,8 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.effectiveWorkspaceId
+import me.rerere.rikkahub.data.model.isWorkspaceLocked
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
@@ -396,12 +399,14 @@ private fun WorkspacePickerListItem(
     onNavigateToManage: () -> Unit,
 ) {
     var showSheet by remember { mutableStateOf(false) }
-    val boundWorkspace = remember(workspaces, assistant.workspaceId) {
-        workspaces.find { it.id == assistant.workspaceId?.toString() }
+    // 内置鹿溪的工作区固定，入口只读：不弹选择面板，也不给改绑入口
+    val workspaceLocked = isWorkspaceLocked(assistant)
+    val boundWorkspace = remember(workspaces, assistant.workspaceId, workspaceLocked) {
+        workspaces.find { it.id == assistant.effectiveWorkspaceId()?.toString() }
     }
 
     SegmentedListItem(
-        onClick = { showSheet = true },
+        onClick = { if (!workspaceLocked) showSheet = true },
         shapes = shapes,
         leadingContent = {
             Icon(
@@ -410,16 +415,32 @@ private fun WorkspacePickerListItem(
             )
         },
         supportingContent = {
-            Text(
-                text = boundWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(
+                    text = boundWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (workspaceLocked) {
+                    Text(
+                        text = stringResource(R.string.assistant_page_workspace_locked),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         },
         trailingContent = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (workspaceLocked) {
+                    Icon(
+                        imageVector = HugeIcons.Lock,
+                        contentDescription = null,
+                    )
+                }
                 if (boundWorkspace != null) {
                     IconButton(onClick = { onNavigateToDetail(boundWorkspace.id) }) {
                         Icon(
@@ -442,7 +463,7 @@ private fun WorkspacePickerListItem(
         Text(stringResource(R.string.assistant_page_workspace))
     }
 
-    if (showSheet) {
+    if (showSheet && !workspaceLocked) {
         WorkspaceSelectSheet(
             assistant = assistant,
             workspaces = workspaces,

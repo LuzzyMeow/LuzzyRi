@@ -533,6 +533,7 @@ internal fun wrapHtml(content: String, textColor: String, fontSize: Float): Stri
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <style>
         html, body { margin: 0; padding: 0; background: transparent; overflow: visible; height: auto; }
+        #luzzy-panel-content { display: flow-root; }
         body {
           color: $textColor;
           font-size: ${fontSize}px;
@@ -610,7 +611,7 @@ internal fun wrapHtml(content: String, textColor: String, fontSize: Float): Stri
         }
       </style>
     </head>
-    <body>$content<div id="luzzy-fade-top" class="luzzy-fade luzzy-fade-top"></div><div id="luzzy-fade-bottom" class="luzzy-fade luzzy-fade-bottom"></div></body>
+    <body><div id="luzzy-panel-content">$content</div><div id="luzzy-fade-top" class="luzzy-fade luzzy-fade-top"></div><div id="luzzy-fade-bottom" class="luzzy-fade luzzy-fade-bottom"></div></body>
     </html>
 """.trimIndent()
 
@@ -646,14 +647,14 @@ private val MEASURE_SCRIPT = """
       }
       function send() {
         var body = document.body;
-        var height = Math.ceil(Math.max(
-          document.documentElement ? document.documentElement.scrollHeight : 0,
-          body ? body.scrollHeight : 0,
-          body ? body.offsetHeight : 0,
-          body ? body.getBoundingClientRect().height : 0
-        ) * (window.devicePixelRatio || 1));
-        if (window.$HEIGHT_INTERFACE && height > 0) {
-          window.$HEIGHT_INTERFACE.report(height);
+        var content = document.getElementById('luzzy-panel-content');
+        var contentHeight = Math.ceil(Math.max(
+          content ? content.scrollHeight : 0,
+          content ? content.offsetHeight : 0,
+          content && content.getBoundingClientRect ? content.getBoundingClientRect().height : 0
+        ));
+        if (window.$HEIGHT_INTERFACE && contentHeight > 0) {
+          window.$HEIGHT_INTERFACE.report(Math.ceil(contentHeight * (window.devicePixelRatio || 1)));
         }
         syncFades();
       }

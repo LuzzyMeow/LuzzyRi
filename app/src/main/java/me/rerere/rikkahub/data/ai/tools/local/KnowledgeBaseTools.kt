@@ -1,0 +1,559 @@
+package me.rerere.rikkahub.data.ai.tools.local
+
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
+import me.rerere.rikkahub.data.db.entity.KnowledgeNoteEntity
+import me.rerere.rikkahub.data.knowledge.KnowledgeRecallHit
+
+/** `knowledge_base` 工具的入口。三个工具名集中在这里，UI 与测试都用同一份常量。 */
+object KnowledgeToolNames {
+    const val SEARCH = "kb_search"
+    const val RECALL_TEST = "kb_recall_test"
+    const val READ = "kb_read"
+    const val LIST = "kb_list"
+    const val ADD_NOTE = "kb_note_add"
+    const val EDIT_NOTE = "kb_note_edit"
+    const val REBUILD = "kb_rebuild"
+
+    val ALL = setOf(SEARCH, RECALL_TEST, READ, LIST, ADD_NOTE, EDIT_NOTE, REBUILD)
+}
+
+/** 单次 `kb_search` 最多返回多少条命中；`topK` 参数再大也压到这个上限。 */
+internal const val KB_SEARCH_MAX_TOP_K = 20
+
+/** 单次 `kb_search` 默认条数，与知识库的 `DEFAULT_TOP_K` 保持一致。 */
+internal const val KB_SEARCH_DEFAULT_TOP_K = 6
+
+/** `kb_read` 单次最多吐多少字符，防止一个超大条目的全文把上下文塞满。 */
+internal const val KB_READ_MAX_CHARS = 16_000
+
+/** `kb_list` 单个库最多列多少条目，超出时提示还有更多。 */
+internal const val KB_LIST_MAX_ITEMS = 200
+
+/**
+ * 知识库工具的作用域来源。
+ *
+ * 抽象成接口只为一件事：让单测不必构造需要 `Context` 的 `KnowledgeEmbeddingResolver`。
+ * 生产实现是 [KnowledgeBaseToolScope] 的唯一构造方式——把 `KnowledgeRepository` 与召回器绑到**一个角色**上。
+ */
+interface KnowledgeBaseScope {
+    /** 该角色可访问的库；空列表表示没有绑定任何库。 */
+    suspend fun accessibleBases(): List<KnowledgeBaseEntity>
+
+    /** 在指定库上做一次召回。越权库由调用方拦截，不会传进来。 */
+    suspend fun recall(base: KnowledgeBaseEntity, query: String, topK: Int): List<KnowledgeRecallHit>
+
+    /** 某条目在当前代次下的分块正文，按 ordinal 升序。 */
+    suspend fun chunks(itemId: String, generation: Int): List<String>
+
+    /** 某库的条目（不含目录容器的正文）。 */
+    suspend fun items(baseId: String): List<KnowledgeItemEntity>
+
+    suspend fun addNote(base: KnowledgeBaseEntity, title: String, markdown: String): String =
+        error("Knowledge note editing is unavailable")
+
+    suspend fun editNote(base: KnowledgeBaseEntity, itemId: String, title: String?, markdown: String): Unit =
+        error("Knowledge note editing is unavailable")
+
+    suspend fun rebuildLibrary(base: KnowledgeBaseEntity): Unit = error("Knowledge indexing is unavailable")
+
+    suspend fun rebuildItem(base: KnowledgeBaseEntity, itemId: String): Unit = error("Knowledge indexing is unavailable")
+}
+
+/**
+ * 三个知识库工具。
+ *
+ * 作用域强制落在 [KnowledgeBaseScope] 上：`assistantId` 在构造时固定，工具**没有任何参数**能换库，
+ * 所有库都必须先出现在 `accessibleBases()` 里。越权请求（传了不属于本角色的 `baseId`）返回可读错误，
+ * 而不是静默返回空结果——空结果会让模型以为「库里没有」，错误会让它知道该换个问法或告诉用户去绑定。
+ */
+internal fun buildKnowledgeBaseTools(scope: KnowledgeBaseScope): List<Tool> = listOf(
+    buildKbSearchTool(scope),
+    buildKbRecallTestTool(scope),
+    buildKbReadTool(scope),
+    buildKbListTool(scope),
+    buildKbAddNoteTool(scope),
+    buildKbEditNoteTool(scope),
+    buildKbRebuildTool(scope),
+)
+
+private fun buildKbSearchTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.SEARCH,
+    description = """
+        Search the user's own private knowledge base (documents, notes and saved web pages the user
+        imported into LuzzyRi). This is NOT the internet and NOT web search: results only come from
+        files the user deliberately added, and only from the libraries this character is bound to.
+        Returns the best-matching passages with the library name, item title, chunk ordinal and a
+        similarity score. Use kb_read to read a whole item after finding it here.
+        If the user asks something that sounds like it could be in their own documents, prefer this
+        over web search. When it returns no hits or a not_bound error, say so plainly instead of
+        inventing an answer.
+    """.trimIndent(),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("query", buildJsonObject {
+                    put("type", "string")
+                    put("description", "What to look for, in natural language")
+                })
+                put("top_k", buildJsonObject {
+                    put("type", "integer")
+                    put(
+                        "description",
+                        "How many passages to return, 1-$KB_SEARCH_MAX_TOP_K (default $KB_SEARCH_DEFAULT_TOP_K)"
+                    )
+                })
+                put("base_id", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Optional: search only this library. Omit to search every library this " +
+                            "character is bound to. Use kb_list to see the ids."
+                    )
+                })
+            },
+            required = listOf("query"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val query = (obj["query"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (query.isEmpty()) return@Tool errorOutput("query is required")
+        val topK = ((obj["top_k"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+            ?: KB_SEARCH_DEFAULT_TOP_K).coerceIn(1, KB_SEARCH_MAX_TOP_K)
+        val requestedBaseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+        val accessible = scope.accessibleBases()
+        if (accessible.isEmpty()) return@Tool errorOutput(NOT_BOUND_MESSAGE)
+
+        val targets = if (requestedBaseId == null) {
+            accessible
+        } else {
+            val hit = accessible.firstOrNull { it.id == requestedBaseId }
+                ?: return@Tool errorOutput(
+                    "Library $requestedBaseId is not available to this character. " +
+                        "Call ${KnowledgeToolNames.LIST} to see the libraries it can use."
+                )
+            listOf(hit)
+        }
+
+        // 逐库召回后按分数合并：每个库有自己的阈值与 topK 配置，跨库统一排序才符合「一次问到底」的直觉。
+        val merged = mutableListOf<Pair<KnowledgeBaseEntity, KnowledgeRecallHit>>()
+        for (base in targets) {
+            val hits = runCatching {
+                scope.recall(base, query, minOf(topK, base.topK.coerceIn(1, KB_SEARCH_MAX_TOP_K)))
+            }.getOrElse { error ->
+                // 单个库失败（比如没配嵌入模型）不该拖垮整次检索，但必须让模型知道这个库没查成。
+                merged += base to KnowledgeRecallHit(
+                    chunkId = "",
+                    itemId = "",
+                    itemTitle = "",
+                    ordinal = -1,
+                    heading = null,
+                    text = "error: ${error.message ?: "recall failed"}",
+                    score = -1f,
+                    scoreKind = "error",
+                )
+                emptyList()
+            }
+            hits.forEach { merged += base to it }
+        }
+
+        val failures = merged.filter { it.second.scoreKind == "error" }
+        val real = merged.filter { it.second.scoreKind != "error" }
+            .sortedWith(compareByDescending<Pair<KnowledgeBaseEntity, KnowledgeRecallHit>> { it.second.score })
+            .take(topK)
+
+        toolOutput {
+            put("libraries_searched", buildJsonArray { targets.forEach { add(JsonPrimitive(it.name)) } })
+            if (real.isEmpty()) {
+                put(
+                    "message",
+                    if (failures.isNotEmpty()) {
+                        "No passages could be retrieved. Some libraries reported an error; " +
+                            "the user may need to configure an embedding model or rebuild the index."
+                    } else {
+                        "No passage in the user's knowledge base matched this query. " +
+                            "Do not invent an answer from it."
+                    }
+                )
+            }
+            put("hits", buildJsonArray {
+                real.forEach { (base, hit) ->
+                    add(buildJsonObject {
+                        put("base_id", base.id)
+                        put("library", base.name)
+                        put("item_id", hit.itemId)
+                        put("title", hit.itemTitle)
+                        put("ordinal", hit.ordinal)
+                        hit.heading?.takeIf { it.isNotBlank() }?.let { put("heading", it) }
+                        put("score", hit.score)
+                        put("text", hit.text)
+                    })
+                }
+            })
+            if (failures.isNotEmpty()) {
+                put("errors", buildJsonArray {
+                    failures.forEach { (base, hit) ->
+                        add(buildJsonObject {
+                            put("library", base.name)
+                            put("reason", hit.text.removePrefix("error: "))
+                        })
+                    }
+                })
+            }
+        }
+    },
+)
+
+private fun buildKbRecallTestTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.RECALL_TEST,
+    description = "Test vector recall against libraries bound to this character. This is a read-only test and returns scores.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("query", buildJsonObject { put("type", "string") })
+                put("base_id", buildJsonObject { put("type", "string") })
+                put("top_k", buildJsonObject { put("type", "integer") })
+            },
+            required = listOf("query"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val query = (obj["query"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (query.isEmpty()) return@Tool errorOutput("query is required")
+        val maxHits = ((obj["top_k"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+            ?: KB_SEARCH_DEFAULT_TOP_K).coerceIn(1, KB_SEARCH_MAX_TOP_K)
+        val baseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val accessible = scope.accessibleBases()
+        if (accessible.isEmpty()) return@Tool errorOutput(NOT_BOUND_MESSAGE)
+        val targets = if (baseId == null) accessible else {
+            accessible.filter { it.id == baseId }.ifEmpty {
+                return@Tool errorOutput("Library $baseId is not available to this character.")
+            }
+        }
+        val allHits = mutableListOf<Pair<KnowledgeBaseEntity, KnowledgeRecallHit>>()
+        val errors = mutableListOf<Pair<String, String>>()
+        for (base in targets) {
+            val topK = minOf(maxHits, base.topK.coerceIn(1, KB_SEARCH_MAX_TOP_K))
+            val hits = runCatching { scope.recall(base, query, topK) }
+            hits.onSuccess { found -> allHits += found.map { base to it } }
+                .onFailure { error -> errors += base.name to (error.message ?: "recall failed") }
+        }
+        val ranked = allHits.filter { (base, hit) ->
+            val threshold = base.threshold.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+            hit.score >= threshold
+        }.sortedByDescending { it.second.score }.take(maxHits)
+        toolOutput {
+            put("libraries_tested", buildJsonArray { targets.forEach { add(JsonPrimitive(it.name)) } })
+            put("hits", buildJsonArray {
+                ranked.forEach { (base, hit) ->
+                    add(buildJsonObject {
+                        put("base_id", base.id)
+                        put("library", base.name)
+                        put("item_id", hit.itemId)
+                        put("title", hit.itemTitle)
+                        put("ordinal", hit.ordinal)
+                        put("score", hit.score)
+                        put("text", hit.text)
+                    })
+                }
+            })
+            if (ranked.isEmpty() && errors.isEmpty()) put("message", "No passages met the configured similarity threshold.")
+            if (errors.isNotEmpty()) {
+                put("errors", buildJsonArray {
+                    errors.forEach { (library, reason) ->
+                        add(buildJsonObject {
+                            put("library", library)
+                            put("reason", reason)
+                        })
+                    }
+                })
+            }
+        }
+    },
+)
+
+private fun buildKbReadTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.READ,
+    description = """
+        Read a whole item from the user's own knowledge base. Pass the item_id returned by
+        ${KnowledgeToolNames.SEARCH} or ${KnowledgeToolNames.LIST}. Returns the item title, type and
+        its full text (assembled from the indexed chunks of the current generation), truncated at
+        $KB_READ_MAX_CHARS characters with a "truncated" flag when the item is longer.
+        Only items inside libraries this character is bound to can be read.
+    """.trimIndent(),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("item_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Item id from kb_search or kb_list")
+                })
+                put("chunk_ordinal", buildJsonObject {
+                    put("type", "integer")
+                    put(
+                        "description",
+                        "Optional: read only this chunk (0-based) instead of the whole item"
+                    )
+                })
+            },
+            required = listOf("item_id"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val itemId = (obj["item_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (itemId.isEmpty()) return@Tool errorOutput("item_id is required")
+        val onlyOrdinal = (obj["chunk_ordinal"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+
+        val accessible = scope.accessibleBases()
+        if (accessible.isEmpty()) return@Tool errorOutput(NOT_BOUND_MESSAGE)
+
+        // 只能逐库找：`Sequence.mapNotNull` 的 lambda 不是 suspend，不能直接调 scope.items()。
+        var foundBase: KnowledgeBaseEntity? = null
+        var foundItem: KnowledgeItemEntity? = null
+        for (candidate in accessible) {
+            val hit = scope.items(candidate.id).firstOrNull { it.id == itemId }
+            if (hit != null) {
+                foundBase = candidate
+                foundItem = hit
+                break
+            }
+        }
+        val base = foundBase
+        val item = foundItem
+        if (base == null || item == null) {
+            return@Tool errorOutput(
+                "Item $itemId is not in any library this character can read. " +
+                    "Call ${KnowledgeToolNames.LIST} to see what is available."
+            )
+        }
+
+        val chunks = scope.chunks(itemId, base.generation)
+        if (chunks.isEmpty()) {
+            return@Tool toolOutput {
+                put("item_id", itemId)
+                put("library", base.name)
+                put("title", item.title)
+                put("type", item.type)
+                put(
+                    "message",
+                    "This item has no indexed text in the current index generation. " +
+                        "The user may need to rebuild the library index."
+                )
+            }
+        }
+
+        val selected = if (onlyOrdinal == null) {
+            chunks
+        } else {
+            val single = chunks.getOrNull(onlyOrdinal)
+                ?: return@Tool errorOutput(
+                    "chunk_ordinal $onlyOrdinal is out of range; this item has ${chunks.size} chunks (0-based)."
+                )
+            listOf(single)
+        }
+
+        val full = selected.joinToString("\n\n")
+        val truncated = full.length > KB_READ_MAX_CHARS
+        toolOutput {
+            put("item_id", itemId)
+            put("library", base.name)
+            put("title", item.title)
+            put("type", item.type)
+            put("chunk_count", chunks.size)
+            onlyOrdinal?.let { put("chunk_ordinal", it) }
+            if (truncated) put("truncated", true)
+            put("text", if (truncated) full.take(KB_READ_MAX_CHARS) else full)
+        }
+    },
+)
+
+private fun buildKbListTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.LIST,
+    description = """
+        List the knowledge libraries this character is bound to, and optionally the items inside one
+        of them. Use it to find out what the user has made available before searching, or when
+        ${KnowledgeToolNames.SEARCH} returns nothing. Library ids are stable and can be passed to
+        ${KnowledgeToolNames.SEARCH} as base_id.
+    """.trimIndent(),
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("base_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Optional: list the items of this library instead of just the libraries")
+                })
+            },
+        )
+    },
+    execute = { args ->
+        val requestedBaseId = ((args.jsonObject)["base_id"] as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+        val accessible = scope.accessibleBases()
+        if (accessible.isEmpty()) return@Tool errorOutput(NOT_BOUND_MESSAGE)
+
+        if (requestedBaseId == null) {
+            return@Tool toolOutput {
+                put("libraries", buildJsonArray {
+                    accessible.forEach { base ->
+                        add(buildJsonObject {
+                            put("base_id", base.id)
+                            put("name", base.name)
+                            put("item_count", base.itemCount)
+                            put("indexed", base.dimensions > 0 && base.generation > 0)
+                        })
+                    }
+                })
+            }
+        }
+
+        val base = accessible.firstOrNull { it.id == requestedBaseId }
+            ?: return@Tool errorOutput(
+                "Library $requestedBaseId is not available to this character."
+            )
+        val items = scope.items(base.id).filter { it.type != KnowledgeItemEntity.TYPE_DIRECTORY }
+        val shown = items.take(KB_LIST_MAX_ITEMS)
+        toolOutput {
+            put("base_id", base.id)
+            put("library", base.name)
+            put("item_count", items.size)
+            if (items.size > shown.size) put("truncated", true)
+            put("items", buildJsonArray {
+                shown.forEach { item ->
+                    add(buildJsonObject {
+                        put("item_id", item.id)
+                        put("title", item.title)
+                        put("type", item.type)
+                        put("status", item.status)
+                        put("chunk_count", item.chunkCount)
+                        item.errorMessage?.takeIf { it.isNotBlank() }?.let { put("error", it) }
+                    })
+                }
+            })
+        }
+    },
+)
+
+private fun buildKbAddNoteTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.ADD_NOTE,
+    description = "Create a Markdown note in one of this character's bound libraries and queue its indexing.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("base_id", buildJsonObject { put("type", "string") })
+                put("title", buildJsonObject { put("type", "string") })
+                put("markdown", buildJsonObject { put("type", "string") })
+            },
+            required = listOf("base_id", "title", "markdown"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val baseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull
+        val base = findBoundBase(scope, baseId) ?: return@Tool errorOutput("The requested library is not bound to this character.")
+        val title = (obj["title"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val markdown = (obj["markdown"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        if (title.isBlank()) return@Tool errorOutput("title is required")
+        if (markdown.isBlank()) return@Tool errorOutput("markdown is required")
+        if (markdown.length > KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
+            return@Tool errorOutput("markdown exceeds the 1,000,000 character limit")
+        }
+        runCatching { scope.addNote(base, title, markdown) }.fold(
+            onSuccess = { id -> toolOutput { put("base_id", base.id); put("item_id", id); put("status", "index_queued") } },
+            onFailure = { error -> errorOutput(error.message ?: "Could not create note") },
+        )
+    },
+)
+
+private fun buildKbEditNoteTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.EDIT_NOTE,
+    description = "Edit the title or Markdown body of a note inside a library bound to this character, then reindex it.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("base_id", buildJsonObject { put("type", "string") })
+                put("item_id", buildJsonObject { put("type", "string") })
+                put("title", buildJsonObject { put("type", "string") })
+                put("markdown", buildJsonObject { put("type", "string") })
+            },
+            required = listOf("base_id", "item_id", "markdown"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val baseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull
+        val base = findBoundBase(scope, baseId) ?: return@Tool errorOutput("The requested library is not bound to this character.")
+        val itemId = (obj["item_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        val title = (obj["title"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val markdown = (obj["markdown"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        if (itemId.isBlank()) return@Tool errorOutput("item_id is required")
+        if (markdown.length > KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
+            return@Tool errorOutput("markdown exceeds the 1,000,000 character limit")
+        }
+        runCatching { scope.editNote(base, itemId, title, markdown) }.fold(
+            onSuccess = { toolOutput { put("base_id", base.id); put("item_id", itemId); put("status", "index_queued") } },
+            onFailure = { error -> errorOutput(error.message ?: "Could not edit note") },
+        )
+    },
+)
+
+private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
+    name = KnowledgeToolNames.REBUILD,
+    description = "Rebuild a library bound to this character. Pass item_id to reindex only that item.",
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put("base_id", buildJsonObject { put("type", "string") })
+                put("item_id", buildJsonObject { put("type", "string") })
+            },
+            required = listOf("base_id"),
+        )
+    },
+    execute = { args ->
+        val obj = args.jsonObject
+        val baseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull
+        val base = findBoundBase(scope, baseId) ?: return@Tool errorOutput("The requested library is not bound to this character.")
+        val itemId = (obj["item_id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        runCatching {
+            if (itemId == null) scope.rebuildLibrary(base) else scope.rebuildItem(base, itemId)
+        }.fold(
+            onSuccess = {
+                toolOutput {
+                    put("base_id", base.id)
+                    itemId?.let { put("item_id", it) }
+                    put("status", "index_queued")
+                }
+            },
+            onFailure = { error -> errorOutput(error.message ?: "Could not queue indexing") },
+        )
+    },
+)
+
+private suspend fun findBoundBase(scope: KnowledgeBaseScope, baseId: String?): KnowledgeBaseEntity? {
+    val id = baseId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return scope.accessibleBases().firstOrNull { it.id == id }
+}
+
+/** 没有绑定任何库时的统一错误：模型与用户都能看懂，且不会把它误当成「库里没内容」。 */
+internal const val NOT_BOUND_MESSAGE: String =
+    "This character is not bound to any knowledge library, so there is nothing to search. " +
+        "Tell the user to open the character's tool settings, enable the knowledge base tool, " +
+        "and bind at least one library."
+
+private fun errorOutput(message: String): List<UIMessagePart> = toolOutput { put("error", message) }
+
+private fun toolOutput(builder: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): List<UIMessagePart> =
+    listOf(UIMessagePart.Text(buildJsonObject(builder).toString()))

@@ -76,8 +76,22 @@ sealed class LocalToolOption {
     data object RpRandom : LocalToolOption()
 
     @Serializable
+    @SerialName("rp_enhanced")
+    data object RpEnhanced : LocalToolOption()
+
+    @Serializable
     @SerialName("bilibili_video")
     data object BilibiliVideo : LocalToolOption()
+
+    /**
+     * 知识库工具（`kb_search` / `kb_read` / `kb_list`）。
+     *
+     * 与 `bilibili_video` 一样**不进** [ALL_LOCAL_TOOL_OPTIONS]：默认关闭，内置鹿溪可手动开启。
+     * 真正能用还需要该角色在知识库侧被绑定——开关只决定「工具是否存在」，绑定决定「能看到哪些库」。
+     */
+    @Serializable
+    @SerialName("knowledge_base")
+    data object KnowledgeBase : LocalToolOption()
 
     @Serializable
     @SerialName("craft_gridcraft")

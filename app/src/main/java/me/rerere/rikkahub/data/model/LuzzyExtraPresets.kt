@@ -16,14 +16,15 @@ object LuzzyExtraPresets {
                 position = InjectionPosition.AFTER_SYSTEM_PROMPT,
                 content = CONTENT,
                 role = MessageRole.SYSTEM,
-            )
+            ),
+            LuzzyCotPreset.injection,
         )
     }
 
     val allIds: Set<Uuid> by lazy { all.mapTo(linkedSetOf()) { it.id } }
 
     // 旧版本新建角色时自动绑定的整套预设，用来识别没有跟上角色开关的会话快照
-    val autoBoundIds: Set<Uuid> by lazy { LuzzyRpPresets.allIds + luzzyId }
+    val autoBoundIds: Set<Uuid> by lazy { LuzzyRpPresets.allIds + allIds }
 
     fun merge(presets: List<PromptInjection.ModeInjection>): List<PromptInjection.ModeInjection> {
         val missing = all.filter { preset -> presets.none { it.id == preset.id } }
@@ -100,7 +101,6 @@ object LuzzyPresetRules {
         val name = preset.name.trim().lowercase()
         return "learning mode" in name ||
             "学习模式" in name ||
-            name == "cot" ||
             "思维链" in name
     }
 

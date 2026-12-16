@@ -1,9 +1,8 @@
 package me.rerere.rikkahub.ui.components
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -22,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,8 +55,53 @@ import me.rerere.rikkahub.R
 private const val INTRO_DURATION_MS = 1_650
 private const val REVEAL_DURATION_MS = 420
 
+/**
+ * 单帧允许计入动画时钟的最大帧间隔（32ms，约 2 帧 @60Hz）。
+ *
+ * 冷启动时主线程会被同步初始化阻塞数秒（实测约 3 秒，logcat 里是
+ * `Choreographer: Skipped 34 frames!` 与 `HWUI: Davey! duration=2975ms`）。
+ * 这段时间内没有任何帧，阻塞解除后的**第一帧**帧间隔就接近 3000ms。
+ * 若按真实帧间隔推进动画时钟，1.65 秒的开屏动画会在这**一帧内**从 0 直接跳到 1，
+ * 用户只会看到静止的底板（图标/标题/光晕的 alpha 全部还是 0），动画等于没播。
+ * 因此把每帧增量钳制到正常帧间隔量级，让动画在任何阻塞下都至少完整播放
+ * 与 [INTRO_DURATION_MS] / [REVEAL_DURATION_MS] 对应的**有效帧时间**。
+ */
+private const val MAX_FRAME_STEP_NANOS = 32_000_000L
+
 private val introEasing = CubicBezierEasing(0.22f, 0f, 0f, 1f)
 private val revealEasing = CubicBezierEasing(0.3f, 0f, 0f, 1f)
+
+/**
+ * 用「钳制后的帧间隔」推进进度，替代 `Animatable.animateTo`。
+ *
+ * `animateTo` 按帧时钟的真实时间推进：主线程阻塞 3 秒后，它看到的第一帧 elapsed
+ * 已超过整个动画时长，于是把进度直接推到终点，动画一帧都没画出来。
+ * 这里自己累加 [withFrameNanos] 的帧间隔，并把单帧增量钳制到
+ * [MAX_FRAME_STEP_NANOS]，保证动画至少播放完整时长。
+ *
+ * 第一帧只记录时间戳不累加，因此进度停留在 0 一帧，保留「首帧不是完整 logo」的语义。
+ */
+private suspend fun driveProgress(
+    durationMs: Int,
+    easing: Easing,
+    onProgress: (Float) -> Unit,
+) {
+    val totalNanos = durationMs * 1_000_000L
+    var elapsed = 0L
+    var last = 0L
+    onProgress(easing.transform(0f))
+    while (elapsed < totalNanos) {
+        val now = withFrameNanos { it }
+        if (last != 0L) {
+            val delta = now - last
+            // 启动阻塞/掉帧时单帧可能跨越数百毫秒甚至数秒；
+            // 只按正常帧间隔计入动画时钟，保证动画至少播放完整时长。
+            elapsed += delta.coerceAtMost(MAX_FRAME_STEP_NANOS)
+        }
+        last = now
+        onProgress(easing.transform((elapsed.toFloat() / totalNanos).coerceIn(0f, 1f)))
+    }
+}
 
 @Composable
 fun LuzzyLaunchExperience(
@@ -71,20 +116,19 @@ fun LuzzyLaunchExperience(
     var introFinished by rememberSaveable { mutableStateOf(false) }
     var contentVisible by rememberSaveable { mutableStateOf(false) }
     var overlayVisible by rememberSaveable { mutableStateOf(true) }
-    val introProgress = remember { Animatable(if (introFinished) 1f else 0f) }
-    val revealProgress = remember { Animatable(if (introFinished) 1f else 0f) }
+    var introProgress by remember { mutableFloatStateOf(if (introFinished) 1f else 0f) }
+    var revealProgress by remember { mutableFloatStateOf(if (introFinished) 1f else 0f) }
 
-    LaunchedEffect(introProgress) {
+    // 用 Unit 作 key：进度是每帧变化的状态，若拿它当 key 会每帧重启协程。
+    LaunchedEffect(Unit) {
         if (!introFinished) {
-            withFrameNanos { }
-            delay(60)
-            introProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = INTRO_DURATION_MS,
-                    easing = LinearEasing,
-                ),
-            )
+            // 只等首帧真正绘制，不再插入固定停顿：品牌动画从第一帧就开始推进。
+            // 首帧本身不画任何 logo（见 LuzzyLaunchScene 中 arrival 驱动的 alpha/scale），
+            // 所以「等一帧」不会留下静止的单 logo 画面。
+            driveProgress(
+                durationMs = INTRO_DURATION_MS,
+                easing = LinearEasing,
+            ) { value -> introProgress = value }
             introFinished = true
             contentVisible = true
         }
@@ -94,13 +138,11 @@ fun LuzzyLaunchExperience(
         if (contentVisible && overlayVisible) {
             withFrameNanos { }
             delay(60)
-            revealProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = REVEAL_DURATION_MS,
-                    easing = revealEasing,
-                ),
-            )
+            // 退场同样抗阻塞：首页首帧慢时，420ms 的扩散不能在瞬间完成。
+            driveProgress(
+                durationMs = REVEAL_DURATION_MS,
+                easing = revealEasing,
+            ) { value -> revealProgress = value }
             overlayVisible = false
         }
     }
@@ -112,8 +154,8 @@ fun LuzzyLaunchExperience(
 
         if (overlayVisible) {
             LuzzyLaunchScene(
-                introProgress = introProgress.value,
-                revealProgress = revealProgress.value,
+                introProgress = introProgress,
+                revealProgress = revealProgress,
             )
         }
     }
@@ -129,7 +171,9 @@ private fun LuzzyLaunchScene(
     val titleReveal = phase(introProgress, start = 0.24f, end = 0.52f)
     val accentReveal = phase(introProgress, start = 0.18f, end = 0.56f)
     val finalFade = 1f - phase(revealProgress, start = 0f, end = 0.82f)
-    val imageScale = (0.945f + 0.055f * arrival) * (1f + 0.025f * revealProgress)
+    // 起始帧（introProgress = 0）必须不是「完整 logo」：图标透明度与尺寸都由 arrival 相位从 0 起驱动，
+    // 因此第一帧就是动画的第一帧（无图标、无标题），而不是一张静止的单 logo 画面。
+    val imageScale = (0.86f + 0.14f * arrival) * (1f + 0.025f * revealProgress)
     val cardShape = RoundedCornerShape(40.dp)
 
     Box(
@@ -230,6 +274,7 @@ private fun LuzzyLaunchScene(
                     modifier = Modifier
                         .offset(y = 5.dp * (1f - arrival))
                         .graphicsLayer {
+                            alpha = arrival
                             scaleX = imageScale
                             scaleY = imageScale
                         }

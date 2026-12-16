@@ -95,6 +95,26 @@ class JniLlamaCppEngineTest {
     }
 
     @Test
+    fun repeatPenaltyDefaultsToDisabledAndIsClampedBeforeNative() = runBlocking {
+        val defaultBridge = FakeLlamaCppBridge(tokens = emptyList())
+        JniLlamaCppEngine(defaultBridge).generate(LlamaCppRequest("/m.gguf", "p")).toList()
+        // 默认必须是 1.0（关闭），否则本功能上线会改变所有本地模型的既有输出。
+        assertEquals(1f, defaultBridge.openedWith!!.repeatPenalty, 1e-6f)
+
+        val highBridge = FakeLlamaCppBridge(tokens = emptyList())
+        JniLlamaCppEngine(highBridge).generate(LlamaCppRequest("/m.gguf", "p", repeatPenalty = 9f)).toList()
+        assertEquals(LlamaCppRequest.MAX_REPEAT_PENALTY, highBridge.openedWith!!.repeatPenalty, 1e-6f)
+
+        val lowBridge = FakeLlamaCppBridge(tokens = emptyList())
+        JniLlamaCppEngine(lowBridge).generate(LlamaCppRequest("/m.gguf", "p", repeatPenalty = 0.01f)).toList()
+        assertEquals(LlamaCppRequest.MIN_REPEAT_PENALTY, lowBridge.openedWith!!.repeatPenalty, 1e-6f)
+
+        val nanBridge = FakeLlamaCppBridge(tokens = emptyList())
+        JniLlamaCppEngine(nanBridge).generate(LlamaCppRequest("/m.gguf", "p", repeatPenalty = Float.NaN)).toList()
+        assertEquals(LlamaCppRequest.DEFAULT_REPEAT_PENALTY, nanBridge.openedWith!!.repeatPenalty, 1e-6f)
+    }
+
+    @Test
     fun blankModelPathFailsAsInvalidRequestWithoutOpeningNative() = runBlocking {
         val bridge = FakeLlamaCppBridge()
         val events = JniLlamaCppEngine(bridge).generate(LlamaCppRequest("   ", "p")).toList()

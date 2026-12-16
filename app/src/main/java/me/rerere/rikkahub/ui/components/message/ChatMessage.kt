@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -101,7 +102,6 @@ import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
-import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingPreset
 import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingText
 import me.rerere.rikkahub.ui.components.message.tools.FileEditSummaryCard
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptRevision
@@ -854,6 +854,7 @@ private fun MessagePartsBlock(
                                     modifier = Modifier
                                         // 上限先算，宽度不含这 24dp 偏移，避免气泡整体超出屏幕
                                         .widthIn(max = (screenWidthDp * 0.82f).dp)
+                                        .wrapContentWidth(Alignment.Start)
                                         .padding(start = 24.dp)
                                         .animateContentSize(),
                                 ) {
@@ -891,9 +892,6 @@ private fun MessagePartsBlock(
                                         }
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        val luminaPreset = LuminaStreamingPreset.fromKey(
-                                            settings.displaySetting.luminaStreamingPreset
-                                        )
                                         paragraphs.fastForEachIndexed { index, paragraph ->
                                             key(index) {
                                                 val isStreamingParagraph = streamingText && index == paragraphs.lastIndex
@@ -915,7 +913,6 @@ private fun MessagePartsBlock(
                                                             streaming = true,
                                                             modifier = Modifier.fillMaxWidth(),
                                                             style = LocalTextStyle.current,
-                                                            preset = luminaPreset,
                                                         )
                                                     } else {
                                                         RichTextContent(
@@ -954,9 +951,6 @@ private fun MessagePartsBlock(
                                                 .fillMaxWidth()
                                                 .animateContentSize(),
                                             style = LocalTextStyle.current,
-                                            preset = LuminaStreamingPreset.fromKey(
-                                                settings.displaySetting.luminaStreamingPreset
-                                            ),
                                         )
                                     } else {
                                         RichTextContent(

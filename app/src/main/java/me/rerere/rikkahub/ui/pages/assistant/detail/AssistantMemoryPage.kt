@@ -47,6 +47,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
+import me.rerere.rikkahub.data.model.withTimeInfoEnabled
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
@@ -432,7 +433,7 @@ private fun TimeReminderCard(
             switchItem(
                 checked = assistant.enableTimeReminder,
                 enabled = editable,
-                onCheckedChange = { onUpdateAssistant(assistant.copy(enableTimeReminder = it)) },
+                onCheckedChange = { onUpdateAssistant(assistant.withTimeInfoEnabled(it)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_time_reminder_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_time_reminder)) },
             )

@@ -1,0 +1,205 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <!-- 知识库（Knowledge Base）P1：入口、列表、详情、笔记编辑器、添加条目、RAG 配置、召回测试 -->
+
+  <!-- 入口 -->
+  <string name="knowledge_base_title">知识库</string>
+  <string name="knowledge_base_desc">上传文件、笔记与链接，在对话中检索引用</string>
+
+  <!-- 通用 -->
+  <string name="knowledge_save">保存</string>
+  <string name="knowledge_undo">撤销</string>
+  <string name="knowledge_name_label">名称</string>
+  <string name="knowledge_title_label">标题</string>
+
+  <!-- 状态（docs/knowledge-base-ui.md §7） -->
+  <string name="knowledge_status_idle">待处理</string>
+  <string name="knowledge_status_parsing">解析中</string>
+  <string name="knowledge_status_chunking">分段中</string>
+  <string name="knowledge_status_embedding">向量化中</string>
+  <string name="knowledge_status_completed">已就绪</string>
+  <string name="knowledge_status_failed">失败</string>
+  <string name="knowledge_status_deleting">删除中</string>
+
+  <!-- 列表页 -->
+  <string name="knowledge_list_title">知识库</string>
+  <string name="knowledge_list_new_base">新建知识库</string>
+  <string name="knowledge_list_new_group">新建分组</string>
+  <string name="knowledge_list_group_ungrouped">未分组</string>
+  <string name="knowledge_list_base_count">%1$d 个条目</string>
+  <string name="knowledge_list_embedding_none">未配置嵌入模型</string>
+  <string name="knowledge_list_embedding_model">嵌入：%1$s</string>
+  <string name="knowledge_list_empty_title">还没有知识库</string>
+  <string name="knowledge_list_empty_desc">新建一个，开始收集资料。</string>
+  <string name="knowledge_list_rename_base">重命名</string>
+  <string name="knowledge_list_move_group">移动到分组</string>
+  <string name="knowledge_list_delete_base">删除知识库</string>
+  <string name="knowledge_list_delete_base_confirm">删除「%1$s」及其全部条目？</string>
+  <string name="knowledge_list_delete_base_done">已删除「%1$s」</string>
+  <string name="knowledge_list_rename_group">重命名分组</string>
+  <string name="knowledge_list_delete_group">删除分组</string>
+  <string name="knowledge_list_delete_group_confirm">删除分组「%1$s」？其中的知识库会移到「未分组」。</string>
+  <string name="knowledge_list_move_group_title">移动「%1$s」到</string>
+  <string name="knowledge_list_new_base_title">新建知识库</string>
+  <string name="knowledge_list_rename_base_title">重命名知识库</string>
+  <string name="knowledge_list_new_group_title">新建分组</string>
+  <string name="knowledge_list_rename_group_title">重命名分组</string>
+
+  <!-- 详情页 -->
+  <string name="knowledge_detail_add">添加</string>
+  <string name="knowledge_detail_rag">RAG 设置</string>
+  <string name="knowledge_detail_recall_test">召回测试</string>
+  <string name="knowledge_detail_rebuild">重建索引</string>
+  <string name="knowledge_detail_cancel_index">取消</string>
+  <string name="knowledge_detail_empty_title">还没有条目</string>
+  <string name="knowledge_detail_empty_desc">添加文件、笔记或链接即可建立索引。</string>
+  <string name="knowledge_detail_dir_empty">该目录为空</string>
+  <string name="knowledge_detail_index_running_short">索引中</string>
+  <string name="knowledge_detail_index_running">%1$s · %2$d/%3$d</string>
+  <string name="knowledge_detail_index_phase_prepare">准备中</string>
+  <string name="knowledge_detail_index_phase_parse">解析中</string>
+  <string name="knowledge_detail_index_phase_chunk">分段中</string>
+  <string name="knowledge_detail_index_phase_embed">向量化中</string>
+  <string name="knowledge_detail_index_phase_commit">收尾中</string>
+  <string name="knowledge_detail_index_failed_title">上次索引失败</string>
+  <string name="knowledge_detail_index_failed_no_reason">没有记录失败原因。</string>
+  <string name="knowledge_item_chunks">%1$d 个分块</string>
+  <string name="knowledge_item_open_note">打开笔记</string>
+  <string name="knowledge_item_open_link">打开链接</string>
+  <string name="knowledge_item_delete">删除</string>
+  <string name="knowledge_item_retry">重试</string>
+  <string name="knowledge_item_selected">已选 %1$d 项</string>
+  <string name="knowledge_batch_delete">删除 %1$d 项</string>
+  <string name="knowledge_batch_clear">取消选择</string>
+  <string name="knowledge_batch_delete_done">已删除 %1$d 个条目</string>
+  <string name="knowledge_item_size_unknown">大小未知</string>
+
+  <!-- 添加条目 -->
+  <string name="knowledge_add_title">添加到知识库</string>
+  <string name="knowledge_add_tab_file">文件</string>
+  <string name="knowledge_add_tab_note">笔记</string>
+  <string name="knowledge_add_tab_link">链接</string>
+  <string name="knowledge_add_tab_directory">目录</string>
+  <string name="knowledge_add_file_pick">选择文件</string>
+  <string name="knowledge_add_file_hint">支持：%1$s</string>
+  <string name="knowledge_add_file_unsupported">不支持的格式：%1$s</string>
+  <string name="knowledge_add_file_legacy">不支持旧版 Office 格式，请先用 Craft 转换。</string>
+  <string name="knowledge_add_file_too_large">%1$s 超过 %2$d MB 上限</string>
+  <string name="knowledge_add_file_added">已添加 %1$d 个文件，正在后台索引</string>
+  <string name="knowledge_add_file_none">没有选中受支持的文件</string>
+  <string name="knowledge_add_note_body">正文（Markdown）</string>
+  <string name="knowledge_add_note_empty_body">笔记正文不能为空</string>
+  <string name="knowledge_add_link_url">链接地址</string>
+  <string name="knowledge_add_link_title">标题（可选）</string>
+  <string name="knowledge_add_link_invalid">请输入有效的 http(s) 链接</string>
+  <string name="knowledge_add_link_fetching">正在抓取页面内容…</string>
+  <string name="knowledge_add_link_failed">抓取页面失败：%1$s</string>
+  <string name="knowledge_add_link_saved">链接已添加，正在后台索引</string>
+  <string name="knowledge_add_directory_name">目录名称</string>
+  <string name="knowledge_add_directory_hint">目录只用于归组条目，不参与索引。</string>
+  <string name="knowledge_add_submit">添加</string>
+
+  <!-- RAG 配置 -->
+  <string name="knowledge_rag_title">RAG 设置</string>
+  <string name="knowledge_rag_section_file">文件处理</string>
+  <string name="knowledge_rag_section_embedding">嵌入</string>
+  <string name="knowledge_rag_section_retrieval">检索</string>
+  <string name="knowledge_rag_section_chunking">高级分段</string>
+  <string name="knowledge_rag_embedding_model">嵌入模型</string>
+  <string name="knowledge_rag_embedding_auto">已自动选择：%1$s</string>
+  <string name="knowledge_rag_embedding_none">未配置嵌入模型，暂时无法检索。</string>
+  <string name="knowledge_rag_dimensions">维度：%1$d</string>
+  <string name="knowledge_rag_top_k">Top K</string>
+  <string name="knowledge_rag_threshold">分数阈值</string>
+  <string name="knowledge_rag_hybrid">混合检索</string>
+  <string name="knowledge_rag_hybrid_p2">P2 开放</string>
+  <string name="knowledge_rag_chunk_size">分块大小</string>
+  <string name="knowledge_rag_chunk_overlap">分块重叠</string>
+  <string name="knowledge_rag_chunk_strategy">分段策略</string>
+  <string name="knowledge_rag_strategy_structured">智能分段</string>
+  <string name="knowledge_rag_strategy_delimiter">按分隔符</string>
+  <string name="knowledge_rag_separator">分隔符</string>
+  <string name="knowledge_rag_overlap_invalid">重叠必须小于分块大小</string>
+  <string name="knowledge_rag_size_invalid">分块大小需在 %1$d–%2$d 之间</string>
+  <string name="knowledge_rag_topk_invalid">Top K 需在 %1$d–%2$d 之间</string>
+  <string name="knowledge_rag_threshold_invalid">阈值需在 0–1 之间</string>
+  <string name="knowledge_rag_rebuild_title">重建索引</string>
+  <string name="knowledge_rag_rebuild_message">更换嵌入模型会重算 %1$d 个条目，继续？</string>
+  <string name="knowledge_rag_rebuild_confirm">重建</string>
+  <string name="knowledge_rag_saved">RAG 设置已保存</string>
+  <string name="knowledge_rag_rebuild_started">正在后台重建索引</string>
+  <string name="knowledge_rag_save_blocked">请先修正标红的字段</string>
+
+  <!-- 召回测试 -->
+  <string name="knowledge_recall_title">召回测试</string>
+  <string name="knowledge_recall_query_hint">问点什么…</string>
+  <string name="knowledge_recall_run">测试</string>
+  <string name="knowledge_recall_empty_query">请输入查询内容</string>
+  <string name="knowledge_recall_no_hits">阈值以上没有命中</string>
+  <string name="knowledge_recall_no_model">该知识库未配置嵌入模型</string>
+  <string name="knowledge_recall_failed">召回失败：%1$s</string>
+  <string name="knowledge_recall_history">最近查询</string>
+  <string name="knowledge_recall_params">TopK %1$d · 阈值 %2$s · %3$s</string>
+  <string name="knowledge_recall_pure_vector">纯向量</string>
+  <string name="knowledge_recall_score_cosine">cosine</string>
+  <string name="knowledge_recall_score_rrf">rrf</string>
+  <string name="knowledge_recall_heading">小节：%1$s</string>
+  <string name="knowledge_recall_chunk">#%1$d</string>
+  <string name="knowledge_recall_clear_history">清空历史</string>
+
+  <!-- 笔记编辑器 -->
+  <string name="knowledge_note_new_title">新建笔记</string>
+  <string name="knowledge_note_edit_title">编辑笔记</string>
+  <string name="knowledge_note_body_label">Markdown</string>
+  <string name="knowledge_note_preview">预览</string>
+  <string name="knowledge_note_saved">已保存</string>
+  <string name="knowledge_note_save_failed">保存失败：%1$s</string>
+  <string name="knowledge_note_too_long">笔记超过 %1$d 字符上限</string>
+  <string name="knowledge_note_discard_title">放弃修改？</string>
+  <string name="knowledge_note_discard_confirm">放弃</string>
+  <string name="knowledge_note_preview_empty">还没有可预览的内容</string>
+  <string name="knowledge_note_md_bold">粗体</string>
+  <string name="knowledge_note_md_italic">斜体</string>
+  <string name="knowledge_note_md_strikethrough">删除线</string>
+  <string name="knowledge_note_md_code">行内代码</string>
+  <string name="knowledge_note_md_code_block">代码块</string>
+  <string name="knowledge_note_md_heading">标题</string>
+  <string name="knowledge_note_md_bullet_list">无序列表</string>
+  <string name="knowledge_note_md_numbered_list">有序列表</string>
+  <string name="knowledge_note_md_quote">引用</string>
+  <string name="knowledge_note_md_link">链接</string>
+  <string name="knowledge_note_md_divider">分隔线</string>
+  <string name="knowledge_note_md_preview_toggle">切换预览</string>
+  <string name="knowledge_note_body_placeholder">在此输入笔记内容…</string>
+  <string name="knowledge_note_md_underline">下划线</string>
+  <string name="knowledge_note_md_text_style">文字样式</string>
+  <string name="knowledge_note_md_text_style_body">正文</string>
+  <string name="knowledge_note_md_h1">标题 1</string>
+  <string name="knowledge_note_md_h2">标题 2</string>
+  <string name="knowledge_note_md_h3">标题 3</string>
+  <string name="knowledge_note_md_checkbox">勾选框</string>
+  <string name="knowledge_note_md_math">行内公式</string>
+  <string name="knowledge_note_md_table">表格</string>
+  <string name="knowledge_note_md_grid">网格</string>
+  <string name="knowledge_note_md_table_column">列</string>
+  <string name="knowledge_note_md_undo">撤销</string>
+  <string name="knowledge_note_md_redo">重做</string>
+  <string name="knowledge_add_note_hint">笔记按 Markdown 入库并参与索引，无需上传文件</string>
+
+  <!-- 角色绑定（工具页 ↔ 知识库页共用） -->
+  <string name="knowledge_binding_tool_title">绑定知识库</string>
+  <string name="knowledge_binding_tool_desc">勾选后该角色才能检索这些库；不勾选时它看不到任何知识库内容</string>
+  <string name="knowledge_binding_assistant_title">绑定角色</string>
+  <string name="knowledge_binding_assistant_desc">勾选可以调用该知识库的角色</string>
+  <string name="knowledge_binding_assistant_none_warning">未绑定角色：该知识库不会被任何角色调用。勾选至少一个角色后，它的内容才能被检索。</string>
+  <string name="knowledge_binding_loading">读取中…</string>
+  <string name="knowledge_binding_no_libraries">还没有知识库。先到知识库页新建一个。</string>
+  <string name="knowledge_binding_no_assistants">还没有角色。先到角色页新建一个。</string>
+  <string name="knowledge_binding_base_summary">%1$d 个条目 · 第 %2$d 代索引</string>
+  <string name="knowledge_binding_done">完成</string>
+  <string name="knowledge_detail_bind_assistants">绑定角色</string>
+  <string name="knowledge_detail_bound_assistants">已绑定 %1$d 个角色</string>
+  <string name="knowledge_detail_bound_assistants_none">未绑定角色，不会被任何角色调用</string>
+  <string name="knowledge_list_bound_none">未绑定角色</string>
+  <string name="knowledge_list_bound_assistants">角色：%1$s</string>
+</resources>
