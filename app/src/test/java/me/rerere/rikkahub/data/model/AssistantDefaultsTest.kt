@@ -20,6 +20,7 @@ class AssistantDefaultsTest {
         assertTrue(LocalToolOption.TimeInfo in assistant.localTools)
         assertTrue(LocalToolOption.RpGrep in assistant.localTools)
         assertTrue(LocalToolOption.RpRandom in assistant.localTools)
+        assertFalse(LocalToolOption.RpEnhanced in assistant.localTools)
         assertTrue(assistant.modeInjectionIds.containsAll(LuzzyRpPresets.allIds))
         assertTrue(LuzzyExtraPresets.luzzyId in assistant.modeInjectionIds)
         assertTrue(assistant.quickMessageIds.isEmpty())
@@ -28,6 +29,17 @@ class AssistantDefaultsTest {
         assertEquals(1, assistant.luzzyPresetVersion)
         assertTrue(assistant.enableWebSearch)
         assertFalse(assistant.useGlobalMemory)
+    }
+
+    @Test
+    fun refreshingExistingCardKeepsManualRpEnhancedChoice() {
+        val enabled = Assistant(localTools = listOf(LocalToolOption.RpEnhanced))
+            .withRpCardDefaults(clearUserFeatures = false)
+        assertTrue(LocalToolOption.RpEnhanced in enabled.localTools)
+
+        val disabled = Assistant(localTools = listOf(LocalToolOption.TimeInfo))
+            .withRpCardDefaults(clearUserFeatures = false)
+        assertFalse(LocalToolOption.RpEnhanced in disabled.localTools)
     }
 
     @Test

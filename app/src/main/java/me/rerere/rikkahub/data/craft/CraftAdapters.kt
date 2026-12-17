@@ -335,7 +335,10 @@ internal fun validateCraftPath(app: CraftApp, kind: String, path: String): Strin
     if (formats.isEmpty()) return path
     val extension = path.substringAfterLast('.', "").lowercase()
     require(extension.isNotEmpty() && extension in formats.map { it.lowercase() }) {
-        "$kind 扩展名 .$extension 不受 ${app.name} 支持; 可用 formats${if (kind == "open") "Read" else "Write"}: ${formats.joinToString(", ")}"
+        val hint = if (app.id == CraftApps.WORDCRAFT && extension == "doc" && kind != "open") {
+            "；WordCraft 不支持保存旧版 .doc，请改用 .docx"
+        } else ""
+        "$kind 扩展名 .$extension 不受 ${app.name} 支持; 可用 formats${if (kind == "open") "Read" else "Write"}: ${formats.joinToString(", ")}$hint"
     }
     return path
 }

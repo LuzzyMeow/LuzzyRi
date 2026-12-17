@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -158,7 +157,6 @@ class KnowledgeIndexWorker(
             )
             val request = OneTimeWorkRequestBuilder<KnowledgeIndexWorker>()
                 .setInputData(inputData)
-                .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
                 .build()
             return WorkManager.getInstance(context).enqueueUniqueWork(
@@ -239,10 +237,16 @@ class KnowledgeIndexWorker(
             Logging.log(TAG, "知识库 $baseId 不存在，放弃索引")
             return Result.success()
         }
-        if (targetItemId != null) {
-            val target = deps.repository.getItem(targetItemId)
+        var effectiveTargetItemId = targetItemId
+        if (effectiveTargetItemId != null) {
+            val target = deps.repository.getItem(effectiveTargetItemId)
             if (target?.baseId != baseId || !KnowledgeIndexPlanner.isCandidate(target)) {
                 return Result.success()
+            }
+            // An item-only index needs an already committed generation to attach to. On a new
+            // library (or a library with no vectors yet) promote to a full library index.
+            if (base.generation <= 0 || base.dimensions <= 0) {
+                effectiveTargetItemId = null
             }
         }
 
@@ -268,17 +272,38 @@ class KnowledgeIndexWorker(
 
         // ---- 2. 嵌入模型与维度（§6.2） ----
         val requestedModelId = inputData.getString(INPUT_MODEL_ID)
-        val resolved = (if (requestedModelId == null) deps.resolver.resolveForBase(base)
-            else deps.resolver.findEmbeddingModel(requestedModelId, inputData.getString(INPUT_PROVIDER_ID))) ?: return abort(
+        val resolution = if (requestedModelId == null) {
+            deps.resolver.resolveForBaseDetailed(base)
+        } else {
+            val found = deps.resolver.findEmbeddingModel(requestedModelId, inputData.getString(INPUT_PROVIDER_ID))
+            val available = deps.resolver.availableEmbeddingModels()
+            EmbeddingModelResolution(
+                resolved = found,
+                configuredModelId = requestedModelId,
+                configuredModelValid = found != null,
+                usedFallback = false,
+                message = if (found == null) {
+                    "指定嵌入模型 $requestedModelId 不存在或不可用。Available models: " +
+                        available.joinToString("; ") { "${it.modelId} (${it.label()})" }.ifBlank { "none" }
+                } else null,
+                available = available,
+            )
+        }
+        val resolved = resolution.resolved ?: return abort(
             deps, base, run,
-            message = "未配置可用的嵌入模型，无法建立索引",
+            message = resolution.message ?: "未配置可用的嵌入模型，无法建立索引",
         )
+        if ((resolution.usedFallback || !resolution.configuredModelValid) && base.dimensions > 0) {
+            // Vector spaces differ between embedding models; an item-only rebuild after a model
+            // change/fallback must upgrade to a full library rebuild.
+            effectiveTargetItemId = null
+        }
         val sameBinding = base.embeddingModelId == resolved.modelId &&
             (base.embeddingProviderId == null || base.embeddingProviderId == resolved.providerId)
-        if (!sameBinding && targetItemId != null && base.dimensions > 0) {
-            return abort(deps, base, run, "更换嵌入模型需要重建整库索引")
+        if (!sameBinding && base.dimensions > 0) {
+            effectiveTargetItemId = null
         }
-        val dimensions = if (targetItemId != null && sameBinding && base.dimensions > 0) base.dimensions else {
+        val dimensions = if (effectiveTargetItemId != null && sameBinding && base.dimensions > 0) base.dimensions else {
             deps.resolver.probeDimensions(resolved) ?: return abort(
                 deps, base, run,
                 message = "探测嵌入维度失败，无法建立索引",
@@ -309,7 +334,7 @@ class KnowledgeIndexWorker(
                 KnowledgeItemEntity.STATUS_EMBEDDING,
             ),
         ).let { candidates ->
-            if (targetItemId == null) candidates else candidates.filter { it.id == targetItemId }
+            if (effectiveTargetItemId == null) candidates else candidates.filter { it.id == effectiveTargetItemId }
         }
         val plan = KnowledgeIndexPlanner.plan(candidates, targetGeneration = run.generation)
         var current = run.copy(
@@ -339,7 +364,10 @@ class KnowledgeIndexWorker(
 
                 is KnowledgeItemIndexer.Outcome.Failed -> {
                     current = current.copy(failedItems = current.failedItems + 1)
-                    return abort(deps, indexingBase, current, "条目索引失败：${item.title}（${outcome.code.userMessage()}）")
+                    // Per-item parse/OCR/embedding failures are recorded on the item. Keep going so
+                    // one unsupported file does not block the rest of the library; if every item
+                    // fails we abort below to preserve any previously committed index.
+                    Logging.log(TAG, "条目 ${item.id}（${item.title}）索引失败：${outcome.code.code}")
                 }
 
                 is KnowledgeItemIndexer.Outcome.Retryable -> {
@@ -364,13 +392,27 @@ class KnowledgeIndexWorker(
             return Result.retry()
         }
 
+        if (current.doneItems == 0 && current.failedItems > 0) {
+            return abort(
+                deps, indexingBase, current,
+                "全部 ${current.failedItems} 个条目索引失败，请查看条目错误并修复后重试",
+            )
+        }
+
         // ---- 6. 提交代次（§8.3：单事务切换，旧代次此时才删） ----
         return runCatching {
             current = current.copy(phase = KnowledgeIndexRunEntity.PHASE_COMMIT)
             deps.repository.upsertIndexRun(current)
+            val failureSummary = if (current.failedItems > 0) {
+                "${current.failedItems} 个条目索引失败，可在条目列表查看原因并重试"
+            } else null
             deps.repository.finishIndex(
-                current.copy(currentItemId = null, finishedAt = System.currentTimeMillis()),
-                targetItemId, resolved.modelId, resolved.providerId, dimensions,
+                current.copy(
+                    currentItemId = null,
+                    finishedAt = System.currentTimeMillis(),
+                    errorMessage = failureSummary,
+                ),
+                effectiveTargetItemId, resolved.modelId, resolved.providerId, dimensions,
             )
             errorAttempts.remove(current.id)
             Result.success()
@@ -497,6 +539,7 @@ internal class KnowledgeItemIndexer(
     private val repository: KnowledgeRepository,
     private val parser: KnowledgeParser,
     private val localPdfOcr: LocalPdfOcr = LocalPdfOcr(),
+    private val localImageOcr: LocalImageOcr = LocalImageOcr(),
     private val chunker: KnowledgeChunker,
     private val embedder: KnowledgeEmbedder,
     private val mediaEmbedder: KnowledgeMediaEmbedder? = null,
@@ -537,8 +580,16 @@ internal class KnowledgeItemIndexer(
         if (google != null && mime != null) {
             return indexMedia(base, item, generation, resolved, google, mime, expectedDimensions)
         }
-        val read = if (imageMime != null) {
-            TextRead.Failure(KnowledgeErrorCode.UNSUPPORTED_FORMAT, "图片索引需要 Gemini Developer API 的 gemini-embedding-2")
+        val read: TextRead = if (imageMime != null) {
+            val relativePath = item.relativePath
+            if (relativePath == null) {
+                markFailed(item, KnowledgeErrorCode.PARSE_FAILED, "条目缺少 relative_path")
+                return Outcome.Failed(KnowledgeErrorCode.PARSE_FAILED)
+            }
+            when (val ocr = localImageOcr.recognize(repository.resolve(relativePath))) {
+                is KnowledgeParseResult.Success -> TextRead.Ok(ocr.text)
+                is KnowledgeParseResult.Failure -> TextRead.Failure(ocr.code, ocr.message)
+            }
         } else {
             readItemText(item)
         }

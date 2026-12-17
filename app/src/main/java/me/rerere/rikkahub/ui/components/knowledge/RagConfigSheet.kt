@@ -63,6 +63,7 @@ fun RagConfigSheet(baseId: String, onDismiss: () -> Unit, onSaved: (String) -> U
     var selectedModelId by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var warningText by remember { mutableStateOf<String?>(null) }
     var showRebuildConfirm by remember { mutableStateOf(false) }
 
     val selectedUuid = selectedModelId?.let { runCatching { kotlin.uuid.Uuid.parse(it) }.getOrNull() }
@@ -81,7 +82,30 @@ fun RagConfigSheet(baseId: String, onDismiss: () -> Unit, onSaved: (String) -> U
     LaunchedEffect(baseId) {
         repository.getBase(baseId)?.let { loaded ->
             base = loaded
-            selectedModelId = loaded.embeddingModelId
+            val configuredId = loaded.embeddingModelId
+            val configured = configuredId?.let {
+                runCatching { resolver.findEmbeddingModel(it, loaded.embeddingProviderId) }.getOrNull()
+            }
+            if (configuredId != null && configured == null) {
+                val available = runCatching { resolver.availableEmbeddingModels() }.getOrDefault(emptyList())
+                val fallback = available.firstOrNull { it.supportsMedia } ?: available.firstOrNull()
+                selectedModelId = fallback?.modelId
+                warningText = if (fallback == null) {
+                    "原绑定嵌入模型 $configuredId 已失效，且当前没有可用的嵌入模型，请先在供应商中添加 EMBEDDING 模型"
+                } else {
+                    "原绑定嵌入模型 $configuredId 已失效，已自动预选 ${fallback.label()}；保存后将重建索引"
+                }
+            } else if (configuredId == null) {
+                val available = runCatching { resolver.availableEmbeddingModels() }.getOrDefault(emptyList())
+                val fallback = available.firstOrNull { it.supportsMedia } ?: available.firstOrNull()
+                selectedModelId = fallback?.modelId
+                warningText = fallback?.let {
+                    "尚未绑定嵌入模型，已自动预选 ${it.label()}（可直接保存或切换为其它模型）"
+                } ?: "当前没有可用的嵌入模型，请先在供应商中添加 EMBEDDING 模型"
+            } else {
+                selectedModelId = configuredId
+                warningText = null
+            }
         }
     }
 
@@ -155,6 +179,9 @@ fun RagConfigSheet(baseId: String, onDismiss: () -> Unit, onSaved: (String) -> U
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                warningText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                }
                 errorText?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
@@ -174,6 +201,7 @@ fun RagConfigSheet(baseId: String, onDismiss: () -> Unit, onSaved: (String) -> U
 
     ModelListSheet(embeddingState) { model ->
         selectedModelId = model.id.toString()
+        warningText = null
         embeddingState.close()
     }
 

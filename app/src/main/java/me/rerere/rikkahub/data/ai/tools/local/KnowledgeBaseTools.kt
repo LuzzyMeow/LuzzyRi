@@ -12,6 +12,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeNoteEntity
+import me.rerere.rikkahub.data.knowledge.KnowledgeRecallDiagnosis
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallHit
 
 /** 知识库工具名称，供注册和 UI 共用。 */
@@ -24,8 +25,16 @@ object KnowledgeToolNames {
     const val EDIT_NOTE = "kb_note_edit"
     const val DELETE_ITEM = "kb_item_delete"
     const val REBUILD = "kb_rebuild"
+    const val IMPORT_FILE = "kb_import_file"
+    const val JOB_STATUS = "kb_job_status"
+    const val ITEM_CHUNKS = "kb_item_chunks"
+    const val RETRY = "kb_retry"
+    const val LIBRARY_MANAGE = "kb_library_manage"
 
-    val ALL = setOf(SEARCH, RECALL_TEST, READ, LIST, ADD_NOTE, EDIT_NOTE, DELETE_ITEM, REBUILD)
+    val ALL = setOf(
+        SEARCH, RECALL_TEST, READ, LIST, ADD_NOTE, EDIT_NOTE, DELETE_ITEM, REBUILD,
+        IMPORT_FILE, JOB_STATUS, ITEM_CHUNKS, RETRY, LIBRARY_MANAGE,
+    )
 }
 
 /** 单次 `kb_search` 最多返回多少条命中；`topK` 参数再大也压到这个上限。 */
@@ -71,6 +80,46 @@ interface KnowledgeBaseScope {
     suspend fun rebuildLibrary(base: KnowledgeBaseEntity): Unit = error("Knowledge indexing is unavailable")
 
     suspend fun rebuildItem(base: KnowledgeBaseEntity, itemId: String): Unit = error("Knowledge indexing is unavailable")
+
+    suspend fun importFile(
+        base: KnowledgeBaseEntity,
+        path: String,
+        title: String?,
+        parentId: String?,
+    ): KnowledgeImportOutcome = error("Knowledge file import is unavailable")
+
+    suspend fun jobStatus(base: KnowledgeBaseEntity, includeItems: Boolean): KnowledgeJobStatus =
+        error("Knowledge job status is unavailable")
+
+    suspend fun itemChunks(
+        base: KnowledgeBaseEntity,
+        item: KnowledgeItemEntity,
+        offset: Int,
+        limit: Int,
+        includeText: Boolean,
+        previewChars: Int,
+    ): KnowledgeItemChunksView = error("Knowledge chunk inspection is unavailable")
+
+    suspend fun retry(
+        base: KnowledgeBaseEntity,
+        itemIds: List<String>?,
+    ): List<String> = error("Knowledge retry is unavailable")
+
+    suspend fun manageLibrary(
+        action: String,
+        baseId: String?,
+        name: String?,
+        groupId: String?,
+        bindSelf: Boolean,
+    ): KnowledgeLibraryManageResult = error("Knowledge library management is unavailable")
+
+    suspend fun deleteItems(base: KnowledgeBaseEntity, itemIds: List<String>): List<String> =
+        itemIds.map { itemId ->
+            deleteItem(base, itemId)
+            itemId
+        }
+
+    suspend fun diagnose(baseId: String): KnowledgeRecallDiagnosis? = null
 }
 
 /**
@@ -87,6 +136,11 @@ internal fun buildKnowledgeBaseTools(scope: KnowledgeBaseScope): List<Tool> = li
     buildKbEditNoteTool(scope),
     buildKbDeleteItemTool(scope),
     buildKbRebuildTool(scope),
+    buildKbImportFileTool(scope),
+    buildKbJobStatusTool(scope),
+    buildKbItemChunksTool(scope),
+    buildKbRetryTool(scope),
+    buildKbLibraryManageTool(scope),
 )
 
 private fun buildKbSearchTool(scope: KnowledgeBaseScope): Tool = Tool(
@@ -175,6 +229,7 @@ private fun buildKbSearchTool(scope: KnowledgeBaseScope): Tool = Tool(
         val real = merged.filter { it.second.scoreKind != "error" }
             .sortedWith(compareByDescending<Pair<KnowledgeBaseEntity, KnowledgeRecallHit>> { it.second.score })
             .take(topK)
+        val diagnostics = if (real.isEmpty()) collectDiagnostics(scope, targets) else emptyList()
 
         toolOutput {
             put("libraries_searched", buildJsonArray { targets.forEach { add(JsonPrimitive(it.name)) } })
@@ -195,8 +250,10 @@ private fun buildKbSearchTool(scope: KnowledgeBaseScope): Tool = Tool(
                     add(buildJsonObject {
                         put("base_id", base.id)
                         put("library", base.name)
+                        put("chunk_id", hit.chunkId)
                         put("item_id", hit.itemId)
                         put("title", hit.itemTitle)
+                        put("source_file", hit.itemTitle)
                         put("ordinal", hit.ordinal)
                         hit.heading?.takeIf { it.isNotBlank() }?.let { put("heading", it) }
                         put("score", hit.score)
@@ -211,6 +268,13 @@ private fun buildKbSearchTool(scope: KnowledgeBaseScope): Tool = Tool(
                             put("library", base.name)
                             put("reason", hit.text.removePrefix("error: "))
                         })
+                    }
+                })
+            }
+            if (diagnostics.isNotEmpty()) {
+                put("diagnostics", buildJsonArray {
+                    diagnostics.forEach { (base, diagnosis) ->
+                        add(diagnoseJson(base, diagnosis))
                     }
                 })
             }
@@ -257,6 +321,7 @@ private fun buildKbRecallTestTool(scope: KnowledgeBaseScope): Tool = Tool(
             val threshold = base.threshold.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
             hit.score >= threshold
         }.sortedByDescending { it.second.score }.take(maxHits)
+        val diagnostics = if (ranked.isEmpty()) collectDiagnostics(scope, targets) else emptyList()
         toolOutput {
             put("libraries_tested", buildJsonArray { targets.forEach { add(JsonPrimitive(it.name)) } })
             put("hits", buildJsonArray {
@@ -264,9 +329,12 @@ private fun buildKbRecallTestTool(scope: KnowledgeBaseScope): Tool = Tool(
                     add(buildJsonObject {
                         put("base_id", base.id)
                         put("library", base.name)
+                        put("chunk_id", hit.chunkId)
                         put("item_id", hit.itemId)
                         put("title", hit.itemTitle)
+                        put("source_file", hit.itemTitle)
                         put("ordinal", hit.ordinal)
+                        hit.heading?.takeIf { it.isNotBlank() }?.let { put("heading", it) }
                         put("score", hit.score)
                         put("text", hit.text)
                     })
@@ -280,6 +348,13 @@ private fun buildKbRecallTestTool(scope: KnowledgeBaseScope): Tool = Tool(
                             put("library", library)
                             put("reason", reason)
                         })
+                    }
+                })
+            }
+            if (diagnostics.isNotEmpty()) {
+                put("diagnostics", buildJsonArray {
+                    diagnostics.forEach { (base, diagnosis) ->
+                        add(diagnoseJson(base, diagnosis))
                     }
                 })
             }
@@ -350,10 +425,14 @@ private fun buildKbReadTool(scope: KnowledgeBaseScope): Tool = Tool(
                 put("library", base.name)
                 put("title", item.title)
                 put("type", item.type)
+                put("status", item.status)
+                put("chunk_count", 0)
+                item.errorMessage?.takeIf { it.isNotBlank() }?.let { put("error", it) }
                 put(
                     "message",
                     "This item has no indexed text in the current index generation. " +
-                        "The user may need to rebuild the library index."
+                        "Use kb_job_status / kb_item_chunks to inspect the failure or parser preview, " +
+                        "or rebuild the library index with kb_rebuild / kb_retry."
                 )
             }
         }
@@ -417,6 +496,10 @@ private fun buildKbListTool(scope: KnowledgeBaseScope): Tool = Tool(
                             put("name", base.name)
                             put("item_count", base.itemCount)
                             put("indexed", base.dimensions > 0 && base.generation > 0)
+                            put("status", base.status)
+                            put("generation", base.generation)
+                            put("dimensions", base.dimensions)
+                            base.embeddingModelId?.let { put("embedding_model_id", it) }
                         })
                     }
                 })
@@ -442,6 +525,12 @@ private fun buildKbListTool(scope: KnowledgeBaseScope): Tool = Tool(
                         put("type", item.type)
                         put("status", item.status)
                         put("chunk_count", item.chunkCount)
+                        item.mime?.takeIf { it.isNotBlank() }?.let { put("mime", it) }
+                        put("size_bytes", item.sizeBytes)
+                        item.sourceUri?.takeIf { it.isNotBlank() }?.let { put("source", it) }
+                        item.relativePath?.takeIf { it.isNotBlank() }?.let { put("relative_path", it) }
+                        item.parentId?.let { put("parent_id", it) }
+                        put("updated_at", item.updatedAt)
                         item.errorMessage?.takeIf { it.isNotBlank() }?.let { put("error", it) }
                     })
                 }
@@ -516,12 +605,16 @@ private fun buildKbEditNoteTool(scope: KnowledgeBaseScope): Tool = Tool(
 
 private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
     name = KnowledgeToolNames.REBUILD,
-    description = "Queue vector embedding and index rebuild for a bound library. Pass item_id to embed only that item.",
+    description = "Queue vector embedding and index rebuild for a bound library. Pass item_id/item_ids to re-embed specific items (the worker upgrades to a full rebuild when the embedding model changed or no committed generation exists).",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("base_id", buildJsonObject { put("type", "string") })
                 put("item_id", buildJsonObject { put("type", "string") })
+                put("item_ids", buildJsonObject {
+                    put("type", "array")
+                    put("items", buildJsonObject { put("type", "string") })
+                })
             },
             required = listOf("base_id"),
         )
@@ -531,13 +624,22 @@ private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
         val baseId = (obj["base_id"] as? JsonPrimitive)?.contentOrNull
         val base = findBoundBase(scope, baseId) ?: return@Tool errorOutput("The requested library is not bound to this character.")
         val itemId = (obj["item_id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        val itemIds = (obj["item_ids"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() } }
+            .orEmpty()
+            .distinct()
         runCatching {
-            if (itemId == null) scope.rebuildLibrary(base) else scope.rebuildItem(base, itemId)
+            when {
+                itemId != null -> scope.rebuildItem(base, itemId)
+                itemIds.isNotEmpty() -> itemIds.forEach { scope.rebuildItem(base, it) }
+                else -> scope.rebuildLibrary(base)
+            }
         }.fold(
             onSuccess = {
                 toolOutput {
                     put("base_id", base.id)
                     itemId?.let { put("item_id", it) }
+                    if (itemIds.isNotEmpty()) put("item_ids", buildJsonArray { itemIds.forEach { add(JsonPrimitive(it)) } })
                     put("status", "index_queued")
                 }
             },
@@ -548,15 +650,19 @@ private fun buildKbRebuildTool(scope: KnowledgeBaseScope): Tool = Tool(
 
 private fun buildKbDeleteItemTool(scope: KnowledgeBaseScope): Tool = Tool(
     name = KnowledgeToolNames.DELETE_ITEM,
-    description = "Request user approval to remove one non-directory item and its indexed data from a library bound to this character. A notebook note imported into the library remains in the notebook.",
+    description = "Request user approval to remove one or more non-directory items and their indexed data from a library bound to this character. Pass item_id or item_ids. A notebook note imported into the library remains in the notebook.",
     needsApproval = { true },
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("base_id", buildJsonObject { put("type", "string") })
                 put("item_id", buildJsonObject { put("type", "string") })
+                put("item_ids", buildJsonObject {
+                    put("type", "array")
+                    put("items", buildJsonObject { put("type", "string") })
+                })
             },
-            required = listOf("base_id", "item_id"),
+            required = listOf("base_id"),
         )
     },
     execute = { args ->
@@ -565,12 +671,26 @@ private fun buildKbDeleteItemTool(scope: KnowledgeBaseScope): Tool = Tool(
         val base = findBoundBase(scope, baseId)
             ?: return@Tool errorOutput("The requested library is not bound to this character.")
         val itemId = (obj["item_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        if (itemId.isBlank()) return@Tool errorOutput("item_id is required")
-        runCatching { scope.deleteItem(base, itemId) }.fold(
-            onSuccess = {
+        val itemIds = ((if (itemId.isNotBlank()) listOf(itemId) else emptyList()) +
+            (obj["item_ids"] as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { id -> id.isNotEmpty() } }
+                .orEmpty())
+            .distinct()
+        if (itemIds.isEmpty()) return@Tool errorOutput("item_id or item_ids is required")
+        runCatching {
+            if (itemIds.size == 1) {
+                scope.deleteItem(base, itemIds.first())
+                itemIds
+            } else {
+                scope.deleteItems(base, itemIds)
+            }
+        }.fold(
+            onSuccess = { deleted ->
                 toolOutput {
                     put("base_id", base.id)
-                    put("item_id", itemId)
+                    put("item_id", deleted.firstOrNull() ?: itemIds.first())
+                    put("item_ids", buildJsonArray { deleted.forEach { add(JsonPrimitive(it)) } })
+                    put("deleted_count", deleted.size)
                     put("status", "deleted")
                 }
             },
@@ -579,9 +699,48 @@ private fun buildKbDeleteItemTool(scope: KnowledgeBaseScope): Tool = Tool(
     },
 )
 
-private suspend fun findBoundBase(scope: KnowledgeBaseScope, baseId: String?): KnowledgeBaseEntity? {
+internal suspend fun findBoundBase(scope: KnowledgeBaseScope, baseId: String?): KnowledgeBaseEntity? {
     val id = baseId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     return scope.accessibleBases().firstOrNull { it.id == id }
+}
+
+internal suspend fun collectDiagnostics(
+    scope: KnowledgeBaseScope,
+    targets: List<KnowledgeBaseEntity>,
+): List<Pair<KnowledgeBaseEntity, KnowledgeRecallDiagnosis>> =
+    targets.mapNotNull { base ->
+        val diagnosis = runCatching { scope.diagnose(base.id) }.getOrNull()
+        if (diagnosis != null && !diagnosis.ready && !diagnosis.reason.isNullOrBlank()) base to diagnosis else null
+    }
+
+internal fun diagnoseJson(
+    base: KnowledgeBaseEntity,
+    diagnosis: KnowledgeRecallDiagnosis,
+): kotlinx.serialization.json.JsonObject = buildJsonObject {
+    put("base_id", base.id)
+    put("library", base.name)
+    put("reason", diagnosis.reason.orEmpty())
+    diagnosis.configuredModelId?.let { put("configured_model_id", it) }
+    diagnosis.resolvedModelId?.let { put("resolved_model_id", it) }
+    diagnosis.resolvedModelLabel?.let { put("resolved_model_label", it) }
+    put("configured_model_valid", diagnosis.configuredModelValid)
+    put("used_fallback", diagnosis.usedFallback)
+    put("dimensions", diagnosis.dimensions)
+    put("generation", diagnosis.generation)
+    put("vector_count", diagnosis.vectorCount)
+    if (diagnosis.availableModels.isNotEmpty()) {
+        put("available_models", buildJsonArray {
+            diagnosis.availableModels.forEach { model ->
+                add(buildJsonObject {
+                    put("model_id", model.modelId)
+                    put("provider_id", model.providerId)
+                    put("provider", model.providerName)
+                    put("name", model.modelName)
+                    put("supports_media", model.supportsMedia)
+                })
+            }
+        })
+    }
 }
 
 /** 没有绑定任何库时的统一错误：模型与用户都能看懂，且不会把它误当成「库里没内容」。 */
@@ -590,7 +749,7 @@ internal const val NOT_BOUND_MESSAGE: String =
         "Tell the user to open the character's tool settings, enable the knowledge base tool, " +
         "and bind at least one library."
 
-private fun errorOutput(message: String): List<UIMessagePart> = toolOutput { put("error", message) }
+internal fun errorOutput(message: String): List<UIMessagePart> = toolOutput { put("error", message) }
 
-private fun toolOutput(builder: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): List<UIMessagePart> =
+internal fun toolOutput(builder: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject(builder).toString()))

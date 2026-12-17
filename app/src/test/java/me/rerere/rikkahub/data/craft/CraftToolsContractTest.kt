@@ -1,9 +1,12 @@
 package me.rerere.rikkahub.data.craft
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import me.rerere.rikkahub.data.ai.tools.craft.buildCraftCatalogPrompt
 import me.rerere.rikkahub.data.ai.tools.craft.craftDecisionTable
 import me.rerere.rikkahub.data.ai.tools.craft.readOps
 import me.rerere.rikkahub.data.ai.tools.craft.validateCraftCommands
+import me.rerere.rikkahub.data.ai.tools.craft.validateCraftCommandExtensions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,5 +55,30 @@ class CraftToolsContractTest {
         assertTrue(prompt.contains("<craft_apps>"))
         assertTrue(prompt.toByteArray().size <= 2048)
         assertEquals("", buildCraftCatalogPrompt(emptyList()))
+    }
+
+    @Test
+    fun `command extension validation rejects legacy word doc writes but allows reads`() {
+        val app = testApp(CraftApps.WORDCRAFT, CraftAdapter.Word, CraftScriptMode.JsonObject).copy(
+            formatsRead = listOf("docx", "doc", "md", "txt"),
+            formatsWrite = listOf("docx", "odt", "rtf", "pdf", "md"),
+        )
+        val error = runCatching {
+            validateCraftCommandExtensions(
+                app,
+                listOf(CraftCommandSpec("file.save", buildJsonObject { put("path", "/workspace/out.doc") })),
+            )
+        }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("不支持保存旧版 .doc"))
+        assertTrue(error?.message.orEmpty().contains(".docx"))
+
+        validateCraftCommandExtensions(
+            app,
+            listOf(CraftCommandSpec("file.save", buildJsonObject { put("path", "/workspace/out.docx") })),
+        )
+        validateCraftCommandExtensions(
+            app,
+            listOf(CraftCommandSpec("file.open", buildJsonObject { put("path", "/workspace/input.doc") })),
+        )
     }
 }

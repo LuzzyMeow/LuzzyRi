@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_picker_browse">浏览工作区文件</string>
+    <string name="workspace_picker_browse_summary">共 %1$d 项 · /workspace</string>
+    <string name="workspace_picker_search_hint">搜索当前目录文件名</string>
+    <string name="workspace_picker_filter_all">全部</string>
+    <string name="workspace_picker_filter_documents">文档</string>
+    <string name="workspace_picker_filter_images">图片</string>
+    <string name="workspace_picker_filter_office">表格/演示</string>
+    <string name="workspace_picker_hide_dotfiles">隐藏点文件</string>
+    <string name="workspace_picker_folder">文件夹</string>
+    <string name="workspace_picker_empty">这个目录是空的</string>
+    <string name="workspace_picker_empty_filtered">没有符合筛选条件的文件</string>
+    <string name="workspace_picker_load_failed">读取工作区文件失败：%1$s</string>
+    <string name="workspace_picker_retry">重试</string>
+    <string name="workspace_picker_add_to_chat">添加至对话</string>
+    <string name="workspace_picker_selected_count">已选 %1$d 项</string>
+    <string name="workspace_picker_add_file">添加到输入框</string>
+    <string name="workspace_picker_added">已添加 %1$d 个文件到对话</string>
+    <string name="workspace_picker_add_failed">添加 %1$s 失败：%2$s</string>
+    <string name="workspace_picker_clear_search">清除</string>
+</resources>

@@ -30,6 +30,16 @@ internal interface BilibiliHttp {
         url: String,
         cookie: String = "",
     ): String
+
+    /** Returns the Location of a 3xx response resolved against the request URL, or null. */
+    suspend fun resolveRedirect(url: String): String? = null
+
+    /** Downloads raw bytes (images) with a hard size limit. */
+    suspend fun getBytes(
+        url: String,
+        maxBytes: Long = 8L * 1024 * 1024,
+        cookie: String = "",
+    ): ByteArray = throw UnsupportedOperationException("Bilibili binary download is unavailable")
 }
 
 internal class BilibiliRateLimiter(
@@ -91,6 +101,31 @@ internal class OkHttpBilibiliHttp(
     override suspend fun getText(url: String, cookie: String): String {
         limiter.awaitTurn()
         return fetchText(request(url, emptyMap(), cookie), MAX_SUBTITLE_RESPONSE_BYTES)
+    }
+
+    override suspend fun resolveRedirect(url: String): String? {
+        limiter.awaitTurn()
+        val call = client.newCall(request(url, emptyMap(), ""))
+        val response = call.awaitResponse()
+        return response.use {
+            val location = it.header("Location")?.takeIf { value -> value.isNotBlank() } ?: return@use null
+            it.request.url.resolve(location)?.toString()
+        }
+    }
+
+    override suspend fun getBytes(url: String, maxBytes: Long, cookie: String): ByteArray {
+        val call = client.newCall(request(url, emptyMap(), cookie))
+        val response = call.awaitResponse()
+        return response.use {
+            check(it.isSuccessful) { "B站图片下载失败：HTTP ${it.code}" }
+            val contentLength = it.body.contentLength()
+            check(contentLength <= maxBytes) { "B站图片超过大小上限" }
+            val source = it.body.source()
+            check(!source.request(maxBytes + 1)) { "B站图片超过大小上限" }
+            val bytes = source.readByteArray()
+            check(bytes.size.toLong() <= maxBytes) { "B站图片超过大小上限" }
+            bytes
+        }
     }
 
     private suspend fun fetchText(request: Request, maxBytes: Long): String {

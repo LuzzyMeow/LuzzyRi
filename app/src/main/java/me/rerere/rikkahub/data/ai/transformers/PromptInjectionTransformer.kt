@@ -5,6 +5,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.model.LuzzyExtraPresets
+import me.rerere.rikkahub.data.model.LuzzyPresetRules
+import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.extractContextForMatching
@@ -20,12 +23,31 @@ object PromptInjectionTransformer : InputMessageTransformer {
         ctx: TransformerContext,
         messages: List<UIMessage>,
     ): List<UIMessage> {
+        val modeInjections = if (ctx.rpAnalysisPhase) {
+            modeInjectionsForRpAnalysis(ctx.settings.modeInjections)
+        } else {
+            ctx.settings.modeInjections
+        }
         return transformMessages(
             messages = messages,
             assistant = ctx.assistant,
-            modeInjections = ctx.settings.modeInjections,
+            modeInjections = modeInjections,
             lorebooks = ctx.settings.lorebooks,
         )
+    }
+}
+
+/**
+ * RP 分析阶段需要角色/世界上下文，但不需要写给最终正文的预设。
+ * 破限、RP-Hub、Luzzy 和顶部预注入都会明确要求直接续写正文或把分析保持静默，
+ * 留在分析请求里会把小模型带回正文续写模式；旧 COT 也在这里一并过滤。
+ */
+internal fun modeInjectionsForRpAnalysis(
+    modeInjections: List<PromptInjection.ModeInjection>,
+): List<PromptInjection.ModeInjection> {
+    val rpOutputPresetIds = LuzzyRpPresets.allIds + LuzzyExtraPresets.allIds
+    return modeInjections.filterNot { preset ->
+        preset.id in rpOutputPresetIds || LuzzyPresetRules.isRemoved(preset)
     }
 }
 

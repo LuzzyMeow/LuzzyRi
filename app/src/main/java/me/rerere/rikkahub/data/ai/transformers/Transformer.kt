@@ -14,6 +14,8 @@ class TransformerContext(
     val settings: Settings,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
+    /** RP 分析阶段只保留角色设定和上下文，不注入正文输出预设或工作区工具说明。 */
+    val rpAnalysisPhase: Boolean = false,
 )
 
 interface MessageTransformer {
@@ -66,6 +68,7 @@ suspend fun List<UIMessage>.transforms(
     settings: Settings,
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     workspaceCwd: String? = null,
+    rpAnalysisPhase: Boolean = false,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
@@ -74,6 +77,7 @@ suspend fun List<UIMessage>.transforms(
         settings = settings,
         processingStatus = processingStatus,
         workspaceCwd = workspaceCwd,
+        rpAnalysisPhase = rpAnalysisPhase,
     )
     return transformers.fold(this) { acc, transformer ->
         transformer.transform(ctx, acc)

@@ -114,7 +114,8 @@ fun Assistant.synchronizeTimeInfoSettings(): Assistant =
 fun Assistant.withRpCardDefaults(clearUserFeatures: Boolean = true): Assistant {
     if (memoryMode != AssistantMemoryMode.RP) return copy(useGlobalMemory = false)
     return copy(
-        localTools = (localTools + LocalToolOption.RpGrep + LocalToolOption.RpRandom + LocalToolOption.RpEnhanced).distinct(),
+        // RP 增强默认关闭：恢复已有角色时保留用户已经开启的状态。
+        localTools = (localTools + LocalToolOption.RpGrep + LocalToolOption.RpRandom).distinct(),
         rpToolsDefaultVersion = rpToolsDefaultVersion.coerceAtLeast(1),
         modeInjectionIds = modeInjectionIds + LuzzyRpPresets.allIds + LuzzyExtraPresets.allIds,
         luzzyPresetVersion = luzzyPresetVersion.coerceAtLeast(1),

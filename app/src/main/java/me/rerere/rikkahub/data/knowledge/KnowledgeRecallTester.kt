@@ -22,6 +22,24 @@ data class KnowledgeRecallHit(
     val scoreKind: String,
 )
 
+/** Read-only diagnostics for a library's recall readiness. */
+data class KnowledgeRecallDiagnosis(
+    val baseExists: Boolean,
+    val baseName: String? = null,
+    val configuredModelId: String? = null,
+    val resolvedModelId: String? = null,
+    val resolvedModelLabel: String? = null,
+    val configuredModelValid: Boolean = false,
+    val usedFallback: Boolean = false,
+    val dimensions: Int = 0,
+    val generation: Int = 0,
+    val vectorCount: Int = 0,
+    val availableModels: List<AvailableEmbeddingModel> = emptyList(),
+    val reason: String? = null,
+) {
+    val ready: Boolean get() = baseExists && reason == null
+}
+
 /**
  * 知识库召回测试（P1 纯向量内存余弦，§6.3 / §6.5）。
  *
@@ -46,6 +64,48 @@ class KnowledgeRecallTester(
 
         /** P1 只有纯向量余弦，量纲固定。 */
         const val SCORE_KIND_COSINE = "cosine"
+    }
+
+    /**
+     * Explain why recall may fail without touching the network. Used by the recall sheet and by
+     * `kb_search` / `kb_recall_test` diagnostics.
+     */
+    suspend fun diagnose(baseId: String): KnowledgeRecallDiagnosis = withContext(Dispatchers.IO) {
+        val base = repository.getBase(baseId) ?: return@withContext KnowledgeRecallDiagnosis(
+            baseExists = false,
+            reason = "Library not found",
+        )
+        val resolution = resolver.resolveForBaseDetailed(base)
+        val resolved = resolution.resolved
+        val vectorCount = if (base.generation > 0) {
+            runCatching { embeddingDao.countByBase(baseId, base.generation) }.getOrDefault(0)
+        } else 0
+        val reason = when {
+            resolved == null -> resolution.message ?: "No usable embedding model is configured."
+            base.dimensions <= 0 -> "This library has no indexed vectors yet. Rebuild or import an item first."
+            vectorCount <= 0 -> "The active index generation has no vectors. Rebuild the library index."
+            !resolution.configuredModelValid || resolution.usedFallback -> {
+                "The library's embedding model binding is invalid; using ${resolved.modelId} as fallback. " +
+                    "Rebuild the library index to switch vector spaces."
+            }
+            else -> null
+        }
+        KnowledgeRecallDiagnosis(
+            baseExists = true,
+            baseName = base.name,
+            configuredModelId = base.embeddingModelId,
+            resolvedModelId = resolved?.modelId,
+            resolvedModelLabel = resolved?.let {
+                "${it.providerSetting.name} / ${it.model.displayName.ifBlank { it.model.modelId }}"
+            },
+            configuredModelValid = resolution.configuredModelValid,
+            usedFallback = resolution.usedFallback,
+            dimensions = base.dimensions,
+            generation = base.generation,
+            vectorCount = vectorCount,
+            availableModels = resolution.available,
+            reason = reason,
+        )
     }
 
     /**

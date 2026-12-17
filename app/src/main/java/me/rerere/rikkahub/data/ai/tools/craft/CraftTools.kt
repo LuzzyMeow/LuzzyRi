@@ -223,6 +223,9 @@ class CraftTools(
         description = """
             在本地 Rootfs 里执行 Craft 命令, 真实读写 docx/xlsx/pptx/pdf/图片/视频/音频。
             命令来自 craft_help; 输入输出路径必须是 /workspace 下的绝对路径。成功写出文件后应再用 craft_read 回读校验。
+            注意: WordCraft 不能保存旧版 .doc（请保存为 .docx 等 formatsWrite 格式）；
+            PDFCraft 生成含中文文本的 PDF 时必须显式指定 /usr/share/fonts/android 下的中文字体；
+            DeckCraft 的 file.new 默认包含第 1 页空白幻灯片，请先写入或删除再新增页面。
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
@@ -285,6 +288,7 @@ class CraftTools(
                 ?: app.timeoutSeconds
             val workspaceId = resolveWorkspace()
             val known = validate(workspaceId, app, specs)
+            validateCraftCommandExtensions(app, specs)
             val pdfDocCommands = if (app.adapter == CraftAdapter.Pdf) {
                 known.filter { it.declaresParam("doc") }.mapTo(HashSet()) { it.id }
             } else {
@@ -406,7 +410,11 @@ class CraftTools(
                         if (ink != null && ink.blank) {
                             put("warning", "EMPTY_RENDER")
                             put("inkRatio", ink.ratio)
-                            put("hint", "渲染结果墨迹占比低于 0.01%，可能为空页、打印区域为空或字体缺失（如 GridCraft 含中文时请同时用 craft_read(op='cat') 校验内容）。")
+                            put("hint", if (app.id == CraftApps.DECKCRAFT) {
+                                "渲染结果墨迹占比低于 0.01%。DeckCraft 的 file.new 默认自带 1 页空白首页；请先写入或删除第 1 页后再 slide.new，并用 craft_read(op='inspect') 核对页序。"
+                            } else {
+                                "渲染结果墨迹占比低于 0.01%，可能为空页、打印区域为空或字体缺失（如 GridCraft 含中文时请同时用 craft_read(op='cat') 校验内容；PDFCraft 生成中文请指定 /usr/share/fonts/android 字体）。"
+                            })
                         }
                     }.toString()),
                 )
@@ -537,6 +545,7 @@ class CraftTools(
             }
             put("truncated", result.truncated)
             result.outputPath?.let { put("outputPath", it) }
+            craftFailureHint(app, result)?.let { put("hint", it) }
         }
         return listOf(UIMessagePart.Text(body.toString()))
     }
@@ -639,6 +648,76 @@ internal fun validateCraftCommands(
     error("${app.name} 没有这些命令: $suggestions。可先用 craft_help 查询。")
 }
 
+/**
+ * Validate path-like command parameters (e.g. `file.save` with `{"path": "...doc"}`) against the
+ * app's declared read/write formats. The top-level save/export fields were already validated, but
+ * command params previously reached the binary and failed with low-level errors such as
+ * `can't save as .doc`.
+ */
+internal fun validateCraftCommandExtensions(app: CraftApp, specs: List<CraftCommandSpec>) {
+    if (app.formatsRead.isEmpty() && app.formatsWrite.isEmpty()) return
+    specs.forEach { spec ->
+        val lowerId = spec.id.lowercase()
+        val isRead = lowerId.contains("open") || lowerId == "doc_open"
+        val isWrite = lowerId.contains("save") || lowerId.contains("export") ||
+            lowerId.contains("write") || lowerId.contains("convert") || lowerId.contains("new")
+        if (!isRead && !isWrite) return@forEach
+        val formats = (if (isRead) app.formatsRead else app.formatsWrite).map { it.lowercase() }
+        if (formats.isEmpty()) return@forEach
+        val params = spec.params as? JsonObject ?: return@forEach
+        fun visit(element: JsonElement, keyHint: String?) {
+            when (element) {
+                is JsonObject -> element.forEach { (key, value) ->
+                    val normalizedKey = key.lowercase().replace("_", "").replace("-", "")
+                    visit(value, normalizedKey)
+                }
+                is JsonArray -> element.forEach { visit(it, keyHint) }
+                is kotlinx.serialization.json.JsonPrimitive -> {
+                    if (!element.isString) return
+                    val value = element.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                    val pathLike = value.startsWith("/workspace/") ||
+                        keyHint?.let { key ->
+                            key in setOf("path", "file", "filepath", "output", "outputpath", "out", "dest", "destination", "save", "saveas", "export", "exportpath", "filename")
+                        } == true
+                    if (!pathLike) return
+                    val filePart = value.substringAfterLast('/').substringAfterLast('\\')
+                    val ext = filePart.substringAfterLast('.', "").lowercase()
+                    if (ext.isEmpty() || ext.length > 8) return
+                    if (ext !in formats) {
+                        val hint = if (app.id == CraftApps.WORDCRAFT && ext == "doc") {
+                            " WordCraft 不支持保存旧版 .doc，请改用 .docx（或 .odt/.rtf/.pdf/.md）。"
+                        } else {
+                            ""
+                        }
+                        error(
+                            "${app.name} 的 ${spec.id} 不支持 ${if (isRead) "读取" else "写入"} .$ext；" +
+                                "可用 formats${if (isRead) "Read" else "Write"}: ${formats.joinToString(", ")}。$hint"
+                        )
+                    }
+                }
+                else -> Unit
+            }
+        }
+        visit(params, null)
+    }
+}
+
+private fun craftFailureHint(app: CraftApp, result: CraftRunResult): String? {
+    if (result.exitCode == 0) return null
+    val stderr = result.stderr.ifBlank { result.stdout }
+    return when (app.id) {
+        CraftApps.PDFCRAFT -> if (
+            listOf("can draw", "Helvetica", "Inter", "font", "字体").any { stderr.contains(it, ignoreCase = true) }
+        ) {
+            "PDFCraft 默认字体无法绘制中文；请在创建文本的命令参数中显式指定中文字体路径，例如 /usr/share/fonts/android 下的 .ttf/.otf（先 craft_help 查看命令支持的 font/font_path 参数）。"
+        } else null
+        CraftApps.WORDCRAFT -> if (stderr.contains(".doc") && stderr.contains("save", ignoreCase = true)) {
+            "WordCraft 不支持保存为 .doc；请将 save/命令 path 改为 .docx。"
+        } else null
+        else -> null
+    }
+}
+
 internal fun buildCraftCatalogPrompt(apps: List<CraftApp>): String {
     if (apps.isEmpty()) return ""
     val prompt = buildString {
@@ -734,9 +813,9 @@ internal fun searchCraftCommands(
 
 private fun craftAppTips(appId: String): String? = when (appId) {
     CraftApps.GRIDCRAFT -> "提示: columnWidth/rowHeight/fillColor/fontColor 等样式命令成功时可能无回显（exitCode=0 即生效）；home.formatCells 的 style 在当前版本可能被静默忽略且无 ignored 回执，排版请优先用原子命令（alignTop/wrapText/bold/fillColor），其中 fillColor 接受 \"#RRGGBB\"、formatCells 的 fill 只接受 {\"Rgb\":<u32>}；file.saveAs 导出 PDF 作用于当前活动工作表；当前版本 render/PDF 导出可能无法渲染部分中文字体，请务必配合 craft_read(op='cat') 校验数据，并避免与 craft_run 并发调用 craft_read。"
-    CraftApps.WORDCRAFT -> "提示: edit.goto 只接受 page/pageBy/bookmark/paragraph，text 参数会被静默忽略；行距 LineSpacing 格式为 {\"rule\":\"multiple\",\"value\":1.5}（可选 multiple/atLeast/exactly）；纸张请用 layout.size（如 {\"name\":\"A4\"}）；可用 craft_read(op='render') 预览每页排版；系统字体位于 /usr/share/fonts/android。"
-    CraftApps.DECKCRAFT -> "提示: 可用 craft_read(op='render', page=1) 预览每页幻灯片；中文字体已挂载至 /usr/share/fonts/android，可写自定义字体目录为 /usr/local/share/fonts。"
-    CraftApps.PDFCRAFT -> "提示: craft_run 请直接使用 craft_help 返回的工具名（如 doc_open、doc_save、page_insert_blank）；render 会自动创建输出目录并返回预览图；完成后可用 present_file 将 PDF 交付给用户。"
+    CraftApps.WORDCRAFT -> "提示: edit.goto 只接受 page/pageBy/bookmark/paragraph，text 参数会被静默忽略；行距 LineSpacing 格式为 {\"rule\":\"multiple\",\"value\":1.5}（可选 multiple/atLeast/exactly）；纸张请用 layout.size（如 {\"name\":\"A4\"}）；可用 craft_read(op='render') 预览每页排版；系统字体位于 /usr/share/fonts/android。WordCraft 只能保存为 formatsWrite（docx/odt/rtf/pdf/html/md/tex/txt/png），不支持保存旧版 .doc；读取 .doc 可用 file.open/convert 转成 .docx。"
+    CraftApps.DECKCRAFT -> "提示: 可用 craft_read(op='render', page=1) 预览每页幻灯片；中文字体已挂载至 /usr/share/fonts/android，可写自定义字体目录为 /usr/local/share/fonts。file.new 默认自带 1 页空白首页：请先用 slide.update/写入内容或 slide.delete 处理第 1 页，再 slide.new，避免首页空白。"
+    CraftApps.PDFCRAFT -> "提示: craft_run 请直接使用 craft_help 返回的工具名（如 doc_open、doc_save、page_insert_blank）；render 会自动创建输出目录并返回预览图；含中文文本的 PDF 必须显式指定 /usr/share/fonts/android 下的中文字体（font/font_path 等参数，先 craft_help 查看），否则默认 Helvetica/Inter 无法绘制中文而失败；完成后可用 present_file 将 PDF 交付给用户。"
     CraftApps.PHOTOCRAFT -> "提示: PhotoCraft 仅支持 save 参数（不支持 export）；颜色请使用 #RRGGBB 或 #RRGGBBAA 十六进制格式；如需保留可编辑图层请保存为 .pcraft。"
     else -> "提示: 生成最终文件后，请调用 present_file 交付给用户以便前端预览、保存或分享。"
 }

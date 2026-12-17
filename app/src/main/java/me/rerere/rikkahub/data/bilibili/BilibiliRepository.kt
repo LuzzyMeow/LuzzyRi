@@ -32,6 +32,23 @@ interface BilibiliDataSource {
         includePlayback: Boolean = false,
     ): BilibiliVideoBundle = loadVideo(url, includeSubtitles, includeComments)
 
+    suspend fun loadDynamic(
+        input: String,
+        includeImages: Boolean = false,
+        maxImages: Int = 9,
+        maxImageEdge: Int = 1280,
+        includeComments: Boolean = false,
+        commentsPage: Int = 1,
+        commentsPageSize: Int = 20,
+        commentsSort: String = "hot",
+        saveImage: (suspend (fileName: String, mimeType: String, bytes: ByteArray) -> String?)? = null,
+    ): BilibiliDynamicBundle = BilibiliDynamicBundle(
+        state = "READ_FAILED",
+        reason = "当前 B 站数据源未实现动态/图文读取",
+        requested = input,
+        fetchedAt = Instant.now().toString(),
+    )
+
     suspend fun search(
         query: String,
         type: String = "video",
@@ -246,6 +263,302 @@ internal class BilibiliRepository(
             requestedPage = page ?: target.pageHint,
         )
     }
+
+    override suspend fun loadDynamic(
+        input: String,
+        includeImages: Boolean,
+        maxImages: Int,
+        maxImageEdge: Int,
+        includeComments: Boolean,
+        commentsPage: Int,
+        commentsPageSize: Int,
+        commentsSort: String,
+        saveImage: (suspend (fileName: String, mimeType: String, bytes: ByteArray) -> String?)?,
+    ): BilibiliDynamicBundle {
+        val fetchedAt = now().toString()
+        var resolvedUrl: String? = null
+        try {
+            val value = input.trim()
+            require(value.isNotEmpty()) { "url 不能为空" }
+            require(maxImages in 1..9) { "max_images 必须在 1-9 之间" }
+            require(maxImageEdge in 320..2560) { "max_image_edge 必须在 320-2560 之间" }
+            require(commentsPage in 1..1000) { "comments_page 必须在 1-1000 之间" }
+            require(commentsPageSize in 1..50) { "comments_page_size 必须在 1-50 之间" }
+            val sort = commentsSort.lowercase()
+            require(sort in setOf("hot", "time")) { "comments_sort 必须为 hot/time" }
+
+            var current = value
+            var target = parseBilibiliContentTarget(current)
+            var hops = 0
+            while (target is BilibiliContentTarget.ShortLink) {
+                if (++hops > MAX_SHORT_REDIRECTS) error("短链重定向次数过多")
+                val next = http.resolveRedirect(target.url)
+                    ?: error("短链未返回可解析的重定向地址：${target.url}")
+                require(isAllowedBilibiliRedirect(next)) { "短链重定向到不受支持的地址" }
+                current = next
+                target = parseBilibiliContentTarget(next)
+            }
+            resolvedUrl = current
+            val cookie = cookies.snapshot().requestCookie
+            val parsed = when (target) {
+                is BilibiliContentTarget.Dynamic -> loadDynamicById(
+                    id = target.id,
+                    requestedUrl = current,
+                    cookie = cookie,
+                    preferOpusHtml = target.opusHint,
+                )
+                is BilibiliContentTarget.Article -> loadArticleById(target.cvId, cookie)
+                is BilibiliContentTarget.ShortLink -> error("短链未解析完成")
+            }
+            resolvedUrl = parsed.post.canonicalUrl?.takeIf { it.startsWith("https://") } ?: resolvedUrl
+            val warnings = mutableListOf<String>()
+            var images = parsed.images
+            if (includeImages && images.isNotEmpty()) {
+                if (saveImage == null) {
+                    warnings += "当前未启用本地图片保存，仅返回配图元数据与原图 URL"
+                } else {
+                    if (images.size > maxImages) {
+                        warnings += "配图共 ${images.size} 张，本次按 max_images=$maxImages 下载前 $maxImages 张；其余图片仍列出原图 URL"
+                    }
+                    val safeId = parsed.post.id.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+                        .ifBlank { "dynamic" }
+                    images = images.map { image ->
+                        if (image.index > maxImages) return@map image
+                        try {
+                            val rawBytes = http.getBytes(image.url, MAX_DYNAMIC_IMAGE_BYTES)
+                            val prepared = prepareDynamicImage(rawBytes, image.url, maxImageEdge)
+                            val fileName = "bilibili_dynamic_${safeId}_${image.index}.${prepared.extension}"
+                            val localPath = saveImage(fileName, prepared.mimeType, prepared.bytes)
+                                ?: error("本地保存图片失败")
+                            image.copy(
+                                localPath = localPath,
+                                localFileName = fileName,
+                                mimeType = prepared.mimeType,
+                                included = true,
+                                error = null,
+                            )
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            warnings += "第 ${image.index} 张配图下载失败：${safeErrorMessage(error)}"
+                            image.copy(included = false, error = safeErrorMessage(error))
+                        }
+                    }
+                }
+            }
+            val postWithImages = replacePostImages(parsed.post, images.associateBy { it.index })
+            val comments = if (includeComments) {
+                try {
+                    loadDynamicComments(
+                        dynamicId = parsed.commentOid,
+                        commentType = parsed.commentType,
+                        page = commentsPage,
+                        pageSize = commentsPageSize,
+                        sort = sort,
+                        cookie = cookie,
+                        fetchedAt = fetchedAt,
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    BilibiliDynamicComments(
+                        dynamicId = parsed.commentOid,
+                        sort = sort,
+                        page = commentsPage,
+                        pageSize = commentsPageSize,
+                        state = "READ_FAILED",
+                        reason = safeErrorMessage(error),
+                        fetchedAt = fetchedAt,
+                    )
+                }
+            } else {
+                null
+            }
+            val kind = when (target) {
+                is BilibiliContentTarget.Article -> "article"
+                is BilibiliContentTarget.Dynamic -> if (target.opusHint) "opus" else "dynamic"
+                else -> "dynamic"
+            }
+            return BilibiliDynamicBundle(
+                state = "OK",
+                requested = input,
+                resolvedUrl = resolvedUrl,
+                resolvedKind = kind,
+                post = postWithImages,
+                images = images,
+                comments = comments,
+                fetchedAt = fetchedAt,
+                warnings = warnings,
+                commentType = parsed.commentType,
+                commentOid = parsed.commentOid,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            return BilibiliDynamicBundle(
+                state = if (error is IllegalArgumentException) "INVALID_ARGUMENT" else "READ_FAILED",
+                reason = safeErrorMessage(error),
+                requested = input,
+                resolvedUrl = resolvedUrl,
+                fetchedAt = fetchedAt,
+            )
+        }
+    }
+
+    private suspend fun loadDynamicById(
+        id: String,
+        requestedUrl: String,
+        cookie: String,
+        preferOpusHtml: Boolean,
+    ): ParsedDynamic {
+        val detailBody = try {
+            http.getJson(DYNAMIC_DETAIL_URL, mapOf("id" to id), cookie)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        val apiParsed = detailBody?.let { parseDynamicDetailResponse(it, requestedUrl, id) }
+        val apiIncomplete = apiParsed == null || (
+            apiParsed.post.text.isBlank() &&
+                apiParsed.post.forwardedFrom == null &&
+                (apiParsed.post.type == "DYNAMIC_TYPE_DRAW" ||
+                    apiParsed.post.type == "DYNAMIC_TYPE_ARTICLE" ||
+                    apiParsed.post.majorType == "MAJOR_TYPE_OPUS")
+            )
+        if (!preferOpusHtml && !apiIncomplete && apiParsed != null) return apiParsed
+        val opusUrl = "https://www.bilibili.com/opus/$id"
+        val html = try {
+            http.getText(opusUrl, cookie)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        val opusParsed = html?.let { parseOpusHtmlPage(it, opusUrl, id) }
+        if (opusParsed != null) {
+            return if (apiParsed != null && !preferOpusHtml) {
+                mergeOpusAndApi(opusParsed, apiParsed)
+            } else if (apiParsed != null) {
+                mergeOpusAndApi(opusParsed, apiParsed)
+            } else {
+                opusParsed
+            }
+        }
+        if (apiParsed != null) return apiParsed
+        val detailMessage = detailBody?.get("message")?.jsonPrimitive?.contentOrNull
+        error("无法读取动态 $id" + (detailMessage?.let { "：$it" } ?: ""))
+    }
+
+    private suspend fun loadArticleById(cvId: String, cookie: String): ParsedDynamic {
+        val viewBody = try {
+            http.getJson(ARTICLE_VIEW_URL, mapOf("id" to cvId), cookie)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        val fromApi = viewBody?.let { parseArticleViewResponse(it, cvId) }
+        if (fromApi != null && (fromApi.post.text.length >= 100 || fromApi.images.isNotEmpty())) {
+            return fromApi
+        }
+        val readUrl = "https://www.bilibili.com/read/cv$cvId/"
+        var finalUrl = readUrl
+        val redirect = try {
+            http.resolveRedirect(readUrl)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        }
+        if (!redirect.isNullOrBlank() && isAllowedBilibiliRedirect(redirect)) {
+            finalUrl = redirect
+            val target = runCatching { parseBilibiliContentTarget(redirect) }.getOrNull()
+            if (target is BilibiliContentTarget.Dynamic) {
+                return loadDynamicById(target.id, redirect, cookie, preferOpusHtml = true)
+            }
+        }
+        val html = try {
+            http.getText(finalUrl, cookie)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val next = try {
+                http.resolveRedirect(finalUrl)
+            } catch (inner: CancellationException) {
+                throw inner
+            } catch (inner: Exception) {
+                null
+            }?.takeIf(::isAllowedBilibiliRedirect)
+            if (next != null) {
+                val target = runCatching { parseBilibiliContentTarget(next) }.getOrNull()
+                if (target is BilibiliContentTarget.Dynamic) {
+                    return loadDynamicById(target.id, next, cookie, preferOpusHtml = true)
+                }
+                http.getText(next, cookie)
+            } else {
+                throw error
+            }
+        }
+        val parsed = parseOpusHtmlPage(html, finalUrl, cvId)
+            ?: parseFallbackArticleHtml(html, cvId)
+        return parsed ?: fromApi ?: error("无法解析专栏 cv$cvId")
+    }
+
+    private suspend fun loadDynamicComments(
+        dynamicId: String,
+        commentType: Int,
+        page: Int,
+        pageSize: Int,
+        sort: String,
+        cookie: String,
+        fetchedAt: String,
+    ): BilibiliDynamicComments {
+        val sortCode = if (sort == "time") "0" else "2"
+        val body = http.getJson(
+            DYNAMIC_COMMENT_URL,
+            mapOf(
+                "type" to commentType.toString(),
+                "oid" to dynamicId,
+                "pn" to page.toString(),
+                "ps" to pageSize.toString(),
+                "sort" to sortCode,
+            ),
+            cookie,
+        )
+        return parseDynamicCommentsResponse(body, dynamicId, sort, page, pageSize, fetchedAt)
+    }
+
+    private fun mergeOpusAndApi(opus: ParsedDynamic, api: ParsedDynamic): ParsedDynamic {
+        val images = if (opus.images.isNotEmpty()) opus.images else api.images
+        val blocks = if (opus.post.blocks.isNotEmpty()) opus.post.blocks else api.post.blocks
+        val post = opus.post.copy(
+            authorName = opus.post.authorName ?: api.post.authorName,
+            authorMid = opus.post.authorMid ?: api.post.authorMid,
+            publishedAt = opus.post.publishedAt ?: api.post.publishedAt,
+            publishedAtText = opus.post.publishedAtText ?: api.post.publishedAtText,
+            title = opus.post.title ?: api.post.title,
+            text = opus.post.text.ifBlank { api.post.text },
+            combinedText = opus.post.combinedText?.takeIf { it.isNotBlank() }
+                ?: api.post.combinedText?.takeIf { it.isNotBlank() }
+                ?: opus.post.text.ifBlank { api.post.text },
+            stats = if (opus.post.stats == BilibiliDynamicStats()) api.post.stats else opus.post.stats,
+            images = images,
+            blocks = blocks,
+            forwardedFrom = opus.post.forwardedFrom ?: api.post.forwardedFrom,
+            majorType = opus.post.majorType ?: api.post.majorType,
+            extra = opus.post.extra ?: api.post.extra,
+        )
+        return opus.copy(post = post, images = images)
+    }
+
+    private fun replacePostImages(
+        post: BilibiliDynamicPost,
+        imagesByIndex: Map<Int, BilibiliDynamicImage>,
+    ): BilibiliDynamicPost = post.copy(
+        images = post.images.map { imagesByIndex[it.index] ?: it },
+        forwardedFrom = post.forwardedFrom?.let { replacePostImages(it, imagesByIndex) },
+    )
 
     override suspend fun loginState(): BilibiliLoginState {
         val body = try {
@@ -1253,3 +1566,8 @@ private const val MAX_COMMENT_CHARS = 4_000
 private const val MAX_DESCRIPTION_CHARS = 20_000
 private const val MAX_SUBTITLE_CHARS = 24_000
 private const val MAX_DANMAKU_CHARS = 300
+private const val DYNAMIC_DETAIL_URL = "https://api.bilibili.com/x/polymer/web-dynamic/v1/detail"
+private const val ARTICLE_VIEW_URL = "https://api.bilibili.com/x/article/view"
+private const val DYNAMIC_COMMENT_URL = "https://api.bilibili.com/x/v2/reply"
+private const val MAX_SHORT_REDIRECTS = 5
+private const val MAX_DYNAMIC_IMAGE_BYTES = 12L * 1024 * 1024

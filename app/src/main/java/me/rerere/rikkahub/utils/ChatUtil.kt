@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.context.Navigator
 import kotlin.uuid.Uuid
@@ -15,6 +16,8 @@ fun navigateToChatPage(
     chatId: Uuid = Uuid.random(),
     initText: String? = null,
     initFiles: List<Uri> = emptyList(),
+    initFileNames: List<String> = emptyList(),
+    initFileMimes: List<String> = emptyList(),
     nodeId: Uuid? = null,
     acceptsExternalShares: Boolean = false,
 ) {
@@ -24,6 +27,8 @@ fun navigateToChatPage(
             id = chatId.toString(),
             text = initText,
             files = initFiles.map { it.toString() },
+            fileNames = initFileNames,
+            fileMimes = initFileMimes,
             nodeId = nodeId?.toString(),
             acceptsExternalShares = acceptsExternalShares,
         )
@@ -32,6 +37,24 @@ fun navigateToChatPage(
 
 fun Context.copyMessageToClipboard(message: UIMessage) {
     this.writeClipboardText(message.toText())
+}
+
+internal fun chatAttachmentPart(
+    url: String,
+    fileName: String,
+    mimeType: String,
+): UIMessagePart {
+    val normalizedMime = mimeType.trim().lowercase()
+    return when {
+        normalizedMime.startsWith("image/") -> UIMessagePart.Image(url)
+        normalizedMime.startsWith("video/") -> UIMessagePart.Video(url)
+        normalizedMime.startsWith("audio/") -> UIMessagePart.Audio(url)
+        else -> UIMessagePart.Document(
+            url = url,
+            fileName = fileName.ifBlank { "file" },
+            mime = normalizedMime.ifBlank { "application/octet-stream" },
+        )
+    }
 }
 
 private val ALLOWED_MIME_TYPES = setOf(

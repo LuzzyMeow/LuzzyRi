@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
+import me.rerere.rikkahub.data.knowledge.KnowledgeRecallDiagnosis
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallHit
 import me.rerere.rikkahub.ui.pages.knowledge.formatKnowledgeScore
 import me.rerere.rikkahub.ui.pages.knowledge.formatThreshold
@@ -84,11 +85,17 @@ fun RecallTestSheet(
     var errorText by remember { mutableStateOf<String?>(null) }
     var hits by remember { mutableStateOf<List<KnowledgeRecallHit>>(emptyList()) }
     var ranOnce by remember { mutableStateOf(false) }
+    var diagnosis by remember { mutableStateOf<KnowledgeRecallDiagnosis?>(null) }
 
-    LaunchedEffect(baseId) { base = repository.getBase(baseId) }
+    LaunchedEffect(baseId) {
+        base = repository.getBase(baseId)
+        diagnosis = runCatching { tester.diagnose(baseId) }.getOrNull()
+    }
 
     val loaded = base
-    val noModel = loaded != null && loaded.embeddingModelId == null
+    val noModel = loaded != null && diagnosis?.ready == false
+    val diagnosing = loaded != null && diagnosis == null
+    val diagnosisReason = diagnosis?.reason
     val topK = loaded?.topK ?: 0
     val threshold = loaded?.threshold ?: 0f
     val emptyQueryText = stringResource(R.string.knowledge_recall_empty_query)
@@ -104,7 +111,7 @@ fun RecallTestSheet(
         // 无嵌入模型时不发起召回：`KnowledgeRecallTester.test()` 这种情况返回空列表而不是抛异常，
         // 若照常跑一遍，用户会在「没配模型」横幅下面同时看到「阈值以上没有命中」，把失败误判成阈值太高。
         // 历史查询 chip 也走这里，所以守卫放在 run() 而不是只禁用按钮。
-        if (noModel) return
+        if (noModel || diagnosing) return
         val config = loaded ?: return
         loading = true
         errorText = null
@@ -152,7 +159,7 @@ fun RecallTestSheet(
                     color = MaterialTheme.colorScheme.errorContainer,
                 ) {
                     Text(
-                        text = noModelText,
+                        text = diagnosisReason?.takeIf { it.isNotBlank() } ?: noModelText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(12.dp),
@@ -187,7 +194,7 @@ fun RecallTestSheet(
                     )
                 }
                 Button(
-                    enabled = !loading && query.isNotBlank() && !noModel,
+                    enabled = !loading && query.isNotBlank() && !noModel && !diagnosing,
                     onClick = { run() },
                 ) {
                     Text(stringResource(R.string.knowledge_recall_run))
@@ -260,7 +267,7 @@ fun RecallTestSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (ranOnce && hits.isEmpty() && errorText == null && !loading && !noModel) {
+                if (ranOnce && hits.isEmpty() && errorText == null && !loading && !noModel && !diagnosing) {
                     Text(
                         text = noHitsText,
                         style = MaterialTheme.typography.bodyMedium,

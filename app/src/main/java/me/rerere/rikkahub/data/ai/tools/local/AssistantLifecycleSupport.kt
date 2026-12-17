@@ -429,10 +429,15 @@ internal fun Assistant.toFullJson(
     workspaceNames: Map<Uuid, String> = emptyMap(),
     includeFieldMetadata: Boolean = true,
     historyCount: Int = 0,
+    localToolDisplay: ((LocalToolOption) -> LocalToolDisplayInfo?)? = null,
 ): JsonObject {
     val model = settings.findModelById(chatModelId)
     val globalModel = settings.findModelById(settings.chatModelId)
     val resolvedModel = model ?: globalModel
+    val enabledToolOptions = effectiveLocalTools.distinct()
+    val resolveToolDisplay: (LocalToolOption) -> LocalToolDisplayInfo? = localToolDisplay ?: { option ->
+        LocalToolCatalog.displayInfo(option)
+    }
     return buildJsonObject {
         put("id", id.toString())
         put("revision", assistantConfigRevision(this@toFullJson))
@@ -470,7 +475,19 @@ internal fun Assistant.toFullJson(
         put("tool_call_strategy", toolCallStrategy.name)
         put(
             "local_tools",
-            JsonArray(effectiveLocalTools.distinct().map { JsonPrimitive(it.assistantToolKey()) }),
+            JsonArray(enabledToolOptions.map { JsonPrimitive(it.assistantToolKey()) }),
+        )
+        put(
+            "local_tools_resolved",
+            JsonArray(enabledToolOptions.mapNotNull { option ->
+                resolveToolDisplay(option)?.toJson(enabled = true)
+            }),
+        )
+        put(
+            "available_local_tools",
+            JsonArray(assistantAllToolOptions.distinct().mapNotNull { option ->
+                resolveToolDisplay(option)?.toJson(enabled = option in enabledToolOptions)
+            }),
         )
         put("skills", JsonArray(enabledSkills.sorted().map(::JsonPrimitive)))
         put("mcp_servers", JsonArray(mcpServers.map { JsonPrimitive(it.toString()) }))
@@ -1109,6 +1126,7 @@ internal fun assistantArchiveJson(
     archive: me.rerere.rikkahub.data.model.AssistantArchive,
     settings: Settings,
     includeSnapshot: Boolean = true,
+    localToolDisplay: ((LocalToolOption) -> LocalToolDisplayInfo?)? = null,
 ): JsonObject = obj(
     "archive_id" to archive.id,
     "kind" to archive.kind,
@@ -1117,7 +1135,15 @@ internal fun assistantArchiveJson(
     "archived_at" to Instant.ofEpochMilli(archive.archivedAt).toString(),
     "reason" to archive.reason,
     "restorable" to (settings.assistants.none { it.id == archive.assistant.id }),
-    "snapshot" to if (includeSnapshot) archive.assistant.toFullJson(settings, includeFieldMetadata = false) else null,
+    "snapshot" to if (includeSnapshot) {
+        archive.assistant.toFullJson(
+            settings,
+            includeFieldMetadata = false,
+            localToolDisplay = localToolDisplay,
+        )
+    } else {
+        null
+    },
 )
 
 internal fun assistantRevisionJson(

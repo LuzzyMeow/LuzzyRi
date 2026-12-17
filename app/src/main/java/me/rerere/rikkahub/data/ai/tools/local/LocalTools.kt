@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
+import android.net.Uri
+import androidx.core.net.toUri
+import androidx.work.WorkManager
+import kotlinx.coroutines.flow.first
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.rikkahub.data.bilibili.BilibiliDataSource
@@ -11,11 +15,15 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.knowledge.KnowledgeEmbeddingResolver
 import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallTester
+import me.rerere.rikkahub.data.knowledge.extensionOf
+import me.rerere.rikkahub.data.knowledge.knowledgeImageMime
 import me.rerere.rikkahub.data.repository.KnowledgeRepository
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
 import me.rerere.tts.provider.TTSManager
+import java.io.File
 
 class LocalTools(
     private val context: Context,
@@ -69,14 +77,24 @@ class LocalTools(
     val rpRandomTool by lazy { buildRpRandomTool() }
 
     val bilibiliTools by lazy {
-        buildBilibiliTools(bilibiliDataSource) { displayName, mimeType, text ->
-            filesManager.createChatFilesByByteArrays(
-                byteArrays = listOf(text.toByteArray(Charsets.UTF_8)),
-                displayName = displayName,
-                mimeType = mimeType,
-            ).firstOrNull()?.toString()
-                ?: error("无法保存字幕文件")
-        }
+        buildBilibiliTools(
+            dataSource = bilibiliDataSource,
+            saveSubtitleFile = { displayName, mimeType, text ->
+                filesManager.createChatFilesByByteArrays(
+                    byteArrays = listOf(text.toByteArray(Charsets.UTF_8)),
+                    displayName = displayName,
+                    mimeType = mimeType,
+                ).firstOrNull()?.toString()
+                    ?: error("无法保存字幕文件")
+            },
+            saveImage = { displayName, mimeType, bytes ->
+                filesManager.createChatFilesByByteArrays(
+                    byteArrays = listOf(bytes),
+                    displayName = displayName,
+                    mimeType = mimeType,
+                ).firstOrNull()?.toString()
+            },
+        )
     }
 
     /**
@@ -119,7 +137,11 @@ class LocalTools(
      * 每次 `getTools()` 都新建一份：`ChatToolFactory` 一次生成只建一次工具集，
      * 重建成本可以忽略，换来的是「用户刚在设置里解绑，下一次生成就失效」。
      */
-    fun knowledgeBaseTools(assistantId: String): List<Tool> = buildKnowledgeBaseTools(
+    fun knowledgeBaseTools(
+        assistantId: String,
+        workspaceRepository: WorkspaceRepository? = null,
+        preferredWorkspaceId: String? = null,
+    ): List<Tool> = buildKnowledgeBaseTools(
         KnowledgeBaseToolScope(
             repository = knowledgeRepository,
             assistantId = assistantId,
@@ -133,8 +155,118 @@ class LocalTools(
                     KnowledgeIndexWorker.enqueueItem(context, baseId, itemId)
                 }
             },
+            diagnoseRecall = { baseId -> knowledgeRecallTester.diagnose(baseId) },
+            importFileResolver = { path ->
+                resolveKnowledgeImportSource(
+                    path = path,
+                    workspaceRepository = workspaceRepository,
+                    preferredWorkspaceId = preferredWorkspaceId,
+                )
+            },
+            queryWorkState = { baseId -> queryKnowledgeWorkState(baseId) },
         )
     )
+
+    private suspend fun queryKnowledgeWorkState(baseId: String): String? {
+        val infos = runCatching {
+            WorkManager.getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(KnowledgeIndexWorker.uniqueWorkName(baseId))
+                .first()
+        }.getOrNull().orEmpty()
+        return when {
+            infos.any { it.state == androidx.work.WorkInfo.State.RUNNING } ->
+                androidx.work.WorkInfo.State.RUNNING.name
+            infos.any { it.state == androidx.work.WorkInfo.State.ENQUEUED } ->
+                androidx.work.WorkInfo.State.ENQUEUED.name
+            infos.any { it.state == androidx.work.WorkInfo.State.BLOCKED } ->
+                androidx.work.WorkInfo.State.BLOCKED.name
+            else -> infos.lastOrNull()?.state?.name
+        }
+    }
+
+    private suspend fun resolveKnowledgeImportSource(
+        path: String,
+        workspaceRepository: WorkspaceRepository?,
+        preferredWorkspaceId: String?,
+    ): KnowledgeImportSource? {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("content://")) {
+            val copy = filesManager.createChatFileCopies(listOf(trimmed.toUri())).firstOrNull() ?: return null
+            val file = copy.uri.path?.let(::File)?.takeIf { it.isFile } ?: return null
+            return KnowledgeImportSource(
+                file = file,
+                displayName = copy.fileName,
+                mime = copy.mimeType,
+                sourceUri = trimmed,
+            )
+        }
+        if (trimmed.startsWith("file://")) {
+            val file = runCatching { Uri.parse(trimmed).path?.let(::File) }.getOrNull()
+            if (file != null && file.isFile) {
+                return KnowledgeImportSource(
+                    file = file,
+                    displayName = file.name,
+                    mime = guessKnowledgeMime(file.name),
+                    sourceUri = trimmed,
+                )
+            }
+        }
+        val direct = runCatching { File(trimmed) }.getOrNull()
+        if (direct != null && direct.isAbsolute && direct.isFile) {
+            return KnowledgeImportSource(
+                file = direct,
+                displayName = direct.name,
+                mime = guessKnowledgeMime(direct.name),
+                sourceUri = trimmed,
+            )
+        }
+        val uploadName = trimmed.substringAfterLast('/').substringAfterLast('\\')
+        val uploadFile = File(filesManager.uploadDirectory(), uploadName)
+        if (uploadFile.isFile) {
+            return KnowledgeImportSource(
+                file = uploadFile,
+                displayName = uploadName,
+                mime = guessKnowledgeMime(uploadName),
+                sourceUri = uploadFile.toUri().toString(),
+            )
+        }
+        if (workspaceRepository != null) {
+            val absolute = if (trimmed.startsWith("/")) trimmed else "/workspace/${trimmed.trimStart('/')}"
+            val workspaceIds = buildList {
+                preferredWorkspaceId?.takeIf { it.isNotBlank() }?.let { add(it) }
+                runCatching { workspaceRepository.listFlow().first().map { it.id } }.getOrDefault(emptyList())
+                    .forEach { if (it !in this) add(it) }
+            }
+            for (workspaceId in workspaceIds) {
+                val file = runCatching {
+                    workspaceRepository.resolveAbsoluteFile(workspaceId, absolute)
+                }.getOrNull()
+                if (file != null && file.isFile) {
+                    return KnowledgeImportSource(
+                        file = file,
+                        displayName = file.name,
+                        mime = guessKnowledgeMime(file.name),
+                        sourceUri = absolute,
+                    )
+                }
+            }
+        }
+        return null
+    }
+
+    private fun guessKnowledgeMime(fileName: String): String =
+        knowledgeImageMime(fileName) ?: when (extensionOf(fileName)) {
+            "txt", "text" -> "text/plain"
+            "md", "markdown" -> "text/markdown"
+            "csv", "tsv" -> "text/csv"
+            "pdf" -> "application/pdf"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "epub" -> "application/epub+zip"
+            else -> "application/octet-stream"
+        }
 
     suspend fun getTools(
         options: List<LocalToolOption>,
@@ -142,6 +274,8 @@ class LocalTools(
         characterName: String = "",
         rpGrepResultCount: Int = 5,
         assistantId: String = "",
+        workspaceRepository: WorkspaceRepository? = null,
+        preferredWorkspaceId: String? = null,
     ): List<Tool> {
         rpGrepContext.userName = userName.ifBlank { "用户" }
         rpGrepContext.characterName = characterName.ifBlank { "角色卡" }
@@ -185,14 +319,18 @@ class LocalTools(
         if (options.contains(LocalToolOption.BilibiliVideo)) {
             tools.addAll(bilibiliTools)
         }
-        if (LocalToolOption.KnowledgeBase in options && assistantId.isNotBlank() &&
-            knowledgeRepository.accessibleBaseIds(assistantId).isNotEmpty()
-        ) {
-            tools.addAll(knowledgeBaseTools(assistantId))
+        if (LocalToolOption.KnowledgeBase in options && assistantId.isNotBlank()) {
+            tools.addAll(
+                knowledgeBaseTools(
+                    assistantId = assistantId,
+                    workspaceRepository = workspaceRepository,
+                    preferredWorkspaceId = preferredWorkspaceId,
+                )
+            )
         }
         if (assistantId.isNotBlank()) {
             if (LocalToolOption.ThemeBuild in options) tools += buildThemeTools(settingsStore, assistantId)
-            if (LocalToolOption.Drawing in options) tools += buildDrawingTool(settingsStore, providerManager, filesManager, assistantId)
+            if (LocalToolOption.Drawing in options) tools += buildDrawingTools(settingsStore, providerManager, filesManager, assistantId)
         }
         return tools
     }

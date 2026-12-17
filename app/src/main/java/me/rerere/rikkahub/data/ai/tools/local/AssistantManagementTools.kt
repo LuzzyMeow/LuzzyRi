@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import android.content.Context
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -25,6 +26,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.craft.CraftApp
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantArchive
 import me.rerere.rikkahub.data.model.AssistantRevision
@@ -45,8 +47,16 @@ fun buildAssistantManagementTools(
     ownerId: String,
     skillManager: SkillManager,
     workspaceRepository: WorkspaceRepository? = null,
+    context: Context? = null,
+    craftApps: List<CraftApp> = emptyList(),
 ): List<Tool> {
     val scope = RoleToolScope(settingsStore, conversationRepository, ownerId, LocalToolOption.AssistantManagement)
+    val loadedCraftApps by lazy {
+        craftApps.ifEmpty { context?.let(LocalToolCatalog::loadCraftApps).orEmpty() }
+    }
+    val localToolDisplay: (LocalToolOption) -> LocalToolDisplayInfo? = { option ->
+        LocalToolCatalog.displayInfo(option, context = context, craftApps = loadedCraftApps)
+    }
     suspend fun workspaceNames(): Map<Uuid, String> {
         val repo = workspaceRepository ?: return emptyMap()
         return runCatching {
@@ -103,14 +113,25 @@ fun buildAssistantManagementTools(
             buildJsonObject {
                 put("roles", JsonArray(visible.map { assistant ->
                     if (includeDetails) {
-                        assistant.toFullJson(settings, skills, workspaces, includeFieldMetadata = false)
+                        assistant.toFullJson(
+                            settings,
+                            skills,
+                            workspaces,
+                            includeFieldMetadata = false,
+                            localToolDisplay = localToolDisplay,
+                        )
                     } else {
-                        assistantSummary(assistant)
+                        assistantSummary(assistant, localToolDisplay)
                     }
                 }))
                 put("count", visible.size)
                 put("archived", JsonArray(archives.map { archive ->
-                    assistantArchiveJson(archive, settings, includeSnapshot = includeDetails)
+                    assistantArchiveJson(
+                        archive,
+                        settings,
+                        includeSnapshot = includeDetails,
+                        localToolDisplay = localToolDisplay,
+                    )
                 }))
                 put("archived_count", archives.size)
                 put("can_manage_all_roles", scope.isDeerCaller)
@@ -119,7 +140,8 @@ fun buildAssistantManagementTools(
         roleTool(
             name = "assistant_get",
             description = "读取角色完整详情：展示信息、提示词、模型、推理与采样、上下文、记忆、" +
-                "工具策略、全部绑定、解析后的绑定名称、字段元数据、工作区和历史数量。",
+                "工具策略、全部绑定、解析后的绑定名称、字段元数据、工作区和历史数量。" +
+                "local_tools 为内部 id；向用户说明工具时优先使用 local_tools_resolved / available_local_tools 中的 display_name。",
             properties = targetProperties + mapOf(
                 "include_field_metadata" to field("boolean", "是否包含字段元数据，默认 true。"),
             ),
@@ -134,6 +156,7 @@ fun buildAssistantManagementTools(
                 workspaceNames = workspaceNames(),
                 includeFieldMetadata = includeMetadata,
                 historyCount = historyCount,
+                localToolDisplay = localToolDisplay,
             )
         },
         roleTool(
@@ -178,7 +201,9 @@ fun buildAssistantManagementTools(
         },
         roleTool(
             name = "assistant_binding_options",
-            description = "返回可绑定资源目录：本地工具、Skill、MCP、预设、世界书、标签、工作区、聊天与嵌入模型。",
+            description = "返回可绑定资源目录：本地工具、Skill、MCP、预设、世界书、标签、工作区、聊天与嵌入模型。" +
+                "local_tools 每项包含内部 id/key、前端实际 display_name、subtitle、category 和 enabled。" +
+                "写接口传 id/key；向用户提及工具名称时优先使用 display_name。",
             properties = mapOf(
                 "kind" to field(
                     "string",
@@ -186,17 +211,39 @@ fun buildAssistantManagementTools(
                     "local_tools", "skills", "mcp_servers", "presets", "lorebooks",
                     "tags", "workspaces", "models",
                 ),
+                "assistant_id" to field(
+                    "string",
+                    "可选：用于计算 local_tools.enabled 的目标角色 UUID，默认当前调用角色。",
+                ),
             ),
         ) { args ->
             val settings = scope.readSettings()
             val kind = args.string("kind")
-            val all = buildJsonObject {
-                put("local_tools", JsonArray(assistantAllToolOptions.distinct().map { option ->
-                    buildJsonObject {
-                        put("key", option.assistantToolKey())
-                        put("name", option::class.simpleName ?: option.assistantToolKey())
+            val enabledTools = scope.target(settings, args).effectiveLocalTools.toSet()
+            fun localToolEntry(option: LocalToolOption, enabled: Boolean): JsonObject {
+                val display = localToolDisplay(option)
+                return buildJsonObject {
+                    put("key", option.assistantToolKey())
+                    put("name", option::class.simpleName ?: option.assistantToolKey())
+                    display?.let { info ->
+                        put("id", info.id)
+                        put("display_name", info.displayName)
+                        info.subtitle?.takeIf { it.isNotBlank() }?.let { put("subtitle", it) }
+                        put("category", info.category)
                     }
-                }))
+                    put("enabled", enabled)
+                }
+            }
+            val localToolsJson = JsonArray(assistantAllToolOptions.distinct().map { option ->
+                localToolEntry(option, option in enabledTools)
+            })
+            val enabledLocalToolsJson = JsonArray(assistantAllToolOptions.distinct()
+                .filter { it in enabledTools }
+                .map { option -> localToolEntry(option, enabled = true) })
+            val all = buildJsonObject {
+                put("local_tools", localToolsJson)
+                put("local_tools_resolved", enabledLocalToolsJson)
+                put("available_local_tools", localToolsJson)
                 put("skills", JsonArray(skillManager.listSkills().map { skill ->
                     buildJsonObject {
                         put("name", skill.name)
@@ -253,6 +300,14 @@ fun buildAssistantManagementTools(
             }
             if (kind == null) {
                 all
+            } else if (kind == "local_tools") {
+                JsonObject(
+                    mapOf(
+                        "local_tools" to localToolsJson,
+                        "local_tools_resolved" to enabledLocalToolsJson,
+                        "available_local_tools" to localToolsJson,
+                    )
+                )
             } else {
                 val selected = all[kind] ?: toolFailure(
                     "invalid_argument",
@@ -304,7 +359,15 @@ fun buildAssistantManagementTools(
                     put("valid", true)
                     put("would_create", true)
                     put("warnings", JsonArray(outcome.warnings.map(::JsonPrimitive)))
-                    put("preview", outcome.assistant.toFullJson(settings, installedSkillsMap(), workspaceNames()))
+                    put(
+                        "preview",
+                        outcome.assistant.toFullJson(
+                            settings,
+                            installedSkillsMap(),
+                            workspaceNames(),
+                            localToolDisplay = localToolDisplay,
+                        ),
+                    )
                 }
             }
             val saved = scope.mutate { current ->
@@ -328,6 +391,7 @@ fun buildAssistantManagementTools(
                     saved,
                     installedSkillsMap(),
                     workspaceNames(),
+                    localToolDisplay = localToolDisplay,
                 ))
                 put("warnings", JsonArray(outcome.warnings.map(::JsonPrimitive)))
             }
@@ -368,7 +432,15 @@ fun buildAssistantManagementTools(
                     put("valid", true)
                     put("would_create", true)
                     put("source_id", source.id.toString())
-                    put("preview", copied.toFullJson(settings, installedSkillsMap(), workspaceNames()))
+                    put(
+                        "preview",
+                        copied.toFullJson(
+                            settings,
+                            installedSkillsMap(),
+                            workspaceNames(),
+                            localToolDisplay = localToolDisplay,
+                        ),
+                    )
                 }
             }
             val saved = scope.mutate { current ->
@@ -386,7 +458,15 @@ fun buildAssistantManagementTools(
                     "modified_fields",
                     JsonArray((listOf("id") + assistantChangedFields(source, finalCopied)).distinct().map(::JsonPrimitive)),
                 )
-                put("assistant", finalCopied.toFullJson(saved, installedSkillsMap(), workspaceNames()))
+                put(
+                    "assistant",
+                    finalCopied.toFullJson(
+                        saved,
+                        installedSkillsMap(),
+                        workspaceNames(),
+                        localToolDisplay = localToolDisplay,
+                    ),
+                )
             }
         },
         roleTool(
@@ -394,7 +474,7 @@ fun buildAssistantManagementTools(
             description = "对可访问角色做字段级补丁；省略字段保持原值。" +
                 "可空字段传 null 清除或恢复跟随全局；system_prompt 传空串或 null 清空；绑定数组传 [] 清空。" +
                 "内置角色固定字段只读（见 assistant_field_schema）。dry_run=true 返回差异预览；" +
-                "实际保存前自动记录版本历史。",
+                "实际保存前自动记录版本历史。修改 local_tools 时传内部 id/key；向用户提及工具名称时使用 display_name。",
             properties = targetProperties + assistantPatchProperties + revisionGuardProps + mapOf(
                 "dry_run" to field("boolean", "仅校验并预览差异，默认 false。"),
                 "record_history" to field("boolean", "保存前记录旧版本，默认 true。"),
@@ -424,8 +504,8 @@ fun buildAssistantManagementTools(
                     put("modified_fields", JsonArray(outcome.changedFields.map(::JsonPrimitive)))
                     put("validation", obj("valid" to true, "issues" to emptyList<Any>()))
                     put("warnings", JsonArray(outcome.warnings.map(::JsonPrimitive)))
-                    put("before", target.toFullJson(settings, skills, workspaces, includeFieldMetadata = false))
-                    put("after_preview", outcome.assistant.toFullJson(settings, skills, workspaces, includeFieldMetadata = false))
+                    put("before", target.toFullJson(settings, skills, workspaces, includeFieldMetadata = false, localToolDisplay = localToolDisplay))
+                    put("after_preview", outcome.assistant.toFullJson(settings, skills, workspaces, includeFieldMetadata = false, localToolDisplay = localToolDisplay))
                 }
             }
             val workspaceIdSet = workspaceIds()
@@ -453,12 +533,13 @@ fun buildAssistantManagementTools(
                 put("modified_fields", JsonArray(finalChangedFields.map(::JsonPrimitive)))
                 put("validation", obj("valid" to true, "issues" to emptyList<Any>()))
                 put("warnings", JsonArray(transaction.warnings.map(::JsonPrimitive)))
-                put("before", transaction.previous.toFullJson(settings, skills, workspaces, includeFieldMetadata = false))
+                put("before", transaction.previous.toFullJson(settings, skills, workspaces, includeFieldMetadata = false, localToolDisplay = localToolDisplay))
                 put("assistant", finalAssistant.toFullJson(
                     transaction.settings,
                     skills,
                     workspaces,
                     historyCount = transaction.settings.assistantRevisions.count { it.assistantId == target.id },
+                    localToolDisplay = localToolDisplay,
                 ))
                 put("revision", assistantConfigRevision(finalAssistant))
                 put("history_revision", transaction.revisionId)
@@ -524,7 +605,7 @@ fun buildAssistantManagementTools(
                 put("unbound", !dryRun && finalFields.isNotEmpty())
                 put("changed", finalFields.isNotEmpty())
                 put("modified_fields", JsonArray(finalFields.map(::JsonPrimitive)))
-                put("before", target.toFullJson(settings, skills, workspaces, includeFieldMetadata = false))
+                put("before", target.toFullJson(settings, skills, workspaces, includeFieldMetadata = false, localToolDisplay = localToolDisplay))
                 put(
                     if (dryRun) "after_preview" else "assistant",
                     (if (dryRun) finalOutcome.assistant else finalAssistant).toFullJson(
@@ -532,6 +613,7 @@ fun buildAssistantManagementTools(
                         skills,
                         workspaces,
                         includeFieldMetadata = false,
+                        localToolDisplay = localToolDisplay,
                     ),
                 )
                 put("revision", assistantConfigRevision(finalAssistant))
@@ -547,7 +629,7 @@ fun buildAssistantManagementTools(
                 "dry_run" to field("boolean", "仅预览影响，默认 false。"),
             ),
         ) { args ->
-            archiveAssistant(scope, conversationRepository, args, kind = "archived")
+            archiveAssistant(scope, conversationRepository, args, kind = "archived", localToolDisplay = localToolDisplay)
         },
         roleTool(
             name = "assistant_disable",
@@ -558,7 +640,7 @@ fun buildAssistantManagementTools(
                 "dry_run" to field("boolean", "仅预览影响，默认 false。"),
             ),
         ) { args ->
-            archiveAssistant(scope, conversationRepository, args, kind = "disabled")
+            archiveAssistant(scope, conversationRepository, args, kind = "disabled", localToolDisplay = localToolDisplay)
         },
         roleTool(
             name = "assistant_restore",
@@ -607,8 +689,8 @@ fun buildAssistantManagementTools(
                     put("modified_fields", JsonArray(listOf("status").map(::JsonPrimitive)))
                     put("warnings", JsonArray(plan.warnings.map(::JsonPrimitive)))
                     put("removed_references", JsonArray(plan.removedReferences.map(::JsonPrimitive)))
-                    put("snapshot", restored.toFullJson(settings, installedSkillsMap(), workspaceNames()))
-                    put("assistant", restored.toFullJson(settings, installedSkillsMap(), workspaceNames()))
+                    put("snapshot", restored.toFullJson(settings, installedSkillsMap(), workspaceNames(), localToolDisplay = localToolDisplay))
+                    put("assistant", restored.toFullJson(settings, installedSkillsMap(), workspaceNames(), localToolDisplay = localToolDisplay))
                 }
             }
             var actualPlan = plan
@@ -642,7 +724,7 @@ fun buildAssistantManagementTools(
                 put("modified_fields", JsonArray(listOf("status").map(::JsonPrimitive)))
                 put("warnings", JsonArray(actualPlan.warnings.map(::JsonPrimitive)))
                 put("removed_references", JsonArray(actualPlan.removedReferences.map(::JsonPrimitive)))
-                put("assistant", finalRestored.toFullJson(saved, installedSkillsMap(), workspaceNames()))
+                put("assistant", finalRestored.toFullJson(saved, installedSkillsMap(), workspaceNames(), localToolDisplay = localToolDisplay))
             }
         },
         roleTool(
@@ -691,7 +773,7 @@ fun buildAssistantManagementTools(
                         "memory_retained" to true,
                         "revision" to assistantConfigRevision(target),
                     ))
-                    put("snapshot", target.toFullJson(settings, installedSkillsMap(), workspaceNames(), includeFieldMetadata = false))
+                    put("snapshot", target.toFullJson(settings, installedSkillsMap(), workspaceNames(), includeFieldMetadata = false, localToolDisplay = localToolDisplay))
                 }
             }
             var createdArchive: AssistantArchive? = null
@@ -733,7 +815,7 @@ fun buildAssistantManagementTools(
                 put("archive_id", createdArchive?.id)
                 put("memory_mode", actualDeleted.memoryMode.name)
                 put("memory_retained", true)
-                put("snapshot", actualDeleted.toFullJson(saved, installedSkillsMap(), workspaceNames(), includeFieldMetadata = false))
+                put("snapshot", actualDeleted.toFullJson(saved, installedSkillsMap(), workspaceNames(), includeFieldMetadata = false, localToolDisplay = localToolDisplay))
                 if (conversations > 0) put("warning", "$conversations 个会话仍保留原 assistant_id，恢复角色后可重新归属。")
             }
         },
@@ -772,6 +854,7 @@ fun buildAssistantManagementTools(
                                 installedSkillsMap(),
                                 workspaceNames(),
                                 includeFieldMetadata = false,
+                                localToolDisplay = localToolDisplay,
                             ))
                         }
                     }
@@ -819,8 +902,8 @@ fun buildAssistantManagementTools(
                     put("warnings", JsonArray(plan.warnings.map(::JsonPrimitive)))
                     put("removed_references", JsonArray(plan.removedReferences.map(::JsonPrimitive)))
                     put("revision", assistantConfigRevision(target))
-                    put("before", target.toFullJson(settings, skills, workspaces, includeFieldMetadata = false))
-                    put("after_preview", restored.toFullJson(settings, skills, workspaces, includeFieldMetadata = false))
+                    put("before", target.toFullJson(settings, skills, workspaces, includeFieldMetadata = false, localToolDisplay = localToolDisplay))
+                    put("after_preview", restored.toFullJson(settings, skills, workspaces, includeFieldMetadata = false, localToolDisplay = localToolDisplay))
                 }
             }
             val transaction = scope.updateWithHistory(
@@ -861,6 +944,7 @@ fun buildAssistantManagementTools(
                     transaction.settings,
                     skills,
                     workspaces,
+                    localToolDisplay = localToolDisplay,
                 ))
             }
         },
@@ -872,6 +956,7 @@ private suspend fun archiveAssistant(
     conversationRepository: ConversationRepository,
     args: JsonObject,
     kind: String,
+    localToolDisplay: ((LocalToolOption) -> LocalToolDisplayInfo?)? = null,
 ): JsonObject {
     val settings = scope.readSettings()
     val target = scope.target(settings, args)
@@ -891,7 +976,11 @@ private suspend fun archiveAssistant(
             "conversations_preserved" to true,
             "recoverable" to true,
             "modified_fields" to listOf("status"),
-            "snapshot" to target.toFullJson(settings, includeFieldMetadata = false),
+            "snapshot" to target.toFullJson(
+                settings,
+                includeFieldMetadata = false,
+                localToolDisplay = localToolDisplay,
+            ),
             "revision" to assistantConfigRevision(target),
         )
     }
@@ -933,6 +1022,7 @@ private suspend fun archiveAssistant(
         "snapshot" to actual.toFullJson(
             scope.readSettings(),
             includeFieldMetadata = false,
+            localToolDisplay = localToolDisplay,
         ),
         "warning" to if (target.id == scope.callerId) {
             "已停用/归档当前调用角色；之后的工具调用需由鹿溪或其他角色发起。"
@@ -1240,7 +1330,14 @@ private class RoleToolScope(
 
 private val Assistant.bindingsLocked: Boolean get() = id == DefaultAssistant.id || isBuiltIn
 
-private fun assistantSummary(assistant: Assistant): JsonObject = buildJsonObject {
+private fun assistantSummary(
+    assistant: Assistant,
+    localToolDisplay: ((LocalToolOption) -> LocalToolDisplayInfo?)? = null,
+): JsonObject = buildJsonObject {
+    val enabledTools = assistant.effectiveLocalTools.distinct()
+    val resolver: (LocalToolOption) -> LocalToolDisplayInfo? = localToolDisplay ?: { option ->
+        LocalToolCatalog.displayInfo(option)
+    }
     put("id", assistant.id.toString())
     put("revision", assistantConfigRevision(assistant))
     put("name", assistant.name)
@@ -1250,6 +1347,19 @@ private fun assistantSummary(assistant: Assistant): JsonObject = buildJsonObject
     put("model_id", assistant.chatModelId?.toString())
     put("role_source", if (assistant.bindingsLocked) "builtin" else "user")
     put("status", "active")
+    put("local_tools", JsonArray(enabledTools.map { JsonPrimitive(it.assistantToolKey()) }))
+    put(
+        "local_tools_resolved",
+        JsonArray(enabledTools.mapNotNull { option ->
+            resolver(option)?.toJson(enabled = true)
+        }),
+    )
+    put(
+        "available_local_tools",
+        JsonArray(assistantAllToolOptions.distinct().mapNotNull { option ->
+            resolver(option)?.toJson(enabled = option in enabledTools)
+        }),
+    )
 }
 
 private val targetProperties = mapOf(
@@ -1299,7 +1409,7 @@ private val assistantPatchProperties = mapOf(
     "enable_recent_chats_reference" to field("boolean", "Enable recent chat references."),
     "enable_web_search" to field("boolean", "Enable web search for this role."),
     "tool_call_strategy" to field("string", "Tool call strategy.", "AUTO", "REQUIRED"),
-    "local_tools" to stringArray("Replace the role's local tools using their setting IDs."),
+    "local_tools" to stringArray("Replace the role's local tools using their internal ids/keys from assistant_binding_options; use display_name when speaking to the user."),
     "skills" to stringArray("Replace the role's enabled installed skills by name."),
     "mcp_servers" to stringArray("Replace the role's MCP server UUIDs."),
     "presets" to stringArray("Replace the role's preset UUIDs."),

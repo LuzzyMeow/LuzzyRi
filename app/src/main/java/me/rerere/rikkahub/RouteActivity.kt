@@ -170,11 +170,26 @@ private const val UPDATE_IGNORE_MILLIS = 24L * 60 * 60 * 1000
 private var updatePromptedInProcess = false
 
 private fun Intent.sharedUris(): List<Uri> = buildList {
-    clipData?.let { clip ->
-        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
+    fun addUri(uri: Uri?) {
+        if (uri != null && uri.scheme != null && uri !in this) add(uri)
     }
-    getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uri -> if (uri !in this) add(uri) }
-    getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.forEach { uri -> if (uri !in this) add(uri) }
+
+    fun addExtra(value: Any?) {
+        when (value) {
+            is Uri -> addUri(value)
+            is String -> addUri(runCatching { value.toUri() }.getOrNull())
+            is Iterable<*> -> value.forEach(::addExtra)
+            is Array<*> -> value.forEach(::addExtra)
+        }
+    }
+
+    // Some senders only set the data URI (and rely on the read grant attached to it). Ignore
+    // http(s) data URIs here: those are share text/link targets, not files to copy.
+    data?.takeIf { it.scheme == "content" || it.scheme == "file" }?.let(::addUri)
+    clipData?.let { clip ->
+        for (index in 0 until clip.itemCount) addUri(clip.getItemAt(index).uri)
+    }
+    addExtra(extras?.get(Intent.EXTRA_STREAM))
 }
 
 /** 打开指定会话的聊天页 */
@@ -429,7 +444,9 @@ class RouteActivity : ComponentActivity() {
                                     files = (key.files + externalShareFiles[key.id].orEmpty())
                                         .distinct()
                                         .map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) }
+                                    nodeId = key.nodeId?.let { Uuid.parse(it) },
+                                    fileNames = key.fileNames,
+                                    fileMimes = key.fileMimes,
                                 )
                             }
 
@@ -787,6 +804,8 @@ sealed interface Screen : NavKey {
         val id: String,
         val text: String? = null,
         val files: List<String> = emptyList(),
+        val fileNames: List<String> = emptyList(),
+        val fileMimes: List<String> = emptyList(),
         val nodeId: String? = null,
         val acceptsExternalShares: Boolean = false,
     ) : Screen

@@ -1,7 +1,11 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RpAnalysisParsingTest {
@@ -11,7 +15,7 @@ class RpAnalysisParsingTest {
             "$number. 字段$number：这是第${number}项内容"
         }
 
-        val result = extractRpAnalysisFields(raw, strict = true)
+        val result = extractRpAnalysisFields(raw)
 
         assertEquals(raw, result)
         assertEquals((1..14).toSet(), rpReviewFieldNumbers(result))
@@ -40,7 +44,7 @@ class RpAnalysisParsingTest {
             appendLine("这里是不应进入分析节点的正文。")
         }
 
-        val result = extractRpAnalysisFields(raw, strict = true)
+        val result = extractRpAnalysisFields(raw)
         val lines = result.lines()
 
         assertEquals(14, lines.size)
@@ -56,17 +60,79 @@ class RpAnalysisParsingTest {
     fun `incomplete field set does not pass review validation`() {
         val raw = (1..13).joinToString("\n") { number -> "$number. 字段内容$number" }
 
-        val result = extractRpAnalysisFields(raw, strict = true)
+        val result = extractRpAnalysisFields(raw)
 
         assertEquals((1..13).toSet(), rpReviewFieldNumbers(result))
         assertEquals(13, rpReviewFieldNumbers(result).size)
     }
 
     @Test
-    fun `streaming preview keeps unnumbered text until fields appear`() {
+    fun `unnumbered prose never appears in the RP analysis node`() {
         val partial = "正在分析当前轮次"
 
-        assertEquals(partial, extractRpAnalysisFields(partial, strict = false))
-        assertEquals("", extractRpAnalysisFields(partial, strict = true))
+        assertEquals("", extractRpAnalysisFields(partial))
+        assertEquals(
+            "",
+            extractRpAnalysisFields("第2日 20:00\n\n他推开门，雨声顺着走廊漫进来。"),
+        )
+    }
+
+    @Test
+    fun `analysis prompt is appended after existing system content and repeated in final user directive`() {
+        val messages = listOf(
+            UIMessage.system("角色卡和原有系统设置"),
+            UIMessage.user("本轮输入"),
+        )
+
+        val result = applyRpRequestPrompt(
+            messages = messages,
+            rpEnhancementPrompt = "只输出十四项 RP 分析",
+            rpAnalysisPhase = true,
+        )
+
+        val systemText = result.first { it.role == MessageRole.SYSTEM }.toText()
+        assertTrue(systemText.startsWith("角色卡和原有系统设置"))
+        assertTrue(systemText.endsWith("只输出十四项 RP 分析"))
+        assertEquals(messages.size, result.size)
+        assertEquals(MessageRole.USER, result.last().role)
+        assertTrue(result.last().toText().startsWith("本轮输入"))
+        assertTrue(result.last().toText().contains("<rp_analysis_only>"))
+        assertTrue(result.last().toText().contains("14 行"))
+        assertEquals(14, RP_ENHANCEMENT_FIELDS.size)
+    }
+
+    @Test
+    fun `analysis token limit raises low values and preserves configured boundaries`() {
+        assertEquals(1024, rpAnalysisMaxTokens(128) ?: -1)
+        assertEquals(4096, rpAnalysisMaxTokens(4096) ?: -1)
+        assertNull(rpAnalysisMaxTokens(null))
+    }
+
+    @Test
+    fun `final response prompt does not add an analysis only user directive`() {
+        val messages = listOf(
+            UIMessage.system("角色卡"),
+            UIMessage.user("本轮输入"),
+        )
+
+        val result = applyRpRequestPrompt(
+            messages = messages,
+            rpEnhancementPrompt = "生成最终正文",
+            rpAnalysisPhase = false,
+        )
+
+        assertEquals(messages.size, result.size)
+        assertTrue(result.first().toText().endsWith("生成最终正文"))
+        assertFalse(result.last().toText().contains("<rp_analysis_only>"))
+    }
+
+    @Test
+    fun `retry prompt names missing fields and still asks for all fourteen`() {
+        val prompt = rpEnhancementRetryRequest(missingFields = listOf(3, 11))
+
+        assertTrue(prompt.contains("3. 关系、边界与双方能动性"))
+        assertTrue(prompt.contains("11. 角色心理如何影响选择"))
+        assertTrue(prompt.contains("14. 因果、时间、知识、行动和关系一致性"))
+        assertTrue(prompt.contains("本步骤只输出以上 14 行"))
     }
 }

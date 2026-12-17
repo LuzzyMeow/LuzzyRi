@@ -65,6 +65,7 @@ private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = setOf(
     "bilibili_subtitle_get",
     "bilibili_comments_get",
     "bilibili_danmaku_get",
+    "bilibili_dynamic_get",
 )
 
 internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boolean {
@@ -125,6 +126,8 @@ class ChatToolFactory(
                     rpGrepResultCount = assistant.rpGrepResultCount,
                     // 知识库工具按角色作用域：工具只能访问与该 assistantId 绑定的库。
                     assistantId = assistant.id.toString(),
+                    workspaceRepository = workspaceRepository,
+                    preferredWorkspaceId = assistant.workspaceId?.toString(),
                 )
             )
             val ownerId = assistant.id.toString()
@@ -136,6 +139,8 @@ class ChatToolFactory(
                         ownerId = ownerId,
                         skillManager = skillManager,
                         workspaceRepository = workspaceRepository,
+                        context = context,
+                        craftApps = craftStore.manifest.value.apps,
                     )
                 )
             }

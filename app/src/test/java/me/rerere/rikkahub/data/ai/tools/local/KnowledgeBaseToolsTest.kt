@@ -183,11 +183,20 @@ class KnowledgeBaseToolsTest {
                 KnowledgeToolNames.EDIT_NOTE,
                 KnowledgeToolNames.DELETE_ITEM,
                 KnowledgeToolNames.REBUILD,
+                KnowledgeToolNames.IMPORT_FILE,
+                KnowledgeToolNames.JOB_STATUS,
+                KnowledgeToolNames.ITEM_CHUNKS,
+                KnowledgeToolNames.RETRY,
+                KnowledgeToolNames.LIBRARY_MANAGE,
             ),
             tools.map { it.name },
         )
         assertEquals(
-            setOf("kb_search", "kb_recall_test", "kb_read", "kb_list", "kb_note_add", "kb_note_edit", "kb_item_delete", "kb_rebuild"),
+            setOf(
+                "kb_search", "kb_recall_test", "kb_read", "kb_list",
+                "kb_note_add", "kb_note_edit", "kb_item_delete", "kb_rebuild",
+                "kb_import_file", "kb_job_status", "kb_item_chunks", "kb_retry", "kb_library_manage",
+            ),
             KnowledgeToolNames.ALL,
         )
     }

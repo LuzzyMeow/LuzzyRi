@@ -47,8 +47,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
@@ -68,9 +70,12 @@ import me.rerere.ui.toast.ToastType
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
@@ -88,6 +93,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.ChatFileCopy
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
@@ -111,7 +117,9 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.utils.base64Decode
+import me.rerere.rikkahub.utils.chatAttachmentPart
 import me.rerere.rikkahub.utils.navigateToChatPage
+import java.io.File
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
@@ -125,7 +133,14 @@ private const val INITIAL_VISIBLE_MESSAGES = 50
 private const val OLDER_MESSAGE_PAGE = 30
 
 @Composable
-fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
+fun ChatPage(
+    id: Uuid,
+    text: String?,
+    files: List<Uri>,
+    nodeId: Uuid? = null,
+    fileNames: List<String> = emptyList(),
+    fileMimes: List<String> = emptyList(),
+) {
     val vm: ChatVM = koinViewModel(
         parameters = {
             parametersOf(id.toString())
@@ -134,6 +149,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     val filesManager: FilesManager = koinInject()
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
 
     val setting by vm.settings.collectAsStateWithLifecycle()
     val conversation by vm.conversation.collectAsStateWithLifecycle()
@@ -207,32 +224,84 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
     var consumedInitialUris by rememberSaveable(id.toString()) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(files, text) {
-        val isInitialContent = vm.consumeInitialContent()
-        val newFiles = files.filterNot { it.toString() in consumedInitialUris }
-        if (newFiles.isNotEmpty()) {
-            val localFiles = filesManager.createChatFilesByContents(newFiles)
-            val contentTypes = newFiles.mapNotNull { file ->
-                filesManager.getFileMimeType(file)
-            }
-            val parts = buildList {
-                localFiles.forEachIndexed { index, file ->
-                    val type = contentTypes.getOrNull(index)
-                    if (type?.startsWith("image/") == true) {
-                        add(UIMessagePart.Image(url = file.toString()))
-                    } else if (type?.startsWith("video/") == true) {
-                        add(UIMessagePart.Video(url = file.toString()))
-                    } else if (type?.startsWith("audio/") == true) {
-                        add(UIMessagePart.Audio(url = file.toString()))
-                    }
+    val latestFiles by rememberUpdatedState(files)
+    val latestText by rememberUpdatedState(text)
+    val latestFileNames by rememberUpdatedState(fileNames)
+    val latestFileMimes by rememberUpdatedState(fileMimes)
+    LaunchedEffect(id) {
+        snapshotFlow {
+            InitialChatFiles(
+                files = latestFiles,
+                text = latestText,
+                names = latestFileNames,
+                mimes = latestFileMimes,
+            )
+        }.collect { request ->
+            val requestedFiles = request.files
+            val requestedText = request.text
+            val isInitialContent = vm.consumeInitialContent()
+            if (isInitialContent) requestedText?.base64Decode()?.let { decodedText ->
+                if (decodedText.isNotEmpty()) {
+                    inputState.setMessageText(decodedText)
                 }
             }
-            inputState.messageContent = inputState.messageContent + parts
-            consumedInitialUris = consumedInitialUris + newFiles.map(Uri::toString)
-        }
-        if (isInitialContent) text?.base64Decode()?.let { decodedText ->
-            if (decodedText.isNotEmpty()) {
-                inputState.setMessageText(decodedText)
+            val newFiles = requestedFiles.mapIndexedNotNull { index, uri ->
+                if (uri.toString() in consumedInitialUris) null else index to uri
+            }
+            if (newFiles.isEmpty()) return@collect
+
+            val copies = withContext(Dispatchers.IO) {
+                val alreadyUploaded = mutableListOf<ChatFileCopy>()
+                val pending = mutableListOf<Uri>()
+                val uploadRoot = runCatching { filesManager.uploadDirectory().canonicalPath }.getOrNull()
+                newFiles.forEach { (index, uri) ->
+                    val path = uri.path
+                    val file = if (uri.scheme == "file" && path != null) File(path) else null
+                    val name = request.names.getOrNull(index)?.takeIf { it.isNotBlank() }
+                    val mime = request.mimes.getOrNull(index)?.takeIf { it.isNotBlank() }
+                    val insideUpload = file != null && file.isFile && uploadRoot != null &&
+                        runCatching {
+                            file.canonicalPath.startsWith(uploadRoot + File.separator)
+                        }.getOrDefault(false)
+                    if (insideUpload && name != null && mime != null) {
+                        alreadyUploaded += ChatFileCopy(
+                            sourceUri = uri,
+                            uri = uri,
+                            fileName = name,
+                            mimeType = mime,
+                        )
+                    } else {
+                        pending += uri
+                    }
+                }
+                alreadyUploaded + filesManager.createChatFileCopies(pending)
+            }
+            val parts = copies.map { copy ->
+                chatAttachmentPart(
+                    url = copy.uri.toString(),
+                    fileName = copy.fileName,
+                    mimeType = copy.mimeType,
+                )
+            }
+            if (parts.isNotEmpty()) {
+                inputState.messageContent = inputState.messageContent + parts
+            }
+            val copiedSourceUris = copies.mapTo(mutableSetOf()) { it.sourceUri.toString() }
+            consumedInitialUris = consumedInitialUris + copiedSourceUris
+
+            val failedUris = newFiles.map { it.second }.filterNot { it.toString() in copiedSourceUris }
+            if (failedUris.isNotEmpty()) {
+                val failedNames = withContext(Dispatchers.IO) {
+                    failedUris.map { uri ->
+                        filesManager.getFileNameFromUri(uri) ?: uri.toString()
+                    }
+                }
+                failedNames.forEach { fileName ->
+                    toaster.show(
+                        context.getString(R.string.chat_input_file_read_failed, fileName),
+                        type = ToastType.Error,
+                    )
+                }
             }
         }
     }
@@ -411,6 +480,13 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
         )
     }
 }
+
+private data class InitialChatFiles(
+    val files: List<Uri>,
+    val text: String?,
+    val names: List<String>,
+    val mimes: List<String>,
+)
 
 @Composable
 private fun ConversationLoadingPlaceholder(modifier: Modifier = Modifier) {

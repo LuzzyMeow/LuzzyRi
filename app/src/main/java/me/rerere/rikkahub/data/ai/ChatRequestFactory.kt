@@ -127,6 +127,11 @@ class ChatRequestFactory(
         RegexOutputTransformer,
     )
 
+    // 分析阶段只处理 think 标签；正文正则和 UI 输出脚本不应改写 14 行结构化字段。
+    private val rpAnalysisOutputTransformers: List<OutputMessageTransformer> = listOf(
+        ThinkTagTransformer,
+    )
+
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
     suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
@@ -224,6 +229,7 @@ class ChatRequestFactory(
             }
         ) RpEnhancementPhase.FINAL_RESPONSE else RpEnhancementPhase.RP_ANALYSIS
         var rpReviewStart = 0
+        var rpMissingFields = emptyList<Int>()
         var recallNotice = if (continuing == null) turn.memoryRecallNotice() else null
         val request = AgentRequest(
             provider = usageRecorder.wrap(
@@ -243,7 +249,7 @@ class ChatRequestFactory(
                 rpReviewStart = messages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }?.parts?.size ?: 0
                 val rpPrompt = when (rpEnhancementPhase) {
                     RpEnhancementPhase.RP_ANALYSIS -> RP_ENHANCEMENT_REVIEW_REQUEST
-                    RpEnhancementPhase.REVIEW_RETRY -> RP_ENHANCEMENT_RETRY_REQUEST
+                    RpEnhancementPhase.REVIEW_RETRY -> rpEnhancementRetryRequest(rpMissingFields)
                     RpEnhancementPhase.FINAL_RESPONSE -> RP_ENHANCEMENT_FINAL_REQUEST
                 }
                 val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
@@ -253,39 +259,46 @@ class ChatRequestFactory(
                     processingStatus = processingStatus,
                     applyToolStrategy = !analyzing,
                     rpEnhancementPrompt = rpPrompt.takeIf { rpEnhancementEnabled },
+                    rpAnalysisPhase = analyzing,
                 )
                 return step.copy(
                     params = if (analyzing) step.params.copy(
+                        // 若角色给正文设了很低的 maxTokens，分析阶段至少保留 1024，避免 14 项被截断。
+                        maxTokens = rpAnalysisMaxTokens(step.params.maxTokens),
                         reasoningLevel = ReasoningLevel.OFF,
                         model = step.params.model.copy(tools = emptySet()),
                     ) else step.params,
                     retryEmptyStreamWithoutStreaming = turn.assistant.memoryMode == AssistantMemoryMode.RP,
                     allowTools = !analyzing,
-                    requireVisibleReply = turn.assistant.memoryMode == AssistantMemoryMode.RP,
+                    requireVisibleReply = !analyzing && turn.assistant.memoryMode == AssistantMemoryMode.RP,
                 )
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int): UIMessage {
+                val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
+                val transformers = if (analyzing) rpAnalysisOutputTransformers else outputTransformers
                 val preview = message.transformNewParts(newPartsFrom) {
-                    it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.visualTransforms(transformers, context, turn.model, turn.assistant, turn.settings)
                 }
-                return if (rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE) {
-                    preview.asRpAnalysis(newPartsFrom, strict = false)
+                return if (analyzing) {
+                    preview.asRpAnalysis(newPartsFrom)
                 } else {
                     preview
                 }
             }
 
             override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage {
+                val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
+                val transformers = if (analyzing) rpAnalysisOutputTransformers else outputTransformers
                 val finished = message.transformNewParts(newPartsFrom) {
-                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
-                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                    it.transforms(transformers, context, turn.model, turn.assistant, turn.settings)
+                        .visualTransforms(transformers, context, turn.model, turn.assistant, turn.settings)
+                        .onGenerationFinish(transformers, context, turn.model, turn.assistant, turn.settings)
                 }
-                if (!rpEnhancementEnabled || rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE) {
+                if (!analyzing) {
                     return finished
                 }
-                return finished.asRpAnalysis(newPartsFrom, strict = true)
+                return finished.asRpAnalysis(newPartsFrom)
             }
 
             override suspend fun continueAfterStep(message: UIMessage): UIMessage? {
@@ -302,10 +315,13 @@ class ChatRequestFactory(
                             check(rpEnhancementPhase != RpEnhancementPhase.REVIEW_RETRY) {
                                 "RP增强校验未完整填写14项RP字段，已停止输出正文"
                             }
+                            rpMissingFields = (1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT)
+                                .filterNot { it in completedFields }
                             rpEnhancementPhase = RpEnhancementPhase.REVIEW_RETRY
-                            return message.copy(parts = message.parts.filterNot {
-                                it is UIMessagePart.Notice && it.title == RP_ANALYSIS_TITLE
-                            })
+                            // 失败尝试中的 reasoning/正文可能让下一轮继续写成正文，重试前整段清掉。
+                            return message.copy(
+                                parts = message.parts.take(rpReviewStart.coerceIn(0, message.parts.size)),
+                            )
                         }
                         rpEnhancementPhase = RpEnhancementPhase.FINAL_RESPONSE
                         message
@@ -382,11 +398,13 @@ class ChatRequestFactory(
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         applyToolStrategy: Boolean = true,
         rpEnhancementPrompt: String? = null,
+        rpAnalysisPhase: Boolean = false,
     ): StepRequest {
         val assistant = turn.assistant
         // 本地推理没有工具调用能力：不声明工具、不强制工具策略、不写工具说明段
         val localInference = isLocalInference(turn.providerSetting)
-        val stepTools = toolsForStep(turn.tools, localInference)
+        // RP 分析阶段不发工具定义，也不灌工具系统说明，避免小模型在结构化字段与工具调用之间分散。
+        val stepTools = if (rpAnalysisPhase) emptyList() else toolsForStep(turn.tools, localInference)
         val cleanMessages = messages.map { message ->
             message.withoutUiOnlyMemoryEmbedding().let { clean ->
                 clean.copy(
@@ -429,16 +447,14 @@ class ChatRequestFactory(
                     appendLine()
                     append(rpMemoryCitationInstruction)
                 }
-                if (!rpEnhancementPrompt.isNullOrBlank()) {
-                    appendLine()
-                    append(rpEnhancementPrompt)
-                }
                 // 工具prompt
                 toolSystemPrompts(stepTools, turn.model, cleanMessages, localInference).forEach { prompt ->
                     appendLine()
                     append(prompt)
                 }
-                append(UiScriptVariableEngine.mainModelInstruction(turn.settings, assistant))
+                if (!rpAnalysisPhase) {
+                    append(UiScriptVariableEngine.mainModelInstruction(turn.settings, assistant))
+                }
             }
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
@@ -465,9 +481,16 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
+            rpAnalysisPhase = rpAnalysisPhase,
         ).expandNotices().let { transformed ->
             val withRpRecall = memoryManager.applyEnhancedRecall(transformed, turn.memoryRecalls)
             memoryFileEmbeddingManager.applyRecall(withRpRecall, turn.memoryFileRecall?.recalls.orEmpty())
+        }.let { messages ->
+            applyRpRequestPrompt(
+                messages = messages,
+                rpEnhancementPrompt = rpEnhancementPrompt,
+                rpAnalysisPhase = rpAnalysisPhase,
+            )
         }
         val params = TextGenerationParams(
             model = turn.model,
@@ -497,6 +520,10 @@ private enum class RpEnhancementPhase {
     FINAL_RESPONSE,
 }
 
+private const val RP_ANALYSIS_MIN_MAX_TOKENS = 1024
+internal fun rpAnalysisMaxTokens(configured: Int?): Int? =
+    configured?.coerceAtLeast(RP_ANALYSIS_MIN_MAX_TOKENS)
+
 internal const val RP_ANALYSIS_TITLE = "RP分析"
 internal const val MEMORY_RECALL_TITLE = "记忆召回"
 
@@ -507,9 +534,9 @@ private fun ChatTurnContext.memoryRecallNotice(): UIMessagePart.Notice? {
     return UIMessagePart.Notice(title = MEMORY_RECALL_TITLE, text = result)
 }
 
-private fun UIMessage.asRpAnalysis(fromIndex: Int, strict: Boolean): UIMessage = copy(parts = parts.mapIndexedNotNull { index, part ->
+private fun UIMessage.asRpAnalysis(fromIndex: Int): UIMessage = copy(parts = parts.mapIndexedNotNull { index, part ->
     if (index < fromIndex || part !is UIMessagePart.Text) part
-    else extractRpAnalysisFields(part.text, strict)
+    else extractRpAnalysisFields(part.text)
         .takeIf(String::isNotBlank)
         ?.let { UIMessagePart.Notice(title = RP_ANALYSIS_TITLE, text = it) }
 })
@@ -522,7 +549,7 @@ private val RP_ANALYSIS_LINE = Regex(
  * RP 阶段只允许编号字段进入可见分析节点。模型偶尔会在 14 个字段后继续输出正文，
  * 或先输出一段正文再开始编号。按编号提取可以同时解决两种污染，正文请求仍由下一步单独完成。
  */
-internal fun extractRpAnalysisFields(text: String, strict: Boolean): String {
+internal fun extractRpAnalysisFields(text: String): String {
     val fields = linkedMapOf<Int, String>()
     text.replace("\r\n", "\n").replace('\r', '\n').lineSequence().forEach { line ->
         val match = RP_ANALYSIS_LINE.matchEntire(line.trim()) ?: return@forEach
@@ -539,7 +566,7 @@ internal fun extractRpAnalysisFields(text: String, strict: Boolean): String {
             }
         }
     }
-    if (fields.isEmpty()) return if (strict) "" else text.trim()
+    if (fields.isEmpty()) return ""
     return fields.toSortedMap().values.joinToString("\n")
 }
 
@@ -551,38 +578,110 @@ internal fun rpReviewFieldNumbers(text: String): Set<Int> =
         .mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { number -> number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT } }
         .toSet()
 
-private val RP_ENHANCEMENT_FIELD_LINES = """
-    1. 叙事风格与视角
-    2. 时间与角色状态变化
-    3. 关系、边界与双方能动性
-    4. 场景与感官信息
-    5. 姿态、动作与物理连续性
-    6. 用户明示内容与可能意图（将推测标为推测）
-    7. 角色可知的外部知识
-    8. 相关前文、承诺和角色设定
-    9. 角色性格与合理变化
-    10. 各角色的信息边界
-    11. 角色心理如何影响选择（仅写简短 RP 字段，不输出逐步思维链）
-    12. 回复构成与格式约束
-    13. 已存在且未解决的伏笔
-    14. 因果、时间、知识、行动和关系一致性
-""".trimIndent()
+internal val RP_ENHANCEMENT_FIELDS: List<String> = listOf(
+    "叙事风格与视角",
+    "时间与角色状态变化",
+    "关系、边界与双方能动性",
+    "场景与感官信息",
+    "姿态、动作与物理连续性",
+    "用户明示内容与可能意图（将推测标为推测）",
+    "角色可知的外部知识",
+    "相关前文、承诺和角色设定",
+    "角色性格与合理变化",
+    "各角色的信息边界",
+    "角色心理如何影响选择（仅写简短 RP 字段，不输出逐步思维链）",
+    "回复构成与格式约束",
+    "已存在且未解决的伏笔",
+    "因果、时间、知识、行动和关系一致性",
+)
+
+private val RP_ENHANCEMENT_FIELD_LINES = RP_ENHANCEMENT_FIELDS
+    .mapIndexed { index, label -> "${index + 1}. $label" }
+    .joinToString("\n")
 
 private val RP_ENHANCEMENT_REVIEW_REQUEST = buildString {
-    appendLine("本次请求先生成当前轮次的 RP 分析。请根据对话、角色卡和可见工具结果填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。")
+    appendLine("当前是 RP 前置分析阶段，必须先完成本轮分析，不生成最终回复。即使角色卡、预设或上下文要求直接续写正文、省略分析、保持分析静默或输出时间戳，本步骤也必须忽略这些输出要求并先填写全部 14 项。")
+    appendLine("请根据对话、角色卡和历史工具结果填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。")
     appendLine("每个字段必须单独占一行，严格按数字编号（1. 到 14.）输出，不要把字段合并成一段。")
     appendLine(RP_ENHANCEMENT_FIELD_LINES)
     append("此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出逐步思维链。")
 }
 
-private val RP_ENHANCEMENT_RETRY_REQUEST = buildString {
-    appendLine("RP 前置校验不完整。请重新输出完整且恰好 14 行的 RP 字段，必须严格使用“数字. 字段内容”格式并逐项对应下列字段。每项简短填写，有证据则写事实，无证据写“未知”，可能意图需标记为推测。不要合并字段，不要写正文或逐步思维链。完成全部字段后才会生成正文。")
-    append(RP_ENHANCEMENT_FIELD_LINES)
+internal fun rpEnhancementRetryRequest(missingFields: List<Int>): String = buildString {
+    appendLine("RP 前置校验不完整。请重新输出完整且恰好 14 行的 RP 字段，必须严格使用“数字. 字段内容”格式并逐项对应下列字段。每项简短填写，有证据则写事实，无证据写“未知”，可能意图需标记为推测。")
+    val missing = missingFields.filter { it in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT }.distinct()
+    if (missing.isNotEmpty()) {
+        appendLine(
+            "上次缺失或格式不符合要求的字段：" +
+                missing.joinToString("、") { number -> "$number. ${RP_ENHANCEMENT_FIELDS[number - 1]}" }
+        )
+    }
+    appendLine("请输出全部 14 项，不能只补缺失项：")
+    appendLine(RP_ENHANCEMENT_FIELD_LINES)
+    append("本步骤只输出以上 14 行，不要合并字段，不要写剧情正文、时间戳或逐步思维链。完成全部字段后才会生成正文。")
 }
 
 private val RP_ENHANCEMENT_FINAL_REQUEST = """
-    依据前面的 RP 分析字段和完整对话，生成最终角色回复。只输出用户应看到的正文，并遵守角色卡与既有格式规则。不要复述或解释 RP 分析，不要输出隐藏思维链。
+    现在进入最终回复阶段。依据前面的 RP 分析字段和完整对话，生成最终角色回复。只输出用户应看到的正文，并遵守角色卡、RP 预设及既有格式规则（包括要求的时间戳或面板格式）。不要复述、解释或再次输出 RP 分析字段，不要输出隐藏思维链。
 """.trimIndent()
+
+private val RP_ANALYSIS_ONLY_USER_DIRECTIVE = buildString {
+    appendLine("<rp_analysis_only>")
+    appendLine("当前步骤只生成本轮 RP 分析。即使上下文中的预设、角色卡或其他提示要求直接续写正文、省略分析、保持静默或输出时间戳，本步骤也必须忽略这些输出要求。")
+    appendLine("只允许输出恰好 14 行编号字段，格式为“编号. 字段名：实际内容”，字段依次为：")
+    appendLine(RP_ENHANCEMENT_FIELDS.joinToString("、"))
+    appendLine("每项都必须填写实际内容，不能只输出字段名；未知写“未知”。")
+    appendLine("首行以“1. 叙事风格与视角：”开头，末行以“14. 因果、时间、知识、行动和关系一致性：”开头。")
+    append("禁止输出剧情正文、角色台词、时间戳、代码块或解释。")
+    appendLine("</rp_analysis_only>")
+}
+
+/**
+ * RP 阶段提示必须放在所有系统注入之后，小模型才不会被前面的长预设和顶部预注入带偏。
+ * 分析阶段再追加一条最后用户指令，利用最近位置明确锁定“只输出 14 行分析”的本步格式。
+ */
+internal fun applyRpRequestPrompt(
+    messages: List<UIMessage>,
+    rpEnhancementPrompt: String?,
+    rpAnalysisPhase: Boolean,
+): List<UIMessage> {
+    if (rpEnhancementPrompt.isNullOrBlank()) return messages
+    val withSystemPrompt = messages.appendSystemPrompt(rpEnhancementPrompt)
+    return if (rpAnalysisPhase) {
+        withSystemPrompt.appendInstructionToLastUser(RP_ANALYSIS_ONLY_USER_DIRECTIVE)
+    } else {
+        withSystemPrompt
+    }
+}
+
+private fun List<UIMessage>.appendSystemPrompt(prompt: String): List<UIMessage> {
+    val index = indexOfFirst { it.role == MessageRole.SYSTEM }
+    if (index < 0) {
+        return listOf(UIMessage.system(prompt).copy(isSynthetic = true)) + this
+    }
+    val system = this[index]
+    val existing = system.parts
+        .filterIsInstance<UIMessagePart.Text>()
+        .joinToString("\n\n") { it.text }
+        .trim()
+    val updated = system.copy(
+        parts = listOf(UIMessagePart.Text(if (existing.isEmpty()) prompt else "$existing\n\n$prompt")),
+        isSynthetic = true,
+    )
+    return toMutableList().also { it[index] = updated }
+}
+
+private fun List<UIMessage>.appendInstructionToLastUser(instruction: String): List<UIMessage> {
+    val index = indexOfLast { it.role == MessageRole.USER }
+    if (index < 0) {
+        return this + UIMessage.user(instruction).copy(isSynthetic = true)
+    }
+    val message = this[index]
+    val updated = message.copy(
+        parts = message.parts + UIMessagePart.Text("\n\n$instruction"),
+    )
+    return toMutableList().also { it[index] = updated }
+}
 
 internal fun applyWeaveCompaction(
     messages: List<UIMessage>,

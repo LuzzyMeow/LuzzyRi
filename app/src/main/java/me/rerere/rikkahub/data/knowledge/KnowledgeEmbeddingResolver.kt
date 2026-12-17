@@ -33,6 +33,12 @@ internal fun supportsKnowledgeModel(provider: ProviderSetting, model: Model): Bo
     model.type == ModelType.EMBEDDING && (provider !is ProviderSetting.Google ||
         model.modelId.removePrefix("models/") in setOf("gemini-embedding-001", "gemini-embedding-2"))
 
+/** Prefer multimodal Gemini embedding-2, then Gemini embedding text models, then the first usable model. */
+internal fun pickPreferredEmbeddingModel(candidates: List<ResolvedEmbeddingModel>): ResolvedEmbeddingModel? =
+    candidates.firstOrNull { it.supportsMedia() }
+        ?: candidates.firstOrNull { it.model.modelId.removePrefix("models/").startsWith("gemini-embedding") }
+        ?: candidates.firstOrNull()
+
 /**
  * 一个已解析出来的嵌入模型：提供商配置 + 模型本身。
  *
@@ -72,9 +78,66 @@ data class ResolvedEmbeddingModel(
  * [KnowledgeEmbeddingResolver] 是唯一的生产实现；抽成接口只是为了让 `KnowledgeRecallTester`
  * 的单测不必构造需要 Android `Context` 的 `ProviderManager` 与 `SettingsStore`。
  */
+/** One embedding model the user can pick right now. */
+data class AvailableEmbeddingModel(
+    val modelId: String,
+    val providerId: String,
+    val providerName: String,
+    val modelName: String,
+    val modelKey: String,
+    val supportsMedia: Boolean,
+) {
+    fun label(): String = "$providerName / $modelName".trim()
+}
+
+/** Detailed result of resolving a library's embedding binding. */
+data class EmbeddingModelResolution(
+    val resolved: ResolvedEmbeddingModel?,
+    val configuredModelId: String?,
+    val configuredModelValid: Boolean,
+    val usedFallback: Boolean,
+    val message: String?,
+    val available: List<AvailableEmbeddingModel>,
+) {
+    val availableSummary: String
+        get() = if (available.isEmpty()) {
+            "no embedding model is configured"
+        } else {
+            available.joinToString("; ") { "${it.modelId} (${it.label()})" }
+        }
+}
+
 interface KnowledgeEmbeddingGateway {
     /** 已绑定的库必须命中绑定。未绑定的库才进行自动预选。 */
     suspend fun resolveForBase(base: KnowledgeBaseEntity): ResolvedEmbeddingModel?
+
+    /**
+     * Detailed resolution with fallback diagnostics.
+     *
+     * Test fakes only need to implement [resolveForBase]; production overrides this with the
+     * full validation / fallback behaviour.
+     */
+    suspend fun resolveForBaseDetailed(base: KnowledgeBaseEntity): EmbeddingModelResolution {
+        val resolved = resolveForBase(base)
+        val available = if (resolved == null) emptyList() else listOf(
+            AvailableEmbeddingModel(
+                modelId = resolved.modelId,
+                providerId = resolved.providerId,
+                providerName = resolved.providerSetting.name,
+                modelName = resolved.model.displayName.ifBlank { resolved.model.modelId },
+                modelKey = resolved.model.modelId,
+                supportsMedia = resolved.supportsMedia(),
+            )
+        )
+        return EmbeddingModelResolution(
+            resolved = resolved,
+            configuredModelId = base.embeddingModelId,
+            configuredModelValid = resolved != null && (base.embeddingModelId == null || base.embeddingModelId == resolved.modelId),
+            usedFallback = false,
+            message = if (resolved == null) "No usable embedding model is configured." else null,
+            available = available,
+        )
+    }
 
     /** 一次请求拿回 [inputs] 对应的向量；不切批、不校验。 */
     suspend fun requestEmbeddings(
@@ -100,12 +163,70 @@ class KnowledgeEmbeddingResolver(
      * 按保存的供应商与模型 UUID 解析绑定。旧数据没有供应商 UUID 时要求模型 UUID 唯一。
      */
     override suspend fun resolveForBase(base: KnowledgeBaseEntity): ResolvedEmbeddingModel? {
-        val providers = settingsStore.awaitLoaded().providers
-        val configuredId = base.embeddingModelId
-        if (configuredId != null) return findEmbeddingModel(providers, configuredId, base.embeddingProviderId)
-        if (base.embeddingProviderId != null || base.dimensions > 0) return null
-        return pickEmbeddingModel(providers)
+        return resolveForBaseDetailed(base).resolved
     }
+
+    override suspend fun resolveForBaseDetailed(base: KnowledgeBaseEntity): EmbeddingModelResolution {
+        val providers = settingsStore.awaitLoaded().providers
+        val available = availableEmbeddingModels(providers)
+        val configuredId = base.embeddingModelId
+        if (configuredId != null) {
+            val found = findEmbeddingModel(providers, configuredId, base.embeddingProviderId)
+            if (found != null) {
+                return EmbeddingModelResolution(
+                    resolved = found,
+                    configuredModelId = configuredId,
+                    configuredModelValid = true,
+                    usedFallback = false,
+                    message = null,
+                    available = available,
+                )
+            }
+            val fallback = pickBestEmbeddingModel(providers, available)
+            val message = if (fallback == null) {
+                "Configured embedding model $configuredId is no longer valid and no usable embedding model is configured. " +
+                    "Available models: ${available.joinToString("; ") { it.modelId }.ifBlank { "none" }}"
+            } else {
+                "Configured embedding model $configuredId is no longer valid; falling back to " +
+                    "${fallback.modelId} (${fallback.providerSetting.name} / ${fallback.model.displayName.ifBlank { fallback.model.modelId }}). " +
+                    "Available models: ${available.joinToString("; ") { it.modelId }}"
+            }
+            Logging.log(TAG, "库 ${base.id} 的嵌入模型 $configuredId 失效：$message")
+            return EmbeddingModelResolution(
+                resolved = fallback,
+                configuredModelId = configuredId,
+                configuredModelValid = false,
+                usedFallback = fallback != null,
+                message = message,
+                available = available,
+            )
+        }
+        val fallback = pickBestEmbeddingModel(providers, available)
+        return if (fallback == null) {
+            EmbeddingModelResolution(
+                resolved = null,
+                configuredModelId = null,
+                configuredModelValid = false,
+                usedFallback = false,
+                message = "未配置可用的嵌入模型，无法建立索引。Available models: none. " +
+                    "请在供应商中启用支持嵌入的模型（例如 gemini-embedding-2）。",
+                available = available,
+            )
+        } else {
+            EmbeddingModelResolution(
+                resolved = fallback,
+                configuredModelId = null,
+                configuredModelValid = false,
+                usedFallback = true,
+                message = "Library has no embedding binding; using ${fallback.modelId} (${fallback.providerSetting.name}).",
+                available = available,
+            )
+        }
+    }
+
+    /** All usable embedding models in provider order. */
+    suspend fun availableEmbeddingModels(): List<AvailableEmbeddingModel> =
+        availableEmbeddingModels(settingsStore.awaitLoaded().providers)
 
     suspend fun findEmbeddingModel(modelId: String, providerId: String? = null): ResolvedEmbeddingModel? =
         findEmbeddingModel(settingsStore.awaitLoaded().providers, modelId, providerId)
@@ -118,6 +239,27 @@ class KnowledgeEmbeddingResolver(
         .filter { it.modelId == modelId && supportsKnowledgeModel(it.providerSetting, it.model) }
         .singleOrNull()
 
+    private fun availableEmbeddingModels(providers: List<ProviderSetting>): List<AvailableEmbeddingModel> =
+        providers.asSequence()
+            .filter(::supportsKnowledgeEmbeddings)
+            .flatMap { provider ->
+                provider.models.asSequence()
+                    .filter { supportsKnowledgeModel(provider, it) }
+                    .map { model ->
+                        AvailableEmbeddingModel(
+                            modelId = model.id.toString(),
+                            providerId = provider.id.toString(),
+                            providerName = provider.name,
+                            modelName = model.displayName.ifBlank { model.modelId },
+                            modelKey = model.modelId,
+                            supportsMedia = provider is ProviderSetting.Google &&
+                                model.modelId.removePrefix("models/") == "gemini-embedding-2",
+                        )
+                    }
+            }
+            .distinctBy { it.modelId }
+            .toList()
+
     /**
      * 自动预选只用文本嵌入。向 Gemini 发送原始文件需要用户显式选择对应模型。
      */
@@ -125,14 +267,22 @@ class KnowledgeEmbeddingResolver(
         pickEmbeddingModel(settingsStore.awaitLoaded().providers)
 
     private fun pickEmbeddingModel(providers: List<ProviderSetting>): ResolvedEmbeddingModel? {
-        return providers.asSequence()
-            .filterIsInstance<ProviderSetting.OpenAI>()
-            .filter(::supportsKnowledgeEmbeddings)
-            .mapNotNull { provider ->
-                provider.models.firstOrNull { it.type == ModelType.EMBEDDING }
-                    ?.let { ResolvedEmbeddingModel(provider, it) }
-            }
-            .firstOrNull()
+        return pickBestEmbeddingModel(providers, availableEmbeddingModels(providers))
+    }
+
+    /**
+     * Prefer a multimodal Gemini embedding model when one is configured, otherwise the first
+     * usable embedding model. Google providers are included (not only OpenAI-compatible ones).
+     */
+    private fun pickBestEmbeddingModel(
+        providers: List<ProviderSetting>,
+        available: List<AvailableEmbeddingModel>,
+    ): ResolvedEmbeddingModel? {
+        val candidates = available.mapNotNull { item ->
+            findEmbeddingModel(providers, item.modelId, item.providerId)
+        }
+        val preferred = pickPreferredEmbeddingModel(candidates) ?: return null
+        return findEmbeddingModel(providers, preferred.modelId, preferred.providerId)
     }
 
     /**

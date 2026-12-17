@@ -5,6 +5,7 @@ import java.util.Locale
 internal fun knowledgeImageMime(fileName: String): String? = when (extensionOf(fileName)) {
     "jpg", "jpeg" -> "image/jpeg"
     "png" -> "image/png"
+    "webp" -> "image/webp"
     else -> null
 }
 

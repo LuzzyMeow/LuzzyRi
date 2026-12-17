@@ -17,7 +17,6 @@ object LuzzyExtraPresets {
                 content = CONTENT,
                 role = MessageRole.SYSTEM,
             ),
-            LuzzyCotPreset.injection,
         )
     }
 
@@ -27,8 +26,9 @@ object LuzzyExtraPresets {
     val autoBoundIds: Set<Uuid> by lazy { LuzzyRpPresets.allIds + allIds }
 
     fun merge(presets: List<PromptInjection.ModeInjection>): List<PromptInjection.ModeInjection> {
-        val missing = all.filter { preset -> presets.none { it.id == preset.id } }
-        return if (missing.isEmpty()) presets else presets + missing
+        val kept = presets.filterNot(LuzzyPresetRules::isRemoved)
+        val missing = all.filter { preset -> kept.none { it.id == preset.id } }
+        return if (missing.isEmpty()) kept else kept + missing
     }
 
     private val CONTENT = """
@@ -90,6 +90,8 @@ object LuzzyPresetRules {
     private val removedIds = setOf(
         Uuid.parse("10000000-0000-4000-8000-000000000013"),
         Uuid.parse("10000000-0000-4000-8000-000000000014"),
+        // 旧内置 COT 预设：14 项分析已由 RP 增强工具统一承担。
+        Uuid.parse("10000000-0000-4000-8000-000000000030"),
     )
 
     val hiddenInLists: Set<Uuid> by lazy {
@@ -99,7 +101,8 @@ object LuzzyPresetRules {
     fun isRemoved(preset: PromptInjection.ModeInjection): Boolean {
         if (preset.id in removedIds) return true
         val name = preset.name.trim().lowercase()
-        return "learning mode" in name ||
+        return name == "cot" ||
+            "learning mode" in name ||
             "学习模式" in name ||
             "思维链" in name
     }

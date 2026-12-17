@@ -102,47 +102,77 @@ class FilesManager(
     fun getFile(entity: ManagedFileEntity): File =
         File(context.filesDir, entity.relativePath)
 
-    fun createChatFilesByContents(uris: List<Uri>): List<Uri> {
-        val newUris = mutableListOf<Uri>()
+    fun uploadDirectory(): File = File(context.filesDir, FileFolders.UPLOAD)
+
+    /**
+     * 将外部 URI 复制到聊天上传目录，并保留每个成功文件对应的原始 URI、显示名和最终 MIME。
+     * 调用方不能通过返回列表下标反查原始 URI，因为失败的项会被跳过。
+     */
+    fun createChatFileCopies(uris: List<Uri>): List<ChatFileCopy> {
+        val copies = mutableListOf<ChatFileCopy>()
+        uris.forEach { uri ->
+            createChatFileCopy(uri)?.let { copies.add(it) }
+        }
+        return copies
+    }
+
+    /**
+     * Copy one external/staging URI into the chat upload directory. [displayName] and [mimeType]
+     * let callers that already know the user-facing name (e.g. workspace files staged under a
+     * temporary UUID filename) keep the original name on the managed file and attachment chip.
+     */
+    fun createChatFileCopy(
+        uri: Uri,
+        displayName: String? = null,
+        mimeType: String? = null,
+    ): ChatFileCopy? {
         val dir = context.filesDir.resolve(FileFolders.UPLOAD)
         if (!dir.exists()) {
             dir.mkdirs()
         }
-        uris.forEach { uri ->
-            runCatching {
-                val sourceName = getFileNameFromUri(uri) ?: uri.lastPathSegment ?: "file"
-                val sourceMime = getFileMimeType(uri)
-                val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
-                val file = dir.resolve(fileName)
-                if (!file.exists()) {
-                    file.createNewFile()
-                }
-                val inputStream = context.contentResolver.openInputStream(uri)
-                    ?: error("Failed to open input stream for $uri")
-                inputStream.use { input ->
-                    file.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                val guessedMime = sourceMime ?: guessMimeType(file, sourceName)
-                trackManagedFile(
-                    folder = FileFolders.UPLOAD,
-                    file = file,
-                    displayName = sourceName,
-                    mimeType = guessedMime
-                )
-                newUris.add(file.toUri())
-            }.onFailure {
-                it.printStackTrace()
-                Log.e(TAG, "createChatFilesByContents: Failed to save file from $uri", it)
-                Logging.log(
-                    TAG,
-                    "createChatFilesByContents: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
-                )
+        return runCatching {
+            val sourceName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: getFileNameFromUri(uri)
+                ?: uri.lastPathSegment
+                ?: "file"
+            val sourceMime = mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: getFileMimeType(uri)
+            val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
+            val file = dir.resolve(fileName)
+            if (!file.exists()) {
+                file.createNewFile()
             }
-        }
-        return newUris
+            val inputStream = context.contentResolver.openInputStream(uri)
+                ?: error("Failed to open input stream for $uri")
+            inputStream.use { input ->
+                file.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            val guessedMime = resolveAttachmentMimeType(sourceMime, guessMimeType(file, sourceName))
+            trackManagedFile(
+                folder = FileFolders.UPLOAD,
+                file = file,
+                displayName = sourceName,
+                mimeType = guessedMime
+            )
+            ChatFileCopy(
+                sourceUri = uri,
+                uri = file.toUri(),
+                fileName = sourceName,
+                mimeType = guessedMime,
+            )
+        }.onFailure {
+            it.printStackTrace()
+            Log.e(TAG, "createChatFileCopy: Failed to save file from $uri", it)
+            Logging.log(
+                TAG,
+                "createChatFileCopy: Failed to save file from $uri ${it.message} | ${it.stackTraceToString()}"
+            )
+        }.getOrNull()
     }
+
+    fun createChatFilesByContents(uris: List<Uri>): List<Uri> =
+        createChatFileCopies(uris).map(ChatFileCopy::uri)
 
     fun createChatFilesByByteArrays(
         byteArrays: List<ByteArray>,
@@ -512,6 +542,23 @@ class FilesManager(
 
     private fun guessMimeType(file: File, fileName: String): String =
         FileUtils.guessMimeType(file, fileName)
+}
+
+data class ChatFileCopy(
+    val sourceUri: Uri,
+    val uri: Uri,
+    val fileName: String,
+    val mimeType: String,
+)
+
+internal fun resolveAttachmentMimeType(contentMime: String?, guessedMime: String?): String {
+    val fromContentProvider = contentMime
+        ?.trim()
+        ?.lowercase()
+        ?.takeIf { it.isNotEmpty() && it != "*/*" && it != "application/octet-stream" }
+    return fromContentProvider
+        ?: guessedMime?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+        ?: "application/octet-stream"
 }
 
 data class SyncResult(

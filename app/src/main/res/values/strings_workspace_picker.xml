@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workspace_picker_browse">Browse workspace files</string>
+    <string name="workspace_picker_browse_summary">%1$d item(s) · /workspace</string>
+    <string name="workspace_picker_search_hint">Search file names in this folder</string>
+    <string name="workspace_picker_filter_all">All</string>
+    <string name="workspace_picker_filter_documents">Documents</string>
+    <string name="workspace_picker_filter_images">Images</string>
+    <string name="workspace_picker_filter_office">Sheets/Slides</string>
+    <string name="workspace_picker_hide_dotfiles">Hide dotfiles</string>
+    <string name="workspace_picker_folder">Folder</string>
+    <string name="workspace_picker_empty">This folder is empty</string>
+    <string name="workspace_picker_empty_filtered">No files match the current filter</string>
+    <string name="workspace_picker_load_failed">Failed to read workspace files: %1$s</string>
+    <string name="workspace_picker_retry">Retry</string>
+    <string name="workspace_picker_add_to_chat">Add to chat</string>
+    <string name="workspace_picker_selected_count">%1$d selected</string>
+    <string name="workspace_picker_add_file">Add to input</string>
+    <string name="workspace_picker_added">Added %1$d file(s) to the chat</string>
+    <string name="workspace_picker_add_failed">Failed to add %1$s: %2$s</string>
+    <string name="workspace_picker_clear_search">Clear</string>
+</resources>

@@ -102,9 +102,13 @@ import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_TOOL
+import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_SHOW_TOOL
 import me.rerere.rikkahub.data.ai.RP_ANALYSIS_TITLE
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
 import me.rerere.rikkahub.ui.components.message.tools.FileEditSummaryCard
+import me.rerere.rikkahub.ui.components.message.tools.ChatMessageDocumentCard
+import me.rerere.rikkahub.ui.components.message.tools.DeliveredFilesCard
+import me.rerere.rikkahub.ui.components.message.tools.buildDeliveredFileEntries
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptRevision
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptTransform
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
@@ -507,11 +511,6 @@ fun ChatMessage(
             }
         }
 
-        EditedFilesList(
-            parts = message.parts,
-            assistant = assistant,
-        )
-
         ProvideTextStyle(textStyle) {
             ChatMessageNerdLine(message = message)
         }
@@ -641,7 +640,7 @@ private fun MessagePartsBlock(
     }
 
     // Legacy RP-Hub imports kept <cot> inside the text and appended reasoning after it.
-    val displayParts = remember(parts, cardImageAssets, cardImageFallback) {
+    val normalizedParts = remember(parts, cardImageAssets, cardImageFallback) {
         normalizeCotMessageParts(parts).flatMap { part ->
             val expanded = if (part is UIMessagePart.Text) {
                 splitCardImagePartsAcrossHtml(part.text, cardImageAssets, cardImageFallback)
@@ -656,19 +655,23 @@ private fun MessagePartsBlock(
             } else {
                 listOf(part)
             }
-
-            expanded.flatMap { item ->
-                if (item is UIMessagePart.Tool && item.isUiOnlyMemoryEmbedding()) {
-                    emptyList()
-                } else if (item is UIMessagePart.Tool && item.isExecuted) {
-                    when (item.toolName) {
-                        SHOW_IMAGE_TOOL_NAME, DRAW_IMAGE_TOOL -> listOf(item) + item.output.filterIsInstance<UIMessagePart.Image>()
-                        PRESENT_FILE_TOOL_NAME -> emptyList()
-                        else -> listOf(item)
-                    }
-                } else {
-                    listOf(item)
+            expanded
+        }
+    }
+    val displayParts = remember(normalizedParts) {
+        normalizedParts.flatMap { item ->
+            if (item is UIMessagePart.Tool && item.isUiOnlyMemoryEmbedding()) {
+                emptyList()
+            } else if (item is UIMessagePart.Tool && item.isExecuted) {
+                when (item.toolName) {
+                    // 旧消息里的 draw_image 仍保留自动内嵌；新流程由 draw_image_show 显式展示生成的图片。
+                    SHOW_IMAGE_TOOL_NAME, DRAW_IMAGE_TOOL, DRAW_IMAGE_SHOW_TOOL ->
+                        listOf(item) + item.output.filterIsInstance<UIMessagePart.Image>()
+                    PRESENT_FILE_TOOL_NAME -> emptyList()
+                    else -> listOf(item)
                 }
+            } else {
+                listOf(item)
             }
         }
     }
@@ -720,6 +723,8 @@ private fun MessagePartsBlock(
     }
     val renderParts = scriptParts ?: displayParts
     val groupedParts = remember(renderParts) { renderParts.groupMessageParts() }
+    // present_file 的工具部件本身不显示，但它的文档输出要进入交付卡片；因此从归一化部件里聚合。
+    val deliveredFiles = remember(normalizedParts) { buildDeliveredFileEntries(normalizedParts) }
     // 同一条助手消息内的写入/编辑文件调用聚合成一张卡片, 不再逐条显示默认工具行
     val fileEditTools = remember(renderParts) {
         renderParts.filterIsInstance<UIMessagePart.Tool>()
@@ -812,6 +817,7 @@ private fun MessagePartsBlock(
             }
 
             is MessagePartBlock.ImageGroupBlock -> key(block.index) {
+                val defaultImageDescription = stringResource(R.string.chat_image_default_description)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -831,9 +837,14 @@ private fun MessagePartsBlock(
                                     .shimmer(isLoading = true)
                             )
                         } else {
+                            val imageDescription = image.metadata?.get("alt")?.jsonPrimitive?.contentOrNull
+                                ?.takeIf { it.isNotBlank() }
+                                ?: image.metadata?.get("caption")?.jsonPrimitive?.contentOrNull
+                                    ?.takeIf { it.isNotBlank() }
+                                ?: defaultImageDescription
                             ZoomableAsyncImage(
                                 model = image.url,
-                                contentDescription = null,
+                                contentDescription = imageDescription,
                                 modifier = Modifier
                                     .clip(MaterialTheme.shapes.large)
                                     .height(if (role == MessageRole.ASSISTANT) 220.dp else 72.dp),
@@ -970,6 +981,11 @@ private fun MessagePartsBlock(
                     is UIMessagePart.Image -> {
                         val isImageLoading =
                             part.url.isBlank() || part.url.matches(Regex("^data:image/[^;]*;base64,\\s*$"))
+                        val imageAlt = part.metadata?.get("alt")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                        val imageCaption = part.metadata?.get("caption")?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }
+                        val defaultImageDescription = stringResource(R.string.chat_image_default_description)
                         if (isImageLoading) {
                             Box(
                                 modifier = Modifier
@@ -979,55 +995,38 @@ private fun MessagePartsBlock(
                                     .shimmer(isLoading = true)
                             )
                         } else {
-                            ZoomableAsyncImage(
-                                model = part.url,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .clip(MaterialTheme.shapes.large)
-                                    .then(
-                                        if (role == MessageRole.ASSISTANT) {
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 120.dp, max = 420.dp)
-                                        } else {
-                                            Modifier.height(72.dp)
-                                        }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ZoomableAsyncImage(
+                                    model = part.url,
+                                    contentDescription = imageAlt ?: imageCaption ?: defaultImageDescription,
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.large)
+                                        .then(
+                                            if (role == MessageRole.ASSISTANT) {
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 120.dp, max = 420.dp)
+                                            } else {
+                                                Modifier.height(72.dp)
+                                            }
+                                        )
+                                )
+                                imageCaption?.let { caption ->
+                                    Text(
+                                        text = caption,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                            )
+                                }
+                            }
                         }
                     }
 
                     is UIMessagePart.Document -> {
-                        ChatMessageFileChip(
-                            text = part.fileName,
+                        ChatMessageDocumentCard(
+                            document = part,
                             onClick = { openPreview(part.url, part.fileName, part.mime) },
-                            icon = {
-                                when (part.mime) {
-                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> {
-                                        Icon(
-                                            painter = painterResource(R.drawable.docx),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-
-                                    "application/pdf" -> {
-                                        Icon(
-                                            painter = painterResource(R.drawable.pdf),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-
-                                    else -> {
-                                        Icon(
-                                            imageVector = HugeIcons.File02,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            },
+                            modifier = Modifier.animateContentSize(),
                         )
                     }
 
@@ -1044,6 +1043,14 @@ private fun MessagePartsBlock(
                 modifier = Modifier.animateContentSize(),
             )
         }
+    }
+
+    if (deliveredFiles.isNotEmpty()) {
+        DeliveredFilesCard(
+            entries = deliveredFiles,
+            onOpen = { entry -> openPreview(entry.url, entry.fileName, entry.mime) },
+            modifier = Modifier.animateContentSize(),
+        )
     }
 
     // Annotations (always rendered at the end)

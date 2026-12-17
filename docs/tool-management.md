@@ -1,6 +1,6 @@
 # 对话内工具管理协议
 
-状态：生效，对应 LuzzyRi 1.2.6 / 143。
+状态：生效，对应 LuzzyRi 2.0.0 / 200。
 
 本文是 `worldbook_*`、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
 
@@ -165,6 +165,8 @@
 - `assistant_create` / `assistant_duplicate` / `assistant_archive` / `assistant_disable` / `assistant_restore` / `assistant_delete` 构成生命周期闭环。内置角色不可归档、停用、删除；最后一个活动角色不可删除或归档。
 - `assistant_delete` 默认拒绝删除仍有关联会话的角色；`force=true` 时保留会话并返回影响数量；默认保存可恢复快照。
 - `assistant_history` 返回每次更新/解绑/恢复前的快照元数据；`assistant_restore_revision` 恢复配置并自动记录当前版本，恢复时自动移除失效绑定并返回警告。
+- 本地工具展示名映射：`assistant_get`、`assistant_list`、`assistant_create`、`assistant_update` 等保留兼容的 `local_tools`（内部 key 列表），并返回 `local_tools_resolved`（当前角色已启用项）与 `available_local_tools`（全部可选工具，含 `enabled: false`）。每项至少包含 `id`、`key`、`display_name`、`subtitle`（如有）、`category`（如有）、`enabled`，数据与前端角色工具页共用 `LocalToolCatalog`。写接口继续使用内部 `id/key`；向用户提及工具开关名称时使用 `display_name`。
+- `assistant_binding_options` 支持 `assistant_id`；其 `local_tools` 保持对象数组（`key`、`name`、`id`、`display_name`、`subtitle`、`category`、`enabled`），并补充 `local_tools_resolved`（已启用项）与 `available_local_tools`（全部项）；`kind="local_tools"` 时只返回这三个字段。
 
 ## 5. 主题构建工具
 
@@ -186,7 +188,7 @@
 - `theme_export` 输出 `luzzyri-theme-package-v1` 完整 JSON 包，`theme_import` 可校验、覆盖、激活并返回差异；内置主题导出的副本会自动生成新自定义 ID。
 - 每个主题最多保留 100 条历史（创建、覆盖、删除、恢复前快照）；`theme_history` 支持 `limit` 1–100，`theme_restore` 可恢复被覆盖或删除的自定义主题，并返回前后快照、变更字段和对比度检查。
 
-## 6. B 站视频工具
+## 6. B 站只读工具（视频 / 动态与图文）
 
 ### 6.1 工具清单
 
@@ -198,6 +200,7 @@
 | `bilibili_subtitle_get` | 读取/选择字幕轨道并导出 | `url`、`page`、`language`、`export_format`、`max_chars`、`fields` |
 | `bilibili_comments_get` | 评论分页、排序、筛选、楼层回复 | `url`、`page`、`page_size`、`sort`、`keyword`、`root_comment_id`、`replies_page*`、`max_comment_chars`、`fields` |
 | `bilibili_danmaku_get` | 读取公开 XML 弹幕并过滤 | `url`、`page`、`from_seconds`、`to_seconds`、`keyword`、`limit`、`fields` |
+| `bilibili_dynamic_get` | 读取动态 / Opus 图文 / 专栏正文、配图与可选评论 | `url`、`include_images`、`max_images`、`max_image_edge`、`include_comments`、`comments_page`、`comments_page_size`、`comments_sort`、`max_text_chars`、`fields` |
 
 ### 6.2 分页、范围与状态
 
@@ -207,6 +210,14 @@
 - 字幕：`subtitleState` 区分 `AVAILABLE`、`NOT_REQUESTED`、`LOGIN_REQUIRED`、`NO_TRACK`、`LANGUAGE_NOT_FOUND`、`READ_FAILED`；返回每条轨道、`selected_track`、`time_range`、`export_status`、抓取时间；`export_format` 支持 `none`/`srt`/`vtt`/`all`，附件保留完整字幕文本。
 - 播放：`include_playback=true` 只读取公开播放流元数据；返回 `download_supported: false`，播放地址属于会过期的临时签名地址。
 - `fields` 可裁剪返回 JSON 字段，但始终保留抓取时间、错误状态与不可信内容标记；`max_chars` / `max_*_chars` 只截断返回 JSON，不改变聊天附件中的完整字幕。
+
+### 6.3 动态 / Opus 图文 / 专栏
+
+- `url` 支持动态 ID、`t.bilibili.com/<id>`、`bilibili.com/opus/<id>`、`/dynamic/<id>`、`/read/cv<id>`、`cv<id>` 与 `b23.tv` 短链；短链最多跟随 5 跳重定向，仅允许 HTTPS 且主机属于 B 站域名，`http://` 直接拒绝；视频链接提示改用 `bilibili_video`。
+- 返回基础元数据（作者名/UID、发布时间、动态类型、标题、互动统计、抓取时间）、正文、话题、@ 提及、转发原动态（`forwarded_from` 及分组 `forward_original`）、配图元数据（顺序、原图 URL、宽高、图注、分组）以及 `untrusted_content: true`、`read_only: true` 标记。
+- `include_images=true` 时最多下载前 `max_images`（1–9）张配图，按 `max_image_edge`（320–2560）缩放后保存到聊天上传目录，并以 `UIMessagePart.Image` 形式随工具结果返回模型（带 `source=bilibili_dynamic`、`dynamic_id`、`index`、`file_name`、`source_url`、`group`、`alt` 等元数据）；失败图片记录 `included: false` 与 `error`，不留下空图片框。
+- `include_comments=true` 时按 `comments_page`（1–1000）、`comments_page_size`（1–50）、`comments_sort`（`hot`/`time`）读取评论；评论关闭、内容不存在或读取失败返回明确状态。
+- 正文、图注与评论均为不可信 UGC，只读，不修改账号状态；动态解析会结合 API detail、Opus 页面 `__INITIAL_STATE__`、专栏 `x/article/view` 与 HTML 回退，API 缺正文/缺图时自动抓取 Opus 页面合并。
 
 ## 7. 返回结构与兼容性
 

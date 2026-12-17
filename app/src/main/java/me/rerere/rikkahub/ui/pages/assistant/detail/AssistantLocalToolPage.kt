@@ -57,6 +57,8 @@ import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Calendar03
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolCatalog
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolSpec
 import me.rerere.rikkahub.data.model.effectiveLocalTools
 import me.rerere.hugeicons.stroke.ChartLineData01
 import me.rerere.hugeicons.stroke.ClipboardPaste
@@ -419,19 +421,8 @@ private fun AssistantLocalToolContent(
         if (option == LocalToolOption.KnowledgeBase) knowledgeEnabled else option in assistant.localTools
     }
     val codeSearchEntries = codeOptions.map { option ->
-        option to when (option) {
-            LocalToolOption.JavascriptEngine -> stringResource(R.string.assistant_page_local_tools_javascript_engine_title) to stringResource(R.string.assistant_page_local_tools_javascript_engine_desc)
-            LocalToolOption.KnowledgeBase -> stringResource(R.string.assistant_page_local_tools_knowledge_title) to stringResource(R.string.assistant_page_local_tools_knowledge_desc)
-            LocalToolOption.TimeInfo -> stringResource(R.string.assistant_page_local_tools_time_info_title) to stringResource(R.string.assistant_page_local_tools_time_info_desc)
-            LocalToolOption.Clipboard -> stringResource(R.string.assistant_page_local_tools_clipboard_title) to stringResource(R.string.assistant_page_local_tools_clipboard_desc)
-            LocalToolOption.Tts -> stringResource(R.string.assistant_page_local_tools_tts_title) to stringResource(R.string.assistant_page_local_tools_tts_desc)
-            LocalToolOption.AskUser -> stringResource(R.string.assistant_page_local_tools_ask_user_title) to stringResource(R.string.assistant_page_local_tools_ask_user_desc)
-            LocalToolOption.ScreenTime -> stringResource(R.string.assistant_page_local_tools_screen_time_title) to stringResource(R.string.assistant_page_local_tools_screen_time_desc)
-            LocalToolOption.Calendar -> stringResource(R.string.assistant_page_local_tools_calendar_title) to stringResource(R.string.assistant_page_local_tools_calendar_desc)
-            LocalToolOption.ChartDisplay -> stringResource(R.string.assistant_page_local_tools_chart_display_title) to stringResource(R.string.assistant_page_local_tools_chart_display_desc)
-            LocalToolOption.PhoneUse -> stringResource(R.string.assistant_page_local_tools_phone_use_title) to stringResource(R.string.assistant_page_local_tools_phone_use_desc)
-            else -> error("Not a code tool")
-        }
+        val spec = LocalToolCatalog.spec(option) ?: error("Not a code tool")
+        option to (spec.titleText() to spec.descriptionText())
     }
     val rpOptions = listOf(LocalToolOption.RpGrep, LocalToolOption.RpRandom, LocalToolOption.RpEnhanced)
     val rpEnabled = rpOptions.count { it in assistant.localTools }
@@ -518,27 +509,22 @@ private fun AssistantLocalToolContent(
         val showSkills = groupAllowed("Extensions") && skills.any { it.name in assistant.enabledSkills && matches(it.name, it.description) }
         val showStrategy = groupAllowed("Strategy") && matches(stringResource(R.string.assistant_page_tool_strategy_title), stringResource(R.string.assistant_page_tool_strategy_desc))
         val showSearch = groupAllowed("Search") && matches(stringResource(R.string.assistant_detail_web_search), stringResource(R.string.assistant_detail_search_desc, settings.searchServices.getOrNull(settings.searchServiceSelected)?.displayName ?: ""))
-        val showBilibili = groupAllowed("Media") && matches(
-            stringResource(R.string.assistant_page_local_tools_bilibili_title),
-            stringResource(R.string.assistant_page_local_tools_bilibili_desc),
-        )
+        val bilibiliSpec = LocalToolCatalog.spec(LocalToolOption.BilibiliVideo)
+        val bilibiliTitle = bilibiliSpec?.titleText() ?: stringResource(R.string.assistant_page_local_tools_bilibili_title)
+        val bilibiliDesc = bilibiliSpec?.descriptionText() ?: stringResource(R.string.assistant_page_local_tools_bilibili_desc)
+        val showBilibili = groupAllowed("Media") && matches(bilibiliTitle, bilibiliDesc)
         val showCode = groupAllowed("Code") && codeMatches.isNotEmpty()
-        val systemTools = listOf(
-            Triple(LocalToolOption.AssistantManagement, R.string.system_tool_assistant, R.string.system_tool_assistant_desc),
-            Triple(LocalToolOption.ThemeBuild, R.string.system_tool_theme, R.string.system_tool_theme_desc),
-            Triple(LocalToolOption.Drawing, R.string.system_tool_drawing, R.string.system_tool_drawing_desc),
-            Triple(LocalToolOption.PresetToolManagement, R.string.system_tool_bindings, R.string.system_tool_bindings_desc),
-        ).filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
+        val systemTools = FIXED_SYSTEM_TOOLS.mapNotNull { option ->
+            val spec = LocalToolCatalog.spec(option) ?: return@mapNotNull null
+            val title = spec.titleRes ?: return@mapNotNull null
+            val description = spec.descriptionRes ?: return@mapNotNull null
+            Triple(option, title, description)
+        }.filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
         val showSystem = groupAllowed("System") && systemTools.isNotEmpty()
         val showKnowledge = groupAllowed("Code") && LocalToolOption.KnowledgeBase in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpMatches = rpOptions.filter { option ->
-            val title = when(option) {
-                LocalToolOption.RpGrep -> stringResource(R.string.assistant_page_tool_rp_grep_title)
-                LocalToolOption.RpRandom -> stringResource(R.string.assistant_page_tool_rp_random_title)
-                LocalToolOption.RpEnhanced -> stringResource(R.string.assistant_page_tool_rp_enhanced_title)
-                else -> ""
-            }
+            val title = LocalToolCatalog.spec(option)?.titleText().orEmpty()
             matches(title, null)
         }.toSet()
         val showRp = groupAllowed("RP") && rpMatches.isNotEmpty()
@@ -632,12 +618,12 @@ private fun AssistantLocalToolContent(
         if (showBilibili) {
             ToolCatalogSection(
                 icon = HugeIcons.Video01,
-                title = stringResource(R.string.assistant_page_local_tools_bilibili_title),
-                summary = stringResource(R.string.assistant_page_local_tools_bilibili_desc),
+                title = bilibiliTitle,
+                summary = bilibiliDesc,
             ) {
                 ToolSwitchRow(
                     icon = HugeIcons.Video01,
-                    title = stringResource(R.string.assistant_page_local_tools_bilibili_title),
+                    title = bilibiliTitle,
                     checked = assistant.id == DefaultAssistant.id || LocalToolOption.BilibiliVideo in assistant.localTools,
                     enabled = assistant.id != DefaultAssistant.id,
                     onCheckedChange = { toggleLocalTool(LocalToolOption.BilibiliVideo, it) },
@@ -646,7 +632,7 @@ private fun AssistantLocalToolContent(
                         Text(if (assistant.id == DefaultAssistant.id) {
                             stringResource(R.string.assistant_page_local_tools_bilibili_locked)
                         } else {
-                            stringResource(R.string.assistant_page_local_tools_bilibili_desc)
+                            bilibiliDesc
                         })
                     },
                 )
@@ -886,25 +872,32 @@ private fun AssistantLocalToolContent(
             title = stringResource(R.string.assistant_page_tool_group_rp),
             summary = stringResource(R.string.assistant_page_tool_group_rp_summary, rpEnabled, rpOptions.size),
         ) {
+            val rpEnhancedSpec = LocalToolCatalog.spec(LocalToolOption.RpEnhanced)
+            val rpGrepSpec = LocalToolCatalog.spec(LocalToolOption.RpGrep)
+            val rpRandomSpec = LocalToolCatalog.spec(LocalToolOption.RpRandom)
             ToolSwitchRow(
                 icon = HugeIcons.AiMagic,
-                title = stringResource(R.string.assistant_page_tool_rp_enhanced_title),
+                title = rpEnhancedSpec?.titleText() ?: stringResource(R.string.assistant_page_tool_rp_enhanced_title),
                 checked = LocalToolOption.RpEnhanced in assistant.localTools,
                 enabled = !assistant.isBuiltIn,
                 onCheckedChange = { setLocalTool(LocalToolOption.RpEnhanced, it) },
                 dividerBefore = false,
-                description = { Text(stringResource(R.string.assistant_page_tool_rp_enhanced_desc)) },
+                description = {
+                    Text(rpEnhancedSpec?.descriptionText() ?: stringResource(R.string.assistant_page_tool_rp_enhanced_desc))
+                },
                 visible = LocalToolOption.RpEnhanced in rpMatches,
             )
             val grepEnabled = LocalToolOption.RpGrep in assistant.localTools
             ToolSwitchRow(
                 icon = HugeIcons.Search01,
-                title = stringResource(R.string.assistant_page_tool_rp_grep_title),
+                title = rpGrepSpec?.titleText() ?: stringResource(R.string.assistant_page_tool_rp_grep_title),
                 checked = grepEnabled,
                 enabled = !assistant.isBuiltIn,
                 onCheckedChange = { setLocalTool(LocalToolOption.RpGrep, it) },
                 dividerBefore = false,
-                description = { Text(stringResource(R.string.assistant_page_tool_rp_grep_desc)) },
+                description = {
+                    Text(rpGrepSpec?.descriptionText() ?: stringResource(R.string.assistant_page_tool_rp_grep_desc))
+                },
                 visible = LocalToolOption.RpGrep in rpMatches,
             )
             AnimatedVisibility(
@@ -940,11 +933,13 @@ private fun AssistantLocalToolContent(
             }
             ToolSwitchRow(
                 icon = HugeIcons.Dice,
-                title = stringResource(R.string.assistant_page_tool_rp_random_title),
+                title = rpRandomSpec?.titleText() ?: stringResource(R.string.assistant_page_tool_rp_random_title),
                 checked = LocalToolOption.RpRandom in assistant.localTools,
                 enabled = !assistant.isBuiltIn,
                 onCheckedChange = { setLocalTool(LocalToolOption.RpRandom, it) },
-                description = { Text(stringResource(R.string.assistant_page_tool_rp_random_desc)) },
+                description = {
+                    Text(rpRandomSpec?.descriptionText() ?: stringResource(R.string.assistant_page_tool_rp_random_desc))
+                },
                 visible = LocalToolOption.RpRandom in rpMatches,
             )
         }
@@ -1139,6 +1134,14 @@ private fun AssistantLocalToolContent(
         }
     }
 }
+
+@Composable
+private fun LocalToolSpec.titleText(): String =
+    titleRes?.let { stringResource(it) } ?: option::class.simpleName.orEmpty()
+
+@Composable
+private fun LocalToolSpec.descriptionText(): String =
+    descriptionRes?.let { stringResource(it) }.orEmpty()
 
 @Composable
 private fun BilibiliLoginRow(

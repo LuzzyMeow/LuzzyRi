@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="delivered_files_title">Delivered %1$d file(s)</string>
+    <string name="delivered_files_show_all">Show all %1$d</string>
+    <string name="delivered_files_show_less">Show less</string>
+    <string name="delivered_file_save">Save file</string>
+    <string name="delivered_file_share">Share file</string>
+    <string name="delivered_file_open">Open file</string>
+    <string name="delivered_file_saved">Saved to the selected location</string>
+    <string name="delivered_file_save_failed">Save failed: %1$s</string>
+    <string name="delivered_file_share_failed">Share failed: %1$s</string>
+    <string name="delivered_file_size_unknown">Size unknown</string>
+    <string name="delivered_file_summary_empty">Files</string>
+</resources>

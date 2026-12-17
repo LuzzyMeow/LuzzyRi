@@ -204,6 +204,11 @@ internal fun Settings.withoutInvalidReferences(): Settings {
     val validQuickMessageIds = settings.quickMessages.map { it.id }.toSet()
     val validUiScriptIds = settings.uiScripts.map { it.id }.toSet()
     val validModelIds by lazy { settings.providers.flatMap { it.models }.mapTo(HashSet()) { it.id } }
+    val validEmbeddingModelIds by lazy {
+        settings.providers.flatMap { it.models }
+            .filter { it.type == ModelType.EMBEDDING }
+            .mapTo(HashSet()) { it.id }
+    }
     val asrProviders = settings.asrProviders.distinctBy { it.id }
     return settings.copy(
         // 选中的助手被删除后改选第一个，避免直接读 assistantId 的地方拿到失效的 ID
@@ -235,7 +240,10 @@ internal fun Settings.withoutInvalidReferences(): Settings {
                 // 过滤掉不存在的 UI 脚本 ID
                 uiScriptIds = assistant.uiScriptIds.filter { id ->
                     id in validUiScriptIds
-                }.toSet()
+                }.toSet(),
+                // 记忆嵌入模型必须仍然存在且类型为 EMBEDDING；失效时清空，让设置页重新选择
+                memoryEmbeddingModelId = assistant.memoryEmbeddingModelId
+                    ?.takeIf { id -> id in validEmbeddingModelIds },
             )
         },
         ttsProviders = settings.ttsProviders.distinctBy { it.id },
