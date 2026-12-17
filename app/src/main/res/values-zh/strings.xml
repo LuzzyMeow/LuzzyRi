@@ -2043,4 +2043,5 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_page_search_settings_empty">没有匹配的设置项</string>
   <string name="setting_page_search_settings_clear">清除搜索</string>
   <string name="setting_provider_page_type_compatible">%1$s 兼容</string>
+    <string name="knowledge_rag_auto_summary">自动使用推荐参数 · Top K %1$d · 分段 %2$d · 重叠 %3$d</string>
 </resources>

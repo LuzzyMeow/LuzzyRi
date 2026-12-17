@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
+import org.jsoup.Jsoup
 import me.rerere.rikkahub.data.ai.uiscript.ASSET_URL_PREFIX
 import me.rerere.rikkahub.data.ai.uiscript.CharxImporter
 import me.rerere.rikkahub.data.ai.uiscript.RisuMacros
@@ -250,6 +251,16 @@ private fun BackgroundHtmlPanel(
     }
 }
 
+internal fun normalizeBackgroundHtml(content: String): String {
+    val trimmed = content.trim()
+    if (!trimmed.contains("<html", ignoreCase = true) &&
+        !trimmed.contains("<!doctype", ignoreCase = true)
+    ) return trimmed
+    val document = Jsoup.parse(trimmed)
+    val styles = document.head().select("style").joinToString("\n") { it.outerHtml() }
+    return styles + "\n" + document.body().html()
+}
+
 private fun wrapBackgroundHtml(content: String): String = """
     <!DOCTYPE html>
     <html>
@@ -268,7 +279,7 @@ private fun wrapBackgroundHtml(content: String): String = """
         *, *::before, *::after { box-sizing: border-box; }
       </style>
     </head>
-    <body>$content</body>
+    <body>${normalizeBackgroundHtml(content)}</body>
     </html>
 """.trimIndent()
 

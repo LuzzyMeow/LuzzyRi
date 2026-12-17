@@ -205,11 +205,13 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     }
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
+    var consumedInitialUris by rememberSaveable(id.toString()) { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(files, text) {
-        if (!vm.consumeInitialContent()) return@LaunchedEffect
-        if (files.isNotEmpty()) {
-            val localFiles = filesManager.createChatFilesByContents(files)
-            val contentTypes = files.mapNotNull { file ->
+        val isInitialContent = vm.consumeInitialContent()
+        val newFiles = files.filterNot { it.toString() in consumedInitialUris }
+        if (newFiles.isNotEmpty()) {
+            val localFiles = filesManager.createChatFilesByContents(newFiles)
+            val contentTypes = newFiles.mapNotNull { file ->
                 filesManager.getFileMimeType(file)
             }
             val parts = buildList {
@@ -224,9 +226,10 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
                     }
                 }
             }
-            inputState.messageContent = parts
+            inputState.messageContent = inputState.messageContent + parts
+            consumedInitialUris = consumedInitialUris + newFiles.map(Uri::toString)
         }
-        text?.base64Decode()?.let { decodedText ->
+        if (isInitialContent) text?.base64Decode()?.let { decodedText ->
             if (decodedText.isNotEmpty()) {
                 inputState.setMessageText(decodedText)
             }

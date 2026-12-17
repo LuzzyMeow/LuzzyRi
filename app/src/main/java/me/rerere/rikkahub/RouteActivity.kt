@@ -3,6 +3,7 @@ package me.rerere.rikkahub
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -34,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -167,6 +169,14 @@ private const val UPDATE_IGNORE_MILLIS = 24L * 60 * 60 * 1000
 /** 更新提示在每次进程生命周期里只检查一次，避免旋转屏幕或恢复 Activity 时重复请求 GitHub。 */
 private var updatePromptedInProcess = false
 
+private fun Intent.sharedUris(): List<Uri> = buildList {
+    clipData?.let { clip ->
+        for (index in 0 until clip.itemCount) clip.getItemAt(index).uri?.let(::add)
+    }
+    getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uri -> if (uri !in this) add(uri) }
+    getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.forEach { uri -> if (uri !in this) add(uri) }
+}
+
 /** 打开指定会话的聊天页 */
 fun conversationIntent(context: Context, conversationId: String): Intent =
     Intent(context, RouteActivity::class.java).apply {
@@ -175,6 +185,7 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
     }
 
 class RouteActivity : ComponentActivity() {
+    private val externalShareFiles = mutableStateMapOf<String, List<String>>()
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private var explicitConversationId: String? = null
@@ -261,17 +272,32 @@ class RouteActivity : ComponentActivity() {
         }
         val destination = when (intent.action) {
             ACTION_TRANSLATE -> Screen.Translator
-            Intent.ACTION_SEND -> Screen.ShareHandler(
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> Screen.ShareHandler(
                 text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
-                streamUri = intent.getStringExtra(Intent.EXTRA_STREAM),
+                streamUris = intent.sharedUris().map(Uri::toString),
+                chatId = (backStack.lastOrNull() as? Screen.ShareHandler)?.chatId ?: Uuid.random().toString(),
             )
             Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
+                chatId = (backStack.lastOrNull() as? Screen.ShareHandler)?.chatId ?: Uuid.random().toString(),
             )
             else -> intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
-            backStack.add(destination)
+            val current = backStack.lastOrNull()
+            if (destination is Screen.ShareHandler && current is Screen.ShareHandler) {
+                backStack[backStack.lastIndex] = current.copy(
+                    text = listOf(current.text, destination.text)
+                        .filter(String::isNotBlank)
+                        .joinToString("\n"),
+                    streamUris = (current.streamUris + destination.streamUris).distinct(),
+                )
+            } else if (destination is Screen.ShareHandler && current is Screen.Chat && current.acceptsExternalShares) {
+                externalShareFiles[current.id] =
+                    (externalShareFiles[current.id].orEmpty() + destination.streamUris).distinct()
+            } else {
+                backStack.add(destination)
+            }
         }
     }
 
@@ -397,7 +423,9 @@ class RouteActivity : ComponentActivity() {
                                 ChatPage(
                                     id = Uuid.parse(key.id),
                                     text = key.text,
-                                    files = key.files.map { it.toUri() },
+                                    files = (key.files + externalShareFiles[key.id].orEmpty())
+                                        .distinct()
+                                        .map { it.toUri() },
                                     nodeId = key.nodeId?.let { Uuid.parse(it) }
                                 )
                             }
@@ -405,7 +433,8 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.ShareHandler> { key ->
                                 ShareHandlerPage(
                                     text = key.text,
-                                    image = key.streamUri
+                                    files = key.streamUris,
+                                    chatId = key.chatId,
                                 )
                             }
 
@@ -755,11 +784,16 @@ sealed interface Screen : NavKey {
         val id: String,
         val text: String? = null,
         val files: List<String> = emptyList(),
-        val nodeId: String? = null
+        val nodeId: String? = null,
+        val acceptsExternalShares: Boolean = false,
     ) : Screen
 
     @Serializable
-    data class ShareHandler(val text: String, val streamUri: String? = null) : Screen
+    data class ShareHandler(
+        val text: String,
+        val streamUris: List<String> = emptyList(),
+        val chatId: String = Uuid.random().toString(),
+    ) : Screen
 
     @Serializable
     data object History : Screen

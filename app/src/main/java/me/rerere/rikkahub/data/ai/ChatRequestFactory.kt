@@ -270,7 +270,7 @@ class ChatRequestFactory(
                     it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
                 return if (rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE) {
-                    preview.asRpAnalysis(newPartsFrom)
+                    preview.asRpAnalysis(newPartsFrom, strict = false)
                 } else {
                     preview
                 }
@@ -285,7 +285,7 @@ class ChatRequestFactory(
                 if (!rpEnhancementEnabled || rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE) {
                     return finished
                 }
-                return finished.asRpAnalysis(newPartsFrom)
+                return finished.asRpAnalysis(newPartsFrom, strict = true)
             }
 
             override suspend fun continueAfterStep(message: UIMessage): UIMessage? {
@@ -506,10 +506,31 @@ private fun ChatTurnContext.memoryRecallNotice(): UIMessagePart.Notice? {
     return UIMessagePart.Notice(title = MEMORY_RECALL_TITLE, text = result)
 }
 
-private fun UIMessage.asRpAnalysis(fromIndex: Int): UIMessage = copy(parts = parts.mapIndexedNotNull { index, part ->
+private fun UIMessage.asRpAnalysis(fromIndex: Int, strict: Boolean): UIMessage = copy(parts = parts.mapIndexedNotNull { index, part ->
     if (index < fromIndex || part !is UIMessagePart.Text) part
-    else part.text.takeIf(String::isNotBlank)?.let { UIMessagePart.Notice(title = RP_ANALYSIS_TITLE, text = it) }
+    else extractRpAnalysisFields(part.text, strict)
+        .takeIf(String::isNotBlank)
+        ?.let { UIMessagePart.Notice(title = RP_ANALYSIS_TITLE, text = it) }
 })
+
+private val RP_ANALYSIS_LINE = Regex("^\\s*(\\d{1,2})[.)、]\\s*(.+?)\\s*$")
+
+/**
+ * RP 阶段只允许编号字段进入可见分析节点。模型偶尔会在 14 个字段后继续输出正文，
+ * 或先输出一段正文再开始编号。按编号提取可以同时解决两种污染，正文请求仍由下一步单独完成。
+ */
+private fun extractRpAnalysisFields(text: String, strict: Boolean): String {
+    val fields = linkedMapOf<Int, String>()
+    text.replace("\\r\\n", "\\n").lineSequence().forEach { line ->
+        val match = RP_ANALYSIS_LINE.matchEntire(line) ?: return@forEach
+        val number = match.groupValues[1].toIntOrNull() ?: return@forEach
+        if (number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
+            fields.putIfAbsent(number, "\${number}. \${match.groupValues[2]}")
+        }
+    }
+    if (fields.isEmpty()) return if (strict) "" else text.trim()
+    return fields.values.joinToString("\\n")
+}
 
 private const val RP_ENHANCEMENT_REVIEW_LIMIT = 4_000
 private const val RP_ENHANCEMENT_REVIEW_FIELD_COUNT = 14

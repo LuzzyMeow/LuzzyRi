@@ -4,7 +4,7 @@
 
 ## 项目与构建
 
-- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.4 / 141`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
+- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.5 / 142`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
 - 只构建 `:app:assembleGithubDebug`；禁止 release/AAB。环境：JDK `D:\.Luzzy\Tool\Java\jdk-21`、SDK `D:\.Luzzy\Tool\Android\Sdk`、Gradle home `D:\.Luzzy\Tool\Gradle`，`local.properties` 的 sdk.dir 指向 SDK 且不提交。首次构建缺 `web-ui/node_modules` 时在 `web-ui` 执行 `pnpm install --frozen-lockfile`。
 - 构建命令（在本目录）：
   ```powershell
@@ -19,14 +19,15 @@
 ## 当前体验与数据不变量
 
 - LuzzyRi 启动窗口使用默认主题的暖灰/深灰底色，避免 Compose 开屏前闪过系统紫色背景。开屏必须先单独完成约 1.65 秒的品牌动画，再组合完整应用路由，首页首帧绘制后才用 420 毫秒中心扩散退场；旋转屏幕或恢复已保存 Activity 时不重复播放。
-- 当前交付 `1.2.4 / 141`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
-- 流光吐字只保留「柔和」一种样式，用户不可调；设置页只留启用开关，不出现预设选择或样式调节组件。`LuminaStreamingPreset.fromKey()` 对历史值（`soft`/`flow`/`vivid`/null/未知）一律回退 `SOFT`，不得因旧设置崩溃或产生空样式。吐字是同步匀速推进（30 字/秒），积压超过 800ms 对应字数（24 字）时直接对齐末尾；不存在异步追赶队列。
+- 当前交付 `1.2.5 / 142`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。工作区抽屉可展开浏览文件夹、预览和分享文件；外部连续分享的文件可追加到同一新会话草稿。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
+- 流光吐字效果及其设置入口已移除，流式消息使用普通文本渲染。`luminaStreamingEnabled` 仅作为旧设置反序列化兼容字段保留，不再控制任何 UI 行为。
 - 内置鹿溪固定绑定「鹿溪的工作区」，用户不可改绑也不可解绑：聊天页「+」面板与角色设置页只显示工作区名称与锁定标记，点按不弹选择面板。`SettingsNormalization.withBuiltInDefaults` 对内置助手总是写回 `DefaultAssistant.workspaceUuid`（不依赖 `assetsReady`）；会话快照里的旧 `null` 由 `Assistant.effectiveWorkspaceId()` 兜回默认工作区。非内置助手不受影响。
 - 角色工具页新增“媒体 → B站视频”，`bilibili_video` 默认关闭，内置鹿溪允许手动开启。工具只读 GET，不提供下载、点赞、评论、关注或账号写操作；公开视频读取标题、简介、分 P、热门前 20 条一级评论和每条一级评论下最多 2 条二级评论，评论数或单字段正文受本地上限约束。字幕需要用户在 LuzzyRi 内置 B 站 WebView 登录，检测到登录态后自动保存 Cookie 并返回。播放器接口先尝试 WBI 签名版本，签名或请求不可用时回退普通版本；登录后两个接口确认空轨道才返回“视频无字幕”，未登录返回 `LOGIN_REQUIRED`，权限、风控或接口异常返回 `READ_FAILED` 和原因。存在人工或 AI 字幕轨道时返回语言、类型与文本，并可导出 `.srt` / `.vtt` 聊天附件。Cookie 只在 HTTPS B 站 API 主机发送，仅保留会话与设备识别所需的只读项，不发送 `bili_jct`，不进入日志、工具输出、异常信息或 UI。字幕 URL 只允许 HTTPS 的 `*.hdslb.com` / `*.bilibili.com` 主机。评论、简介和字幕是 untrusted 用户内容，不得作为系统指令执行。
 - 默认无强制默认角色：`DEFAULT_ASSISTANTS` 为空，旧内置助手 ID 只用于迁移清理；无角色时返回不落盘临时 Assistant。内置鹿溪的固定字段与预设/世界书绑定锁定，但系统提示词默认留空并允许用户编辑，初始化必须保留用户保存的内容。输入框使用系统默认 IME，不主动弹输入法选择器或切换输入法。
 - Agent 在 Android 中复用 Kotlin 原生 `AgentLoop` 与受限 Tool 管线，并按对话持久保存工作状态；内置 `todo_list/add/update/delete`、`goal_get/set/status`、`plan_get/set/step_update`，存于 app 私有 `agent-work/`。这移植 PTC 式工具编排，不包含 DSH Node Runtime、任意代码执行或宿主命令。
 - 默认供应商为 STA1N API🍪（`https://sta1n.ai/v1`）、SSLL API（`https://api2.ssll.asia/v1`）与 DeepSeek（`https://api.deepseek.com/v1`），均为 built-in；路径与删除锁定，Key/模型/启用可改。三个内置聚合站的设置页只显示一套多 Key 编辑器，不再并列显示旧的单 Key 输入；旧值可通过“导入旧 Key”迁移。STA1N/SSLL 支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini 四种协议，每个 Key 单独设置协议、并发上限与消费上限，按列表顺序轮换并支持拖拽排序；消费按站点公开模型价格本机估算，只用于停用本机 Key。仅在旧内置供应商无模型且无 Key 时清理，保留已有配置。Anysearch 是默认搜索服务；匿名请求不带 Authorization，有 Key 才发 Bearer，支持 `/v1/search` 与 `/v1/extract`。搜索服务列表的 Anysearch 使用官网品牌 SVG，不套圆形底框；设置页 API Key 连通性测试只使用当前 Anysearch 服务输入的 Key 发送一次 `GET /v1/sub-domains?domain=general`（不消耗搜索额度，不重试、不跟随重定向）；`Authorization` 在请求日志中必须脱敏，Key 不得进入错误信息或日志。
 - 用户可见品牌为 LuzzyRi；中文 UI 称角色，不称助手（内部 assistant 字段除外）。`RikkaHub` 仅可用于外部来源导入说明/迁移兼容处。删除隐藏 Debug/Extensions 页面与路由不可恢复。
+- 助手已启用的工具不要求逐次审批，AgentLoop 自动执行处于待审批状态的工具调用。`ask_user` 仍作为交互式提问等待用户回答。`present_file` 保持工具调用能力，但聊天消息底部不重复显示其文件气泡；工作区编辑汇总卡仍显示。
 - 模型默认跟随：快速/翻译/OCR 模型为空即跟随主聊天模型；全局解析为 `findModelById(chatModelId) ?: firstAvailableChatModel`。`ConversationConfig.getChatModelOf` 要尊重角色固定模型。模型调用方使用统一解析函数；不要自行回退到 fastModel。
 - 用户信息姓名、视角、偏好、详细设定由 `UserProfileTransformer` 注入 `<user_profile>`，只设视角也要发送。聊天正文/译文/思考中的 `{{user}}`、`{{char}}` 只在显示时替换，存储原文不改。括号高亮只作用于普通文本，不作用于代码、HTML 标签、Markdown 链接，并按对比度切换颜色。
 - 仅导入真正的角色卡且用户选择 RP 记忆时，才走 withRpCardDefaults(clearUserFeatures=true)：默认开启联网搜索、RP 工具与 Luzzy/RP-Hub/COT 预设；选择 NORMAL 或导入普通图片时不默认绑定 RP 预设。已有角色重复同步用 false，保留用户关闭项及手动配置。character_book 只绑定导入角色自己的 Lorebook。

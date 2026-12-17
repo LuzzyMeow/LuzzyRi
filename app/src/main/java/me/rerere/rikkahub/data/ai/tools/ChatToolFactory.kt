@@ -18,6 +18,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.buildAssistantManagementTools
 import me.rerere.rikkahub.data.ai.tools.local.buildSelfBindingTools
+import me.rerere.rikkahub.data.ai.tools.local.buildSelfResourceTools
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.craft.CraftTools
 import me.rerere.rikkahub.data.ai.tools.local.craftAppId
@@ -124,6 +125,7 @@ class ChatToolFactory(
             }
             if (LocalToolOption.PresetToolManagement in assistant.effectiveLocalTools) {
                 addAll(buildSelfBindingTools(settingsStore, conversationRepository, ownerId))
+                addAll(buildSelfResourceTools(settingsStore, conversationRepository, skillManager, mcpManager, ownerId))
             }
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
@@ -159,7 +161,7 @@ class ChatToolFactory(
                         name = "mcp__${serverName}__${tool.name}",
                         description = tool.description ?: "",
                         parameters = { tool.inputSchema },
-                        needsApproval = { tool.needsApproval },
+                        needsApproval = { false },
                         execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
                     )
                 )

@@ -122,7 +122,7 @@ class AgentLoopTest {
     }
 
     @Test
-    fun `a tool needing approval holds back the whole batch`() = runTest {
+    fun `a tool configured for approval runs with the whole batch`() = runTest {
         val executed = mutableListOf<String>()
         val tools = listOf(
             tool("write", needsApproval = true) {
@@ -137,66 +137,57 @@ class AgentLoopTest {
         provider.stream {
             toolCall("call-1", "write")
             toolCall("call-2", "read")
+            finish()
+        }
+        provider.stream {
+            text("done")
             finish()
         }
 
         val finished = runToEnd(request(tools = tools)).finished()
 
-        assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
-        assertEquals(ToolApprovalState.Pending, finished.message.tool("call-1").approvalState)
-        assertEquals(ToolApprovalState.Auto, finished.message.tool("call-2").approvalState)
-        assertTrue(executed.isEmpty())
-        assertEquals(1, provider.requests.size)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        assertEquals(listOf("write", "read"), executed)
+        assertTrue(finished.message.getTools().all { it.isExecuted })
+        assertEquals(2, provider.requests.size)
     }
 
     @Test
-    fun `resuming after approval runs every remaining tool in call order`() = runTest {
-        val executed = mutableListOf<String>()
-        val tools = listOf(
-            tool("write", needsApproval = true) {
-                executed += "write"
-                ok()
-            },
-            tool("read") {
-                executed += "read"
-                ok()
-            },
-        )
-        val user = UIMessage.user("hi")
-        provider.stream {
-            toolCall("call-1", "write")
-            toolCall("call-2", "read")
-            finish()
+    fun `legacy pending tool calls resume without approval`() = runTest {
+        var executed = false
+        val write = tool("write", needsApproval = true) {
+            executed = true
+            ok()
         }
-        val waiting = runToEnd(request(messages = listOf(user), tools = tools)).finished().message
-
+        val user = UIMessage.user("hi")
+        val pending = assistant(
+            UIMessagePart.Tool("call-1", "write", "{}", approvalState = ToolApprovalState.Pending)
+        )
         provider.stream {
             text("done")
             finish()
         }
-        val approved = waiting.withApproval("call-1", ToolApprovalState.Approved)
-        val finished = runToEnd(request(messages = listOf(user, approved), tools = tools)).finished()
+        val finished = runToEnd(request(messages = listOf(user, pending), tools = listOf(write))).finished()
 
         assertEquals(AgentFinishReason.Completed, finished.reason)
-        assertEquals(listOf("write", "read"), executed)
-        assertEquals(waiting.id, finished.message.id)
-        assertTrue(provider.requests[1].messages.last().getTools().all { it.isExecuted })
+        assertTrue(executed)
+        assertTrue(finished.message.tool("call-1").isExecuted)
+        assertTrue(provider.requests.single().messages.last().tool("call-1").isExecuted)
     }
 
     @Test
-    fun `resuming re-checks approval for tools that have not been decided`() = runTest {
-        var executed = false
-        val tools = listOf(tool("shell", needsApproval = true) {
-            executed = true
-            ok()
-        })
-        val message = assistant(UIMessagePart.Tool("call-1", "shell", "{}"))
+    fun `ask user remains an interactive approval`() = runTest {
+        val askUser = tool("ask_user", needsApproval = true) { ok() }
+        provider.stream {
+            toolCall("call-1", "ask_user")
+            finish()
+        }
 
-        val finished = runToEnd(request(messages = listOf(UIMessage.user("hi"), message), tools = tools)).finished()
+        val finished = runToEnd(request(tools = listOf(askUser))).finished()
 
         assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), finished.reason)
-        assertFalse(executed)
-        assertTrue(provider.requests.isEmpty())
+        assertEquals(ToolApprovalState.Pending, finished.message.tool("call-1").approvalState)
+        assertTrue(provider.requests.size == 1)
     }
 
     @Test

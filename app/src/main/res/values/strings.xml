@@ -2041,4 +2041,5 @@
   <string name="setting_page_search_settings_empty">No matching settings</string>
   <string name="setting_page_search_settings_clear">Clear search</string>
   <string name="setting_provider_page_type_compatible">%1$s compatible</string>
+    <string name="knowledge_rag_auto_summary">Automatic defaults · Top K %1$d · chunk %2$d · overlap %3$d</string>
 </resources>

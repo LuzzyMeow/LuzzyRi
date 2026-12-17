@@ -274,7 +274,7 @@ object RisuMacros {
         val l = left.toDoubleOrNull()
         val r = right.toDoubleOrNull()
         return when (operator) {
-            "==" -> if (l != null && r != null) l == r else left == right
+            "==", "is" -> if (l != null && r != null) l == r else left == right
             "!=" -> if (l != null && r != null) l != r else left != right
             ">=" -> l != null && r != null && l >= r
             "<=" -> l != null && r != null && l <= r
@@ -400,5 +400,5 @@ object RisuMacros {
     }
 
     private const val MAX_RENDER_DEPTH = 64
-    private val COMPARISONS = listOf("==", "!=", ">=", "<=", ">", "<")
+    private val COMPARISONS = listOf("==", "is", "!=", ">=", "<=", ">", "<")
 }

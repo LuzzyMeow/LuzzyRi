@@ -69,11 +69,15 @@ internal class AgentLoop(
         }
     }
 
-    // 新的工具调用按定义判断是否需要审批，需要的标为 Pending；返回仍在等待审批的调用
+    // 已启用工具的调用不需要审批，只有 ask_user 保留等待用户回答的交互状态。
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
         val updated = current.copy(
             parts = current.parts.map { part ->
-                if (part is UIMessagePart.Tool && !part.isExecuted &&
+                if (part is UIMessagePart.Tool && part.toolName != "ask_user" && !part.isExecuted &&
+                    part.approvalState == ToolApprovalState.Pending
+                ) {
+                    part.copy(approvalState = ToolApprovalState.Approved)
+                } else if (part is UIMessagePart.Tool && part.toolName == "ask_user" && !part.isExecuted &&
                     part.approvalState == ToolApprovalState.Auto &&
                     findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
                 ) {

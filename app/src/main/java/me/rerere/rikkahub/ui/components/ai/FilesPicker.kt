@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import android.content.Intent
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
@@ -38,9 +41,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +54,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.uuid.Uuid
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
@@ -66,6 +75,7 @@ import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.PaintBoard
 import me.rerere.hugeicons.stroke.Settings02
+import me.rerere.hugeicons.stroke.Share03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.hugeicons.stroke.Voice
 import me.rerere.rikkahub.R
@@ -87,6 +97,10 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.workspace.WorkspaceShellStatus
+import me.rerere.workspace.WorkspaceFileEntry
+import me.rerere.workspace.WorkspaceStorageArea
+import androidx.core.content.FileProvider
+import java.io.File
 import org.koin.compose.koinInject
 
 // 顺序决定切换方向：往后是进入下一级，往前是返回
@@ -118,7 +132,9 @@ internal fun FilesPicker(
     onSketch: () -> Unit,
     onStartVoiceMode: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val settings = LocalSettings.current
+    val scope = rememberCoroutineScope()
     val provider = chatModel?.findProvider(providers = settings.providers)
     val navController = LocalNavController.current
     val workspaceRepository: WorkspaceRepository = koinInject()
@@ -225,6 +241,30 @@ internal fun FilesPicker(
                                 navController.navigate(Screen.Workspaces)
                             },
                         )
+                        boundWorkspace?.let { workspace ->
+                            WorkspaceFilesList(
+                                workspace = workspace,
+                                repository = workspaceRepository,
+                                onOpen = { entry ->
+                                if (entry.isDirectory) return@WorkspaceFilesList
+                                navController.navigate(Screen.WorkspaceFilePreview(workspace.id, WorkspaceStorageArea.FILES.name, entry.path))
+                                },
+                                onShare = { entry ->
+                                scope.launch {
+                                    val file = workspaceRepository.resolveFile(workspace.id, WorkspaceStorageArea.FILES, entry.path)
+                                        ?: File.createTempFile("workspace-", "-${entry.name}", context.cacheDir).also { target ->
+                                            target.outputStream().use { output -> workspaceRepository.exportFile(workspace.id, WorkspaceStorageArea.FILES, entry.path, output) }
+                                        }
+                                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                                        type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(entry.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }, null))
+                                }
+                                },
+                            )
+                        }
 
                         // Workspace CWD
                         if (showCwd) {
@@ -353,6 +393,112 @@ internal fun FilesPicker(
             onShowCompressDialogChange(false)
             onDismiss()
         }, onConfirm = onCompressContext)
+    }
+}
+
+@Composable
+private fun WorkspaceFilesList(
+    workspace: WorkspaceEntity?,
+    repository: WorkspaceRepository,
+    onOpen: (WorkspaceFileEntry) -> Unit,
+    onShare: (WorkspaceFileEntry) -> Unit,
+) {
+    if (workspace == null || workspace.shellStatus != WorkspaceShellStatus.READY.name) return
+    val entries by produceState<List<WorkspaceFileEntry>>(emptyList(), workspace.id) {
+        value = runCatching { repository.listFiles(workspace.id, WorkspaceStorageArea.FILES, "") }
+            .getOrDefault(emptyList())
+    }
+    if (entries.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var expandedPaths by remember(workspace.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var nestedEntries by remember(workspace.id) { mutableStateOf<Map<String, List<WorkspaceFileEntry>>>(emptyMap()) }
+    var loadingPaths by remember(workspace.id) { mutableStateOf<Set<String>>(emptySet()) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 52.dp, end = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        WorkspaceFileRows(
+            entries = entries,
+            depth = 0,
+            expandedPaths = expandedPaths,
+            nestedEntries = nestedEntries,
+            loadingPaths = loadingPaths,
+            onEntryClick = { entry ->
+                if (entry.isDirectory) {
+                    val expanded = entry.path !in expandedPaths
+                    expandedPaths = if (expanded) expandedPaths + entry.path else expandedPaths - entry.path
+                    if (expanded && entry.path !in nestedEntries && entry.path !in loadingPaths) {
+                        loadingPaths = loadingPaths + entry.path
+                        scope.launch {
+                            val children = withContext(Dispatchers.IO) {
+                                runCatching { repository.listFiles(workspace.id, WorkspaceStorageArea.FILES, entry.path) }
+                                    .getOrDefault(emptyList())
+                            }
+                            nestedEntries = nestedEntries + (entry.path to children)
+                            loadingPaths = loadingPaths - entry.path
+                        }
+                    }
+                } else {
+                    onOpen(entry)
+                }
+            },
+            onShare = onShare,
+        )
+    }
+}
+
+@Composable
+private fun WorkspaceFileRows(
+    entries: List<WorkspaceFileEntry>,
+    depth: Int,
+    expandedPaths: Set<String>,
+    nestedEntries: Map<String, List<WorkspaceFileEntry>>,
+    loadingPaths: Set<String>,
+    onEntryClick: (WorkspaceFileEntry) -> Unit,
+    onShare: (WorkspaceFileEntry) -> Unit,
+) {
+    entries.forEach { entry ->
+        val expanded = entry.path in expandedPaths
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onEntryClick(entry) }
+                .padding(start = (depth * 14).dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (entry.isDirectory) HugeIcons.Folder01 else HugeIcons.Files02,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = entry.name,
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (entry.isDirectory && entry.path in loadingPaths) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+            } else if (!entry.isDirectory) {
+                IconButton(onClick = { onShare(entry) }, modifier = Modifier.size(30.dp)) {
+                    Icon(HugeIcons.Share03, contentDescription = stringResource(R.string.share), modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        if (entry.isDirectory && expanded) {
+            WorkspaceFileRows(
+                entries = nestedEntries[entry.path].orEmpty(),
+                depth = depth + 1,
+                expandedPaths = expandedPaths,
+                nestedEntries = nestedEntries,
+                loadingPaths = loadingPaths,
+                onEntryClick = onEntryClick,
+                onShare = onShare,
+            )
+        }
     }
 }
 

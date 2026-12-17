@@ -71,6 +71,13 @@ class RisuMacrosTest {
     }
 
     @Test
+    fun whenSupportsRisuIsOperatorUsedByCharxTemplates() {
+        val text = "{{#when::fold::is::1}}folded{{/when}}"
+        assertEquals("folded", RisuMacros.expand(text, mapOf("fold" to "1"), 400))
+        assertEquals("", RisuMacros.expand(text, mapOf("fold" to "0"), 400))
+    }
+
+    @Test
     fun whenBlockEndToleratesSpaces() {
         val spacedOpen = "{{#when::legacy::1}}A{{ /when }}B"
         assertEquals("AB", RisuMacros.expand(spacedOpen, emptyMap(), 400))

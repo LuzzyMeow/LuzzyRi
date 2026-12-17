@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.4-566b76?style=for-the-badge" alt="版本 1.2.4">
-  <img src="https://img.shields.io/badge/build-141-788d85?style=for-the-badge" alt="构建 141">
+  <img src="https://img.shields.io/badge/version-1.2.5-566b76?style=for-the-badge" alt="版本 1.2.5">
+  <img src="https://img.shields.io/badge/build-142-788d85?style=for-the-badge" alt="构建 142">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
@@ -28,7 +28,7 @@
 
 ---
 
-## LuzzyRi 1.2.4 · 141
+## LuzzyRi 1.2.5 · 142
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，并在独立知识库和本地笔记中整理资料。
 
@@ -61,8 +61,9 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 | **RP 与普通记忆** | RP 模式按会话保存逐轮总结与召回，NORMAL 模式按角色管理记忆。支持记忆整理、召回测试，以及在聊天菜单中快速浏览角色或会话记忆。 |
 | **知识库** | 导入文档、PDF、图片、网页内容及本地笔记副本，配置分段与嵌入模型，后台建立向量索引，并按库设置进行向量召回测试。角色可绑定知识库并使用受绑定范围约束的知识库工具。 |
 | **本地 Markdown 笔记** | 离线编辑和预览 Markdown，管理目录、标签、搜索、双链、反向链接、附件、修订与回收站；支持 Markdown 文件/文件夹导入以及 ZIP 备份和恢复。 |
-| **工具与工作区** | 按角色启用内置工具、搜索、MCP 与工作区能力。系统工具可管理角色设置和绑定、生成可下载图片，也可创建主题包供用户启用。 |
-| **外观与交互** | Luzzy 暖灰主题，支持浅色与深色模式；括号文字高亮、可调聊天背景和流光吐字开关。 |
+| **工具与工作区** | 按角色启用内置工具、搜索、MCP 与工作区能力。已启用工具可直接调用。工作区文件可在聊天抽屉中展开、预览和分享。 |
+| **外观与交互** | Luzzy 暖灰主题，支持浅色与深色模式；括号文字高亮和可调聊天背景。 |
+| **外部文件分享** | 可从其他 Android 应用发送单个或多个文件，并继续把后续分享追加到同一新会话草稿。 |
 | **B 站视频工具** | 角色可启用只读视频信息与字幕读取，字幕需要在应用内登录，并可作为聊天附件导出。 |
 
 ## 聊天与角色
@@ -89,7 +90,7 @@ RP 与 NORMAL 是两套独立记忆模式。RP 记忆按会话保存逐轮总结
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v1.2.4) 下载 **LuzzyRi-1.2.4.apk**。当前版本为 **1.2.4，versionCode 141**，提供 Android Debug APK。
+从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v1.2.5) 下载 **LuzzyRi-1.2.5.apk**。当前版本为 **1.2.5，versionCode 142**，提供 Android Debug APK。
 
 最低系统版本为 Android 8.0（API 26）。
 

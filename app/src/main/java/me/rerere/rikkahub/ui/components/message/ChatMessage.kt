@@ -104,7 +104,6 @@ import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_TOOL
 import me.rerere.rikkahub.data.ai.RP_ANALYSIS_TITLE
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
-import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingText
 import me.rerere.rikkahub.ui.components.message.tools.FileEditSummaryCard
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptRevision
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptTransform
@@ -664,7 +663,7 @@ private fun MessagePartsBlock(
                 } else if (item is UIMessagePart.Tool && item.isExecuted) {
                     when (item.toolName) {
                         SHOW_IMAGE_TOOL_NAME, DRAW_IMAGE_TOOL -> listOf(item) + item.output.filterIsInstance<UIMessagePart.Image>()
-                        PRESENT_FILE_TOOL_NAME -> listOf(item) + item.output.filterIsInstance<UIMessagePart.Document>()
+                        PRESENT_FILE_TOOL_NAME -> emptyList()
                         else -> listOf(item)
                     }
                 } else {
@@ -902,10 +901,6 @@ private fun MessagePartsBlock(
                                             key(index) {
                                                 val isStreamingParagraph = streamingText && index == paragraphs.lastIndex
                                                 // 代码块/HTML 面板继续走原 Markdown/WebView 渲染，不让流式纯文本接管
-                                                val useLumina = isStreamingParagraph &&
-                                                    settings.displaySetting.luminaStreamingEnabled &&
-                                                    !hasHtmlPanel &&
-                                                    !paragraph.contains("```")
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
@@ -913,15 +908,7 @@ private fun MessagePartsBlock(
                                                         .widthIn(max = (screenWidthDp * 0.9f).dp)
                                                         .animateContentSize(),
                                                 ) {
-                                                    if (useLumina) {
-                                                        LuminaStreamingText(
-                                                            text = paragraph,
-                                                            streaming = true,
-                                                            modifier = Modifier.fillMaxWidth(),
-                                                            style = LocalTextStyle.current,
-                                                        )
-                                                    } else {
-                                                        RichTextContent(
+                                                    RichTextContent(
                                                             content = paragraph,
                                                             streaming = isStreamingParagraph,
                                                             interactive = true,
@@ -930,8 +917,7 @@ private fun MessagePartsBlock(
                                                             memoryCitationsEnabled = memoryCitationsEnabled,
                                                             onClickMemory = onClickMemory,
                                                             enableBracketHighlight = true,
-                                                        )
-                                                    }
+                                                    )
                                                 }
                                             }
                                         }
@@ -945,21 +931,7 @@ private fun MessagePartsBlock(
                                             scope = AssistantAffectScope.ASSISTANT,
                                             visual = true,
                                         )
-                                    val useLumina = streamingText &&
-                                        settings.displaySetting.luminaStreamingEnabled &&
-                                        !containsHtmlPanel(transformedContent) &&
-                                        !transformedContent.contains("```")
-                                    if (useLumina) {
-                                        LuminaStreamingText(
-                                            text = transformedContent,
-                                            streaming = true,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .animateContentSize(),
-                                            style = LocalTextStyle.current,
-                                        )
-                                    } else {
-                                        RichTextContent(
+                                    RichTextContent(
                                             content = transformedContent,
                                             streaming = streamingText,
                                             interactive = true,
@@ -970,8 +942,7 @@ private fun MessagePartsBlock(
                                             enableBracketHighlight = true,
                                             modifier = Modifier
                                                 .animateContentSize()
-                                        )
-                                    }
+                                    )
                                 }
                             }
                         }

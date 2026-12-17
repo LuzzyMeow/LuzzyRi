@@ -242,22 +242,6 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                 BracketHighlightSettingsCard(displaySetting, ::updateDisplaySetting)
             }
 
-            item {
-                CardGroup(title = { Text(stringResource(R.string.lumina_streaming_title)) }) {
-                    switchItem(
-                        checked = displaySetting.luminaStreamingEnabled,
-                        onCheckedChange = {
-                            updateDisplaySetting(displaySetting.copy(luminaStreamingEnabled = it))
-                        },
-                        supportingContent = {
-                            Text(stringResource(R.string.lumina_streaming_enabled_desc))
-                        },
-                        headlineContent = {
-                            Text(stringResource(R.string.lumina_streaming_enabled_title))
-                        },
-                    )
-                }
-            }
 
             item {
                 CardGroup {

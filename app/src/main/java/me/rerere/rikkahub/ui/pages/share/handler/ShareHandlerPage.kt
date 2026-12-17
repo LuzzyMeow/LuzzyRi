@@ -36,7 +36,7 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 @Composable
-fun ShareHandlerPage(text: String, image: String?) {
+fun ShareHandlerPage(text: String, files: List<String>, chatId: String) {
     val vm: ShareHandlerVM = koinViewModel(parameters = { parametersOf(text) })
     val settings by vm.settings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -69,11 +69,18 @@ fun ShareHandlerPage(text: String, image: String?) {
                             style = MaterialTheme.typography.bodySmall
                         )
 
-                        image?.let {
+                        files.firstOrNull()?.let {
                             AsyncImage(
                                 model = it,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (files.size > 1) {
+                            Text(
+                                text = "已选择 ${files.size} 个文件，将一起添加到新会话",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -87,8 +94,10 @@ fun ShareHandlerPage(text: String, image: String?) {
                             vm.updateAssistant(assistant.id)
                             navigateToChatPage(
                                 navigator = navController,
+                                chatId = kotlin.uuid.Uuid.parse(chatId),
                                 initText = vm.shareText.base64Encode(),
-                                initFiles = image?.let { listOf(it.toUri()) } ?: emptyList()
+                                initFiles = files.map { it.toUri() },
+                                acceptsExternalShares = true,
                             )
                         }
                     },

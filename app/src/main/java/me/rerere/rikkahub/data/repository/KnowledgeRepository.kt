@@ -160,6 +160,10 @@ class KnowledgeRepository(
         ) == 1) { "知识库已删除" }
     }
 
+    suspend fun updateEmbeddingBinding(id: String, modelId: String, providerId: String, dimensions: Int) {
+        baseDao.updateEmbeddingBinding(id, modelId, providerId, dimensions)
+    }
+
     suspend fun finishIndex(run: KnowledgeIndexRunEntity, itemId: String?, modelId: String, providerId: String, dimensions: Int) {
         baseDao.finishIndex(run, itemId, modelId, providerId, dimensions)
     }
