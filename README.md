@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.5-566b76?style=for-the-badge" alt="版本 1.2.5">
-  <img src="https://img.shields.io/badge/build-142-788d85?style=for-the-badge" alt="构建 142">
+  <img src="https://img.shields.io/badge/version-1.2.6-566b76?style=for-the-badge" alt="版本 1.2.6">
+  <img src="https://img.shields.io/badge/build-143-788d85?style=for-the-badge" alt="构建 143">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
@@ -28,7 +28,7 @@
 
 ---
 
-## LuzzyRi 1.2.5 · 142
+## LuzzyRi 1.2.6 · 143
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，并在独立知识库和本地笔记中整理资料。
 
@@ -56,7 +56,7 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 
 | 区域 | 当前能力 |
 |---|---|
-| **聊天与角色** | 流式聊天、RP 分析、记忆召回与工具调用时间线、角色卡导入、会话标题编辑与动态更新、对话分支。 |
+| **聊天与角色** | 流式聊天、RP 分析、记忆召回与工具调用时间线、角色卡导入、CharX HTML 设定卡样式与条件宏、会话标题编辑与动态更新、对话分支。 |
 | **模型与服务商** | 配置 OpenAI 兼容、Google、Anthropic 等服务；内置聚合服务支持多 API Key、协议选择、轮换与使用限制。模型能力按服务商配置提供。 |
 | **RP 与普通记忆** | RP 模式按会话保存逐轮总结与召回，NORMAL 模式按角色管理记忆。支持记忆整理、召回测试，以及在聊天菜单中快速浏览角色或会话记忆。 |
 | **知识库** | 导入文档、PDF、图片、网页内容及本地笔记副本，配置分段与嵌入模型，后台建立向量索引，并按库设置进行向量召回测试。角色可绑定知识库并使用受绑定范围约束的知识库工具。 |
@@ -90,7 +90,7 @@ RP 与 NORMAL 是两套独立记忆模式。RP 记忆按会话保存逐轮总结
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v1.2.5) 下载 **LuzzyRi-1.2.5.apk**。当前版本为 **1.2.5，versionCode 142**，提供 Android Debug APK。
+从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v1.2.6) 下载 **LuzzyRi-1.2.6.apk**。当前版本为 **1.2.6，versionCode 143**，提供 Android Debug APK。
 
 最低系统版本为 Android 8.0（API 26）。
 

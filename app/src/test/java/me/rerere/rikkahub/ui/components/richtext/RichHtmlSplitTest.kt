@@ -70,4 +70,15 @@ class RichHtmlSplitTest {
         assertNull(segments.single().markdown)
         assertEquals(text, segments.single().html)
     }
+
+    @Test
+    fun wrapsImportedUiScriptStylesIntoTheMessageDocument() {
+        val styles = ".leo-setup-card { display: grid; }"
+
+        val wrapped = wrapHtml("<div class=\"leo-setup-card\">Card</div>", "#ffffff", 16f, styles)
+
+        assertTrue(wrapped.contains("<style data-luzzy-ui-script>"))
+        assertTrue(wrapped.contains(styles))
+        assertTrue(wrapped.indexOf(styles) > wrapped.indexOf(".luzzy-memory-cite"))
+    }
 }

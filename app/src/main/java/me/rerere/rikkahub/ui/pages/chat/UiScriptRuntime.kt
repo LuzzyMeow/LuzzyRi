@@ -8,19 +8,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jsoup.Jsoup
 import me.rerere.rikkahub.data.ai.uiscript.CharxImporter
+import me.rerere.rikkahub.data.ai.uiscript.RisuMacros
 import me.rerere.rikkahub.data.ai.uiscript.RisuLuaChatRow
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptSession
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptSessionHost
 import me.rerere.rikkahub.data.ai.uiscript.assetFile
 import me.rerere.rikkahub.data.ai.uiscript.assetNameFromUrl
+import me.rerere.rikkahub.data.ai.uiscript.expandAssetMacros
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.UiScript
 import me.rerere.rikkahub.data.model.UiScriptSettings
@@ -30,6 +36,7 @@ import me.rerere.rikkahub.ui.components.richtext.LocalUiHtmlAction
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptRevision
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptTransform
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptVariables
+import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptStyles
 import me.rerere.rikkahub.ui.components.richtext.UiHtmlAction
 import java.io.FileInputStream
 
@@ -107,6 +114,21 @@ fun UiScriptRuntime(
     LaunchedEffect(session, revision) {
         scriptVars = session.variables()
     }
+    val messageStyles by produceState("", scripts, scriptVars, screenWidthDp) {
+        value = withContext(Dispatchers.IO) {
+            scripts.mapNotNull { script ->
+                val expandedBackground = script.expandAssetMacros(
+                    context,
+                    RisuMacros.expand(script.backgroundHtml, scriptVars, screenWidthDp),
+                )
+                Jsoup.parse(expandedBackground).select("style")
+                    .map { it.data() }
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n")
+                    .takeIf { it.isNotBlank() }
+            }.distinct().joinToString("\n")
+        }
+    }
 
     val sendText by rememberUpdatedState(onSendText)
     val actionHandler = remember(session, settings.enableInteractiveHtml) {
@@ -148,6 +170,7 @@ fun UiScriptRuntime(
         LocalUiScriptTransform provides transform,
         LocalUiScriptRevision provides revision,
         LocalUiScriptVariables provides scriptVars,
+        LocalUiScriptStyles provides messageStyles,
     ) {
         content()
     }

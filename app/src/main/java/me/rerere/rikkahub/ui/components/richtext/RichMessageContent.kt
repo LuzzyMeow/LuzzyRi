@@ -67,6 +67,8 @@ val LocalUiScriptTransform =
 val LocalUiScriptRevision = androidx.compose.runtime.compositionLocalOf<Int> { 0 }
 val LocalUiScriptVariables =
     androidx.compose.runtime.compositionLocalOf<Map<String, String>> { emptyMap() }
+/** UI-script styles need to be copied into message panels because each panel has its own WebView DOM. */
+val LocalUiScriptStyles = androidx.compose.runtime.compositionLocalOf { "" }
 
 internal data class RichSegment(
     val markdown: String? = null,
@@ -251,6 +253,7 @@ private fun HtmlPanel(
             }
         }
     }
+    val uiScriptStyles = LocalUiScriptStyles.current
     // 不能跟随 safeHtml 重建状态：JavascriptInterface 只在 factory 里注册一次，会一直写旧状态，重建后新状态永远收不到高度
     var heightPx by remember { mutableIntStateOf(0) }
     var scrollPx by remember { mutableIntStateOf(0) }
@@ -431,11 +434,11 @@ private fun HtmlPanel(
                             }
                         }
                     }
-                    tag = safeHtml.hashCode()
+                    tag = htmlPanelContentKey(safeHtml, uiScriptStyles)
                     lastLoadAt = System.currentTimeMillis()
                     loadDataWithBaseURL(
                         PANEL_BASE_URL,
-                        wrapHtml(safeHtml, textColorCss, fontSize),
+                        wrapHtml(safeHtml, textColorCss, fontSize, uiScriptStyles),
                         "text/html",
                         "UTF-8",
                         null,
@@ -443,15 +446,16 @@ private fun HtmlPanel(
                 }
             },
             update = { webView ->
-                if (webView.tag != safeHtml.hashCode()) {
+                val contentKey = htmlPanelContentKey(safeHtml, uiScriptStyles)
+                if (webView.tag != contentKey) {
                     val now = System.currentTimeMillis()
                     if (!streaming || now - lastLoadAt >= STREAMING_RELOAD_INTERVAL_MS) {
-                        webView.tag = safeHtml.hashCode()
+                        webView.tag = contentKey
                         lastLoadAt = now
                         pendingRestoreScroll = scrollPx
                         webView.loadDataWithBaseURL(
                             PANEL_BASE_URL,
-                            wrapHtml(safeHtml, textColorCss, fontSize),
+                            wrapHtml(safeHtml, textColorCss, fontSize, uiScriptStyles),
                             "text/html",
                             "UTF-8",
                             null,
@@ -532,7 +536,15 @@ internal fun sanitizeHtml(html: String, interactive: Boolean): String {
     return document.body().html()
 }
 
-internal fun wrapHtml(content: String, textColor: String, fontSize: Float): String = """
+private fun htmlPanelContentKey(content: String, uiScriptStyles: String): Long =
+    (content.hashCode().toLong() shl 32) xor (uiScriptStyles.hashCode().toLong() and 0xFFFFFFFFL)
+
+internal fun wrapHtml(
+    content: String,
+    textColor: String,
+    fontSize: Float,
+    uiScriptStyles: String = "",
+): String = """
     <!DOCTYPE html>
     <html>
     <head>
@@ -615,6 +627,9 @@ internal fun wrapHtml(content: String, textColor: String, fontSize: Float): Stri
           -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 52%, transparent 100%);
           mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 52%, transparent 100%);
         }
+      </style>
+      <style data-luzzy-ui-script>
+        $uiScriptStyles
       </style>
     </head>
     <body><div id="luzzy-panel-content">$content</div><div id="luzzy-fade-top" class="luzzy-fade luzzy-fade-top"></div><div id="luzzy-fade-bottom" class="luzzy-fade luzzy-fade-bottom"></div></body>

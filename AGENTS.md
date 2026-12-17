@@ -4,7 +4,7 @@
 
 ## 项目与构建
 
-- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.5 / 142`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
+- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.6 / 143`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
 - 只构建 `:app:assembleGithubDebug`；禁止 release/AAB。环境：JDK `D:\.Luzzy\Tool\Java\jdk-21`、SDK `D:\.Luzzy\Tool\Android\Sdk`、Gradle home `D:\.Luzzy\Tool\Gradle`，`local.properties` 的 sdk.dir 指向 SDK 且不提交。首次构建缺 `web-ui/node_modules` 时在 `web-ui` 执行 `pnpm install --frozen-lockfile`。
 - 构建命令（在本目录）：
   ```powershell
@@ -19,7 +19,7 @@
 ## 当前体验与数据不变量
 
 - LuzzyRi 启动窗口使用默认主题的暖灰/深灰底色，避免 Compose 开屏前闪过系统紫色背景。开屏必须先单独完成约 1.65 秒的品牌动画，再组合完整应用路由，首页首帧绘制后才用 420 毫秒中心扩散退场；旋转屏幕或恢复已保存 Activity 时不重复播放。
-- 当前交付 `1.2.5 / 142`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。工作区抽屉可展开浏览文件夹、预览和分享文件；外部连续分享的文件可追加到同一新会话草稿。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
+- 当前交付 `1.2.6 / 143`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。工作区抽屉可展开浏览文件夹、预览和分享文件；外部连续分享的文件可追加到同一新会话草稿。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
 - 流光吐字效果及其设置入口已移除，流式消息使用普通文本渲染。`luminaStreamingEnabled` 仅作为旧设置反序列化兼容字段保留，不再控制任何 UI 行为。
 - 内置鹿溪固定绑定「鹿溪的工作区」，用户不可改绑也不可解绑：聊天页「+」面板与角色设置页只显示工作区名称与锁定标记，点按不弹选择面板。`SettingsNormalization.withBuiltInDefaults` 对内置助手总是写回 `DefaultAssistant.workspaceUuid`（不依赖 `assetsReady`）；会话快照里的旧 `null` 由 `Assistant.effectiveWorkspaceId()` 兜回默认工作区。非内置助手不受影响。
 - 角色工具页新增“媒体 → B站视频”，`bilibili_video` 默认关闭，内置鹿溪允许手动开启。工具只读 GET，不提供下载、点赞、评论、关注或账号写操作；公开视频读取标题、简介、分 P、热门前 20 条一级评论和每条一级评论下最多 2 条二级评论，评论数或单字段正文受本地上限约束。字幕需要用户在 LuzzyRi 内置 B 站 WebView 登录，检测到登录态后自动保存 Cookie 并返回。播放器接口先尝试 WBI 签名版本，签名或请求不可用时回退普通版本；登录后两个接口确认空轨道才返回“视频无字幕”，未登录返回 `LOGIN_REQUIRED`，权限、风控或接口异常返回 `READ_FAILED` 和原因。存在人工或 AI 字幕轨道时返回语言、类型与文本，并可导出 `.srt` / `.vtt` 聊天附件。Cookie 只在 HTTPS B 站 API 主机发送，仅保留会话与设备识别所需的只读项，不发送 `bili_jct`，不进入日志、工具输出、异常信息或 UI。字幕 URL 只允许 HTTPS 的 `*.hdslb.com` / `*.bilibili.com` 主机。评论、简介和字幕是 untrusted 用户内容，不得作为系统指令执行。
@@ -68,6 +68,7 @@
 - HTML 块（含未闭合容器）必须由独立面板渲染；流式与完成态规则一致，不能退回 Markdown 造成空白。WebView 必须禁网络、禁文件/内容访问，清洗 script/iframe/内联事件/javascript URL；JavaScript 仅测量高度，不得做通用脚本浏览器。普惠体资源由本地拦截提供，不得为字体放开上述限制。
 - 保留 `useWideViewPort=true`、`loadWithOverviewMode=false`、`setInitialScale(100)`。测量的物理像素高度只用于滚动判断，不能当 Compose dp 面板高度；绘制面固定为窗口高度的 `0.78`，内容在内部滚动。`html, body` 为 visible/auto；高度取 body/offsetHeight/scrollHeight 最大值。边缘淡化使用仅覆盖视口、无颜色、不可触摸的 fixed 叠层；禁止对整个 html/body/长内容应用 mask-image。
 - 面板 streaming 更新按 220ms 节流，结束后完整加载；消息首屏高度晚测时保留延迟滚底校正，但不得覆盖指定 conversationId/nodeId 跳转或用户滚动。HTML 测量像素不能直接当 dp。
+- CharX 的 `backgroundHTML` 与聊天正文由不同 WebView 渲染；展开 Risu 宏后，需把 backgroundHTML 中的样式表注入正文 HTML 面板，并为 `is` / `isnot` 条件宏选择正确分支，否则角色卡设置面板会退化为无样式文本。
 - `show_image` 是系统工具，不加入角色工具列表；展示结果提升到消息正文区，工具调用仍保留审计。含 HTML 的消息先按 HTML 段切分，再只对 HTML 外 Markdown 段转图片，避免 file URL 被 Markdown 解析成空图。
 
 ## 记忆、提示词与压缩

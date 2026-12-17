@@ -78,6 +78,13 @@ class RisuMacrosTest {
     }
 
     @Test
+    fun whenSupportsRisuIsNotOperatorUsedByCharxTemplates() {
+        val text = "{{#when::gender::is::male}}M{{/when}}{{#when::gender::isnot::male}}N{{/when}}"
+        assertEquals("M", RisuMacros.expand(text, mapOf("gender" to "male"), 400))
+        assertEquals("N", RisuMacros.expand(text, mapOf("gender" to "female"), 400))
+    }
+
+    @Test
     fun whenBlockEndToleratesSpaces() {
         val spacedOpen = "{{#when::legacy::1}}A{{ /when }}B"
         assertEquals("AB", RisuMacros.expand(spacedOpen, emptyMap(), 400))
