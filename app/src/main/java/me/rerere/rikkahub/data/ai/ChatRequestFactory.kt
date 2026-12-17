@@ -297,10 +297,11 @@ class ChatRequestFactory(
                             .filter { it.title == RP_ANALYSIS_TITLE }
                             .joinToString("\n") { it.text }
                             .trim()
-                            .take(RP_ENHANCEMENT_REVIEW_LIMIT)
                         val completedFields = rpReviewFieldNumbers(review)
                         if (completedFields.size != RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
-                            check(rpEnhancementPhase == RpEnhancementPhase.RP_ANALYSIS) { "RP增强校验未完整填写14项RP字段，已停止输出正文" }
+                            check(rpEnhancementPhase != RpEnhancementPhase.REVIEW_RETRY) {
+                                "RP增强校验未完整填写14项RP字段，已停止输出正文"
+                            }
                             rpEnhancementPhase = RpEnhancementPhase.REVIEW_RETRY
                             return message.copy(parts = message.parts.filterNot {
                                 it is UIMessagePart.Notice && it.title == RP_ANALYSIS_TITLE
@@ -513,36 +514,44 @@ private fun UIMessage.asRpAnalysis(fromIndex: Int, strict: Boolean): UIMessage =
         ?.let { UIMessagePart.Notice(title = RP_ANALYSIS_TITLE, text = it) }
 })
 
-private val RP_ANALYSIS_LINE = Regex("^\\s*(\\d{1,2})[.)、]\\s*(.+?)\\s*$")
+private val RP_ANALYSIS_LINE = Regex(
+    "^(?:(?:[-*+]|>|#{1,6})\\s*)*(?:\\*\\*|__)?\\s*(\\d{1,2})\\s*[.)、．:：]\\s*(.+?)\\s*(?:\\*\\*|__)?$",
+)
 
 /**
  * RP 阶段只允许编号字段进入可见分析节点。模型偶尔会在 14 个字段后继续输出正文，
  * 或先输出一段正文再开始编号。按编号提取可以同时解决两种污染，正文请求仍由下一步单独完成。
  */
-private fun extractRpAnalysisFields(text: String, strict: Boolean): String {
+internal fun extractRpAnalysisFields(text: String, strict: Boolean): String {
     val fields = linkedMapOf<Int, String>()
-    text.replace("\\r\\n", "\\n").lineSequence().forEach { line ->
-        val match = RP_ANALYSIS_LINE.matchEntire(line) ?: return@forEach
+    text.replace("\r\n", "\n").replace('\r', '\n').lineSequence().forEach { line ->
+        val match = RP_ANALYSIS_LINE.matchEntire(line.trim()) ?: return@forEach
         val number = match.groupValues[1].toIntOrNull() ?: return@forEach
         if (number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
-            fields.putIfAbsent(number, "\${number}. \${match.groupValues[2]}")
+            val content = match.groupValues[2]
+                .replace("**", "")
+                .replace("__", "")
+                .trim()
+                .trim('*', '_', '`')
+                .trim()
+            if (content.isNotEmpty()) {
+                fields.putIfAbsent(number, "$number. $content")
+            }
         }
     }
     if (fields.isEmpty()) return if (strict) "" else text.trim()
-    return fields.values.joinToString("\\n")
+    return fields.toSortedMap().values.joinToString("\n")
 }
 
-private const val RP_ENHANCEMENT_REVIEW_LIMIT = 4_000
 private const val RP_ENHANCEMENT_REVIEW_FIELD_COUNT = 14
 private val RP_ENHANCEMENT_FIELD_PATTERN = Regex("(?m)^\\s*(\\d{1,2})[.)、]\\s*\\S+")
 
-private fun rpReviewFieldNumbers(text: String): Set<Int> =
+internal fun rpReviewFieldNumbers(text: String): Set<Int> =
     RP_ENHANCEMENT_FIELD_PATTERN.findAll(text)
         .mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { number -> number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT } }
         .toSet()
 
-private val RP_ENHANCEMENT_REVIEW_REQUEST = """
-    本次请求先生成当前轮次的 RP 分析。请根据对话、角色卡和可见工具结果填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。
+private val RP_ENHANCEMENT_FIELD_LINES = """
     1. 叙事风格与视角
     2. 时间与角色状态变化
     3. 关系、边界与双方能动性
@@ -557,12 +566,19 @@ private val RP_ENHANCEMENT_REVIEW_REQUEST = """
     12. 回复构成与格式约束
     13. 已存在且未解决的伏笔
     14. 因果、时间、知识、行动和关系一致性
-    此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出逐步思维链。
 """.trimIndent()
 
-private val RP_ENHANCEMENT_RETRY_REQUEST = """
-    RP 前置校验不完整。请重新输出恰好 14 行 RP 字段，每行按 1、到 14、编号。每项简短填写，有证据则写事实，无证据写“未知”，可能意图需标记为推测。不要写正文或逐步思维链。完成全部字段后才会生成正文。
-""".trimIndent()
+private val RP_ENHANCEMENT_REVIEW_REQUEST = buildString {
+    appendLine("本次请求先生成当前轮次的 RP 分析。请根据对话、角色卡和可见工具结果填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。")
+    appendLine("每个字段必须单独占一行，严格按数字编号（1. 到 14.）输出，不要把字段合并成一段。")
+    appendLine(RP_ENHANCEMENT_FIELD_LINES)
+    append("此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出逐步思维链。")
+}
+
+private val RP_ENHANCEMENT_RETRY_REQUEST = buildString {
+    appendLine("RP 前置校验不完整。请重新输出完整且恰好 14 行的 RP 字段，必须严格使用“数字. 字段内容”格式并逐项对应下列字段。每项简短填写，有证据则写事实，无证据写“未知”，可能意图需标记为推测。不要合并字段，不要写正文或逐步思维链。完成全部字段后才会生成正文。")
+    append(RP_ENHANCEMENT_FIELD_LINES)
+}
 
 private val RP_ENHANCEMENT_FINAL_REQUEST = """
     依据前面的 RP 分析字段和完整对话，生成最终角色回复。只输出用户应看到的正文，并遵守角色卡与既有格式规则。不要复述或解释 RP 分析，不要输出隐藏思维链。

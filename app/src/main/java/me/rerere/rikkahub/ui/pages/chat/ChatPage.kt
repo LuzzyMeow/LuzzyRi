@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -873,9 +874,15 @@ private fun TopBar(
     val titleState = useEditState<String> {
         onUpdateTitle(it)
     }
+    // WebView 消息面板不会跟随 Compose 的顶部渐隐，列表滚入顶栏下时用整条顶栏背景挡住内容，
+    // 避免 AndroidView 文本与标题、按钮相互叠压。
+    val topBarContainerColor by animateColorAsState(
+        targetValue = if (showCapsuleBackground) MaterialTheme.colorScheme.surface else Color.Transparent,
+        label = "ChatTopBarContainerColor",
+    )
 
     TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarContainerColor),
         navigationIcon = {
             if (!bigScreen) {
                 ChatTopBarCapsule(
