@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="knowledge_embedding_media_support">Gemini Developer API with gemini-embedding-2 sends PDF pages and JPG or PNG tiles to Google for visual indexing. Large files are split automatically. The import limit is 50 MiB per file.</string>
+</resources>

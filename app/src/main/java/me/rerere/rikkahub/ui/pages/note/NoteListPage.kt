@@ -2,34 +2,38 @@ package me.rerere.rikkahub.ui.pages.note
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,6 +41,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,13 +53,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,7 +89,6 @@ import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.PinOff
 import me.rerere.hugeicons.stroke.RestoreBin
 import me.rerere.hugeicons.stroke.Search01
-import me.rerere.hugeicons.stroke.Tag01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.dao.NoteSummary
@@ -93,8 +102,6 @@ import me.rerere.rikkahub.ui.components.ui.SwipeToDelete
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.compose.koinInject
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,13 +111,13 @@ fun NoteListPage() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     var query by rememberSaveable { mutableStateOf("") }
     var trashMode by rememberSaveable { mutableStateOf(false) }
     var folderScope by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
-    var showFolderTree by rememberSaveable { mutableStateOf(true) }
+    var showFolderTree by rememberSaveable { mutableStateOf(false) }
     var expandedFolders by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     var showCreateFolder by remember { mutableStateOf(false) }
@@ -306,7 +313,7 @@ fun NoteListPage() {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            TopAppBar(
                 title = {
                     Text(
                         stringResource(
@@ -324,12 +331,6 @@ fun NoteListPage() {
                             Icon(
                                 imageVector = HugeIcons.ArchiveRestore,
                                 contentDescription = stringResource(R.string.note_transfer_action),
-                            )
-                        }
-                        IconButton(onClick = { showFolderTree = !showFolderTree }) {
-                            Icon(
-                                imageVector = HugeIcons.FolderOpen,
-                                contentDescription = stringResource(R.string.note_folder_toggle),
                             )
                         }
                     }
@@ -354,12 +355,13 @@ fun NoteListPage() {
         },
         floatingActionButton = {
             if (!trashMode) {
-                FloatingActionButton(onClick = { showTemplateSheet = true }) {
-                    Icon(
-                        imageVector = HugeIcons.Add01,
-                        contentDescription = stringResource(R.string.note_new),
-                    )
-                }
+                ExtendedFloatingActionButton(
+                    onClick = { showTemplateSheet = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(HugeIcons.Add01, contentDescription = null) },
+                    text = { Text(stringResource(R.string.note_new)) },
+                )
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -367,23 +369,24 @@ fun NoteListPage() {
         containerColor = MaterialTheme.colorScheme.surface,
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (transferBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
+            if (transferBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val colors = MaterialTheme.colorScheme
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = CircleShape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = colors.surfaceContainer,
+                    focusedContainerColor = colors.surfaceContainerLow,
+                    unfocusedBorderColor = Color.Transparent,
+                ),
                 placeholder = { Text(stringResource(R.string.note_search_hint)) },
-                leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+                leadingIcon = { Icon(HugeIcons.Search01, null) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
                         IconButton(onClick = { query = "" }) {
@@ -392,110 +395,94 @@ fun NoteListPage() {
                     }
                 } else null,
             )
-
-            if (!trashMode) {
-                if (tags.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = HugeIcons.Tag01,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        tags.forEach { tag ->
-                            FilterChip(
-                                selected = selectedTag == tag,
-                                onClick = {
-                                    selectedTag = if (selectedTag == tag) null else tag
-                                },
-                                label = { Text("#$tag") },
-                            )
+                        if (!trashMode) {
+                            val label = when (val id = folderScope) {
+                                null -> stringResource(R.string.note_filter_all)
+                                "" -> stringResource(R.string.note_uncategorized)
+                                else -> folderNames[id] ?: stringResource(R.string.note_filter_all)
+                            }
+                            Surface(
+                                onClick = { showFolderTree = true },
+                                modifier = Modifier.weight(1f, fill = false),
+                                shape = MaterialTheme.shapes.medium,
+                                color = Color.Transparent,
+                            ) {
+                                Row(
+                                    Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(HugeIcons.FolderOpen, stringResource(R.string.note_folder_choose),
+                                        Modifier.size(20.dp), tint = colors.primary)
+                                    Text(label, Modifier.weight(1f, fill = false), maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                    Icon(HugeIcons.ArrowDown01, null, Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                        Text(notes.size.toString(), style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurfaceVariant)
+                        if (trashMode && notes.isNotEmpty()) {
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { confirmEmptyTrash = true }) {
+                                Text(stringResource(R.string.note_empty_trash), color = colors.error)
+                            }
+                        }
+                    }
+                    if (!trashMode && tags.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tags, key = { it }) { tag ->
+                                FilterChip(
+                                    selected = selectedTag == tag,
+                                    onClick = { selectedTag = if (selectedTag == tag) null else tag },
+                                    label = { Text("#$tag", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 200.dp)) },
+                                    shape = CircleShape,
+                                )
+                            }
                         }
                     }
                 }
-
-                if (showFolderTree) {
-                    FolderTreePanel(
-                        folders = folderRows,
-                        selectedFolder = folderScope,
-                        expanded = expandedFolders.toSet(),
-                        onSelect = { folderScope = it },
-                        onToggleExpanded = { folderId ->
-                            expandedFolders = if (folderId in expandedFolders) {
-                                expandedFolders - folderId
-                            } else {
-                                expandedFolders + folderId
-                            }
-                        },
-                        onCreateRoot = {
-                            createFolderParentId = null
-                            showCreateFolder = true
-                        },
-                        onCreateChild = { parentId ->
-                            expandedFolders = (expandedFolders + parentId).distinct()
-                            createFolderParentId = parentId
-                            showCreateFolder = true
-                        },
-                        onRename = { folderToRename = it },
-                        onDelete = { folderToDelete = it },
-                    )
-                }
-            } else if (notes.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = { confirmEmptyTrash = true }) {
-                        Text(
-                            text = stringResource(R.string.note_empty_trash),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                if (notes.isEmpty()) {
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    query.isNotBlank() -> HugeIcons.Search01
+                                    trashMode -> HugeIcons.Delete01
+                                    else -> HugeIcons.NoteEdit
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp),
+                                tint = colors.primary,
+                            )
+                            Text(
+                                stringResource(when {
+                                    query.isNotBlank() || effectiveTag != null -> R.string.note_empty_search
+                                    trashMode -> R.string.note_trash_empty
+                                    else -> R.string.note_empty_list
+                                }),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-            }
-
-            if (notes.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = if (trashMode) HugeIcons.Delete01 else HugeIcons.NoteEdit,
-                        contentDescription = null,
-                        modifier = Modifier.size(44.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = stringResource(
-                            when {
-                                query.isNotBlank() -> R.string.note_empty_search
-                                trashMode -> R.string.note_trash_empty
-                                else -> R.string.note_empty_list
-                            }
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                } else {
                     items(notes, key = { it.id }) { note ->
                         NoteCard(
                             note = note,
@@ -515,6 +502,38 @@ fun NoteListPage() {
                     }
                 }
             }
+        }
+    }
+
+    if (showFolderTree && !trashMode) {
+        ModalBottomSheet(onDismissRequest = { showFolderTree = false }) {
+            FolderTreePanel(
+                folders = folderRows,
+                selectedFolder = folderScope,
+                expanded = expandedFolders.toSet(),
+                onSelect = {
+                    folderScope = it
+                    showFolderTree = false
+                },
+                onToggleExpanded = { folderId ->
+                    expandedFolders = if (folderId in expandedFolders) {
+                        expandedFolders - folderId
+                    } else {
+                        expandedFolders + folderId
+                    }
+                },
+                onCreateRoot = {
+                    createFolderParentId = null
+                    showCreateFolder = true
+                },
+                onCreateChild = { parentId ->
+                    expandedFolders = (expandedFolders + parentId).distinct()
+                    createFolderParentId = parentId
+                    showCreateFolder = true
+                },
+                onRename = { folderToRename = it },
+                onDelete = { folderToDelete = it },
+            )
         }
     }
 
@@ -860,8 +879,7 @@ private fun FolderTreePanel(
             ) {
                 Text(
                     text = stringResource(R.string.note_folders_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onCreateRoot) {
@@ -871,7 +889,7 @@ private fun FolderTreePanel(
                     )
                 }
             }
-            LazyColumn(modifier = Modifier.heightIn(max = 188.dp)) {
+            LazyColumn(modifier = Modifier.heightIn(max = 480.dp)) {
                 item {
                     NoteFolderOptionRow(
                         icon = HugeIcons.Note01,
@@ -902,7 +920,7 @@ private fun FolderTreePanel(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = (4 + row.depth * 14).dp, end = 4.dp),
+                                .padding(start = (4 + row.depth.coerceAtMost(7) * 14).dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (row.hasChildren) {
@@ -1024,49 +1042,31 @@ private fun NoteCard(
     onDeleteForever: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val pinned = note.isPinned && !trashMode
     val content: @Composable () -> Unit = {
         Surface(
-            onClick = onOpen,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth()
+                .clip(MaterialTheme.shapes.large)
+                .then(if (trashMode) Modifier else Modifier.clickable(onClick = onOpen)),
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = if (pinned) colors.primaryContainer else colors.surfaceContainerLow,
+            contentColor = if (pinned) colors.onPrimaryContainer else colors.onSurface,
         ) {
-            Column(
-                modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
+            Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (note.isPinned) {
-                                Icon(
-                                    imageVector = HugeIcons.Pin,
-                                    contentDescription = stringResource(R.string.note_pinned),
-                                    modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            Text(
-                                text = note.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (note.excerpt.isNotBlank()) {
-                            Text(
-                                text = note.excerpt,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 3.dp),
-                            )
-                        }
+                    if (pinned) {
+                        Icon(HugeIcons.Pin, stringResource(R.string.note_pinned), Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
                     }
+                    Text(
+                        text = note.title.ifBlank { stringResource(R.string.note_untitled) },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     ItemActionMenu(
                         actions = if (trashMode) {
                             listOf(
@@ -1106,48 +1106,38 @@ private fun NoteCard(
                         }
                     )
                 }
-                if (tags.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(end = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        tags.forEach { tag ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                            ) {
-                                Text(
-                                    text = "#$tag",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
+                val muted = if (pinned) colors.onPrimaryContainer.copy(alpha = 0.82f) else colors.onSurfaceVariant
+                if (note.excerpt.isNotBlank()) {
+                    Text(
+                        text = note.excerpt.trim(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 12.dp, bottom = 12.dp),
+                    )
                 }
                 Row(
-                    modifier = Modifier.padding(end = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = formatNoteTime(note.updatedAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(formatNoteTime(note.updatedAt), style = MaterialTheme.typography.labelSmall, color = muted)
                     folderName?.let { name ->
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Icon(HugeIcons.Folder01, null, Modifier.size(14.dp), tint = muted)
+                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                            color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                }
+                if (tags.isNotEmpty()) {
+                    Text(
+                        text = tags.joinToString("   ") { "#$it" },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (pinned) colors.onPrimaryContainer else colors.tertiary,
+                        modifier = Modifier.padding(top = 6.dp, end = 12.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

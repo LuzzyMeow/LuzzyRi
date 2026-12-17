@@ -66,7 +66,6 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.Image02
-import me.rerere.hugeicons.stroke.ImageToVideo
 import me.rerere.hugeicons.stroke.LanguageCircle
 import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.hugeicons.stroke.NotebookText
@@ -386,14 +385,6 @@ fun ChatDrawerContent(
                             onClick = {
                                 showMenuPopup = false
                                 navController.navigate(Screen.Workspaces)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.media_creation_title)) },
-                            leadingIcon = { Icon(HugeIcons.ImageToVideo, null) },
-                            onClick = {
-                                showMenuPopup = false
-                                navController.navigate(Screen.MediaCreationSessions)
                             },
                         )
                         DropdownMenuItem(

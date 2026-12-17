@@ -617,8 +617,6 @@
   <string name="setting_asr_page_add_provider">新增 ASR 供應商</string>
   <string name="setting_asr_page_default_name">ASR</string>
   <string name="setting_asr_page_edit_provider">編輯 ASR 供應商</string>
-  <string name="setting_display_page_amoled_dark_mode_desc">在暗色主題中使用純黑背景，適合 AMOLED 螢幕</string>
-  <string name="setting_display_page_amoled_dark_mode_title">AMOLED 暗色模式</string>
   <string name="setting_display_page_auto_collapse_thinking_desc">思考完成自動折疊思考內容</string>
   <string name="setting_display_page_auto_collapse_thinking_title">自動折疊思考</string>
   <string name="setting_display_page_auto_play_tts_desc">助理訊息產生完成後自動播放語音</string>
@@ -780,8 +778,6 @@
   <string name="setting_page_documentation_desc">查看應用使用說明和幫助文檔</string>
   <string name="setting_page_donate">贊助</string>
   <string name="setting_page_donate_desc">如果你喜歡這個應用，請贊助作者的工作</string>
-  <string name="setting_page_dynamic_color">動態顏色</string>
-  <string name="setting_page_dynamic_color_desc">是否基於桌布動態生成 app 主題配色</string>
   <string name="setting_page_extensions">擴充功能</string>
   <string name="setting_page_extensions_desc">管理提示注入、技能等功能</string>
   <string name="setting_page_general_settings">通用設定</string>
@@ -814,7 +810,7 @@
   <string name="setting_page_sponsor_alert_dismiss">稍後再說</string>
   <string name="setting_page_sponsor_alert_title">支援開發者</string>
   <string name="setting_page_theme_setting">主題</string>
-  <string name="setting_page_theme_setting_desc">自訂應用配色方案</string>
+  <string name="setting_page_theme_setting_desc">暖灰 · 淺色、深色或跟隨系統</string>
   <string name="setting_theme_page_preset_themes">預設主題</string>
   <string name="setting_theme_page_custom_themes">自訂主題</string>
   <string name="setting_theme_page_add_theme">新增</string>
@@ -827,7 +823,6 @@
   <string name="setting_theme_page_tertiary_color">第三色</string>
   <string name="setting_theme_page_preview">預覽</string>
   <string name="setting_theme_page_save">儲存</string>
-  <string name="setting_theme_page_dynamic_color_hint">動態顏色已開啟，請在偏好設定 &gt; 主題中關閉以使用自訂主題。</string>
   <string name="setting_page_tts_service">語音服務</string>
   <string name="setting_page_tts_service_desc">配置語音合成與語音識別服務提供商</string>
   <string name="setting_page_tts_settings">TTS設定</string>
@@ -1080,9 +1075,7 @@
   <string name="setting_display_page_custom_font_remove">移除自訂字型</string>
   <string name="setting_display_page_custom_font_title">自訂字型</string>
   <string name="setting_page_preferences">偏好設定</string>
-  <string name="setting_page_preferences_desc">主題、通知、介面與一般設定</string>
-  <string name="setting_page_preferences_theme">主題</string>
-  <string name="setting_page_preferences_theme_desc">動態色彩、主題、AMOLED 深色模式</string>
+  <string name="setting_page_preferences_desc">通知、介面與一般設定</string>
   <string name="setting_page_preferences_notification">通知</string>
   <string name="setting_page_preferences_notification_desc">更新提醒、訊息產生通知、背景懸浮視窗</string>
   <string name="setting_page_preferences_general">一般</string>
@@ -1592,8 +1585,6 @@
   <string name="translator_page_clear_history">清除</string>
   <string name="translator_page_clear_history_title">清除翻譯記錄</string>
   <string name="translator_page_clear_history_message">所有翻譯記錄將被刪除。此操作無法復原。</string>
-  <string name="setting_display_page_enable_quote_highlight_title">引號內文字醒目顯示</string>
-  <string name="setting_display_page_enable_quote_highlight_desc">將引號內的文字以主題顏色標示，讓角色對話更突出</string>
   <string name="workspace_detail_copy_path">複製路徑</string>
   <string name="workspace_detail_path_copied">路徑已複製</string>
   <string name="media_creation_page_selected_count">已選取 %1$d 項</string>
@@ -2013,4 +2004,5 @@
   <string name="ui_script_regex_type_editoutput">修改輸出</string>
   <string name="ui_script_regex_type_editprocess">修改處理</string>
   <string name="ui_script_regex_type_editdisplay">修改顯示</string>
+  <string name="setting_provider_page_type_compatible">%1$s 相容</string>
 </resources>

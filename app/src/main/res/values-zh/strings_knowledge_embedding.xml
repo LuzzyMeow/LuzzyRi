@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="knowledge_embedding_media_support">选择 Gemini Developer API 的 gemini-embedding-2 后，PDF 页面和 JPG、PNG 图块会发送至 Google 建立视觉索引。大文件自动切片，单文件导入上限为 50 MiB。</string>
+</resources>

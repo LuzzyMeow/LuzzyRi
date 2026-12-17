@@ -15,9 +15,7 @@ import kotlinx.datetime.toInstant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.EmbeddingGenerationParams
 import me.rerere.ai.provider.ModelType
-import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderManager
-import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.common.android.Logging
@@ -26,7 +24,6 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.firstAvailableChatModel
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
-import me.rerere.rikkahub.data.knowledge.LocalEmbeddingTokenLimit
 import me.rerere.rikkahub.data.model.RpMemoryBackfillProgress
 import me.rerere.rikkahub.data.model.RpMemoryEntry
 import me.rerere.rikkahub.data.model.RpMemoryMode
@@ -573,11 +570,8 @@ class RpMemoryManager(
                         it.embeddingQ == null ||
                         dequantizeEmbedding(it).isEmpty())
             }
-        val provider = model.findProvider(settings.providers)
-            ?: error("向量模型没有可用的提供商")
-        val isLocal = provider is ProviderSetting.OpenAI && provider.backend == ProviderBackend.LOCAL_LLAMA_CPP
         var firstFailure: Throwable? = null
-        sources.chunked(if (isLocal) 1 else EMBEDDING_BATCH_SIZE).forEach { batch ->
+        sources.chunked(EMBEDDING_BATCH_SIZE).forEach { batch ->
             try {
                 val vectors = requestEmbeddings(
                     settings = settings,
@@ -645,18 +639,11 @@ class RpMemoryManager(
         val providerSetting = model.findProvider(settings.providers)
             ?: error("向量模型没有可用的提供商")
         val provider = providerManager.getProviderByType(providerSetting)
-        val safeInputs = if (providerSetting is ProviderSetting.OpenAI &&
-            providerSetting.backend == ProviderBackend.LOCAL_LLAMA_CPP
-        ) {
-            inputs.map(LocalEmbeddingTokenLimit::fitText)
-        } else {
-            inputs
-        }
         val result = provider.generateEmbedding(
             providerSetting = providerSetting,
             params = EmbeddingGenerationParams(
                 model = model,
-                input = safeInputs,
+                input = inputs,
                 customHeaders = model.customHeaders,
                 customBody = model.customBodies,
             ),

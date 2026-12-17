@@ -56,6 +56,8 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Calendar03
 import me.rerere.hugeicons.stroke.AiMagic
+import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
+import me.rerere.rikkahub.data.model.effectiveLocalTools
 import me.rerere.hugeicons.stroke.ChartLineData01
 import me.rerere.hugeicons.stroke.ClipboardPaste
 import me.rerere.hugeicons.stroke.Clock01
@@ -488,6 +490,7 @@ private fun AssistantLocalToolContent(
                     "Search" to stringResource(R.string.assistant_detail_web_search),
                     "Media" to stringResource(R.string.assistant_page_tool_group_media),
                     "Code" to stringResource(R.string.assistant_page_tool_group_code),
+                    "System" to stringResource(R.string.system_tool_group),
                     "Craft" to stringResource(R.string.craft_section_title),
                     "RP" to stringResource(R.string.assistant_page_tool_group_rp),
                     "Extensions" to stringResource(R.string.assistant_page_tool_group_extensions),
@@ -520,6 +523,13 @@ private fun AssistantLocalToolContent(
             stringResource(R.string.assistant_page_local_tools_bilibili_desc),
         )
         val showCode = groupAllowed("Code") && codeMatches.isNotEmpty()
+        val systemTools = listOf(
+            Triple(LocalToolOption.AssistantManagement, R.string.system_tool_assistant, R.string.system_tool_assistant_desc),
+            Triple(LocalToolOption.ThemeBuild, R.string.system_tool_theme, R.string.system_tool_theme_desc),
+            Triple(LocalToolOption.Drawing, R.string.system_tool_drawing, R.string.system_tool_drawing_desc),
+            Triple(LocalToolOption.PresetToolManagement, R.string.system_tool_bindings, R.string.system_tool_bindings_desc),
+        ).filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
+        val showSystem = groupAllowed("System") && systemTools.isNotEmpty()
         val showKnowledge = groupAllowed("Code") && LocalToolOption.KnowledgeBase in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpMatches = rpOptions.filter { option ->
@@ -532,7 +542,7 @@ private fun AssistantLocalToolContent(
             matches(title, null)
         }.toSet()
         val showRp = groupAllowed("RP") && rpMatches.isNotEmpty()
-        val anyResults = showStrategy || showSearch || showBilibili || showCode || showCraft || showRp ||
+        val anyResults = showStrategy || showSearch || showBilibili || showCode || showCraft || showRp || showSystem ||
             showPresets || showLorebooks || showQuickMessages || showSkills
         if ((searchFilter.isNotBlank() || selectedToolGroup != null) && !anyResults) {
             Text(
@@ -820,6 +830,24 @@ private fun AssistantLocalToolContent(
                     }
                 },
             )
+        }
+
+        if (showSystem) ToolCatalogSection(
+            icon = HugeIcons.AiMagic,
+            title = stringResource(R.string.system_tool_group),
+            summary = stringResource(R.string.system_tool_group_desc),
+        ) {
+            systemTools.forEachIndexed { index, (option, title, description) ->
+                ToolSwitchRow(
+                    icon = HugeIcons.AiMagic,
+                    title = stringResource(title),
+                    checked = option in assistant.effectiveLocalTools,
+                    enabled = !(assistant.id == me.rerere.rikkahub.data.model.DefaultAssistant.id && option in FIXED_SYSTEM_TOOLS),
+                    onCheckedChange = { toggleLocalTool(option, it) },
+                    dividerBefore = index != 0,
+                    description = { Text(stringResource(description)) },
+                )
+            }
         }
 
         if (showCraft) ToolCatalogSection(

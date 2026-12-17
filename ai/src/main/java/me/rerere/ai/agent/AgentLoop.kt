@@ -91,20 +91,29 @@ internal class AgentLoop(
         appendPendingParts()
         val current = message
         val step = hooks.prepareStep(if (current == null) history else history + current)
-        val params = step.params.copy(tools = request.tools)
+        val params = step.params.copy(tools = if (step.allowTools) request.tools else emptyList())
         // 只带着追加内容创建的消息还没有模型 id
         val base = current?.let { it.copy(modelId = it.modelId ?: params.model.id) } ?: UIMessage(
             role = MessageRole.ASSISTANT,
             parts = emptyList(),
             modelId = params.model.id,
         )
-        val generated = if (request.stream) {
+        var generated = if (request.stream) {
             stream(step.messages, params, base)
         } else {
             generate(step.messages, params, base)
         }
         val newPartsFrom = base.parts.size
-        if (!generated.hasVisibleOrToolContent(newPartsFrom)) {
+        if (request.stream && step.retryEmptyStreamWithoutStreaming &&
+            !generated.hasVisibleOrToolContent(newPartsFrom, includeReasoning = !step.requireVisibleReply)
+        ) {
+            generated = generate(step.messages, params, base)
+        }
+        if (!step.allowTools) {
+            generated = generated.copy(parts = generated.parts.take(newPartsFrom) +
+                generated.parts.drop(newPartsFrom).filterNot { it is UIMessagePart.Tool })
+        }
+        if (!generated.hasVisibleOrToolContent(newPartsFrom, includeReasoning = !step.requireVisibleReply)) {
             // 成功 HTTP 却没有任何文本/思考/工具调用（例如只收到 Finish 的空流）不能静默当完成
             throw IllegalStateException("Empty model response: no visible content or tool call in this step")
         }
@@ -252,12 +261,12 @@ internal class AgentLoop(
 private fun UIMessagePart?.isModelsTurn() =
     (this is UIMessagePart.Tool && isExecuted) || this is UIMessagePart.Notice
 
-private fun UIMessage.hasVisibleOrToolContent(fromIndex: Int): Boolean {
+private fun UIMessage.hasVisibleOrToolContent(fromIndex: Int, includeReasoning: Boolean = true): Boolean {
     val newParts = parts.drop(fromIndex)
     val visible = newParts.any { part ->
         when (part) {
             is UIMessagePart.Text -> part.text.isNotBlank()
-            is UIMessagePart.Reasoning -> part.reasoning.isNotBlank()
+            is UIMessagePart.Reasoning -> includeReasoning && part.reasoning.isNotBlank()
             is UIMessagePart.Image, is UIMessagePart.Video, is UIMessagePart.Audio, is UIMessagePart.Document -> true
             else -> false
         }

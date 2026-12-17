@@ -744,8 +744,6 @@
   <string name="setting_asr_page_add_provider">إضافة مزوّد ASR</string>
   <string name="setting_asr_page_default_name">ASR</string>
   <string name="setting_asr_page_edit_provider">تعديل مزوّد ASR</string>
-  <string name="setting_display_page_amoled_dark_mode_desc">استخدام خلفية سوداء نقية في السمة الداكنة، مناسب لشاشات AMOLED</string>
-  <string name="setting_display_page_amoled_dark_mode_title">الوضع الداكن AMOLED</string>
   <string name="setting_display_page_auto_collapse_thinking_desc">طي محتوى التفكير تلقائيًا بعد اكتمال التفكير</string>
   <string name="setting_display_page_auto_collapse_thinking_title">الطي التلقائي للتفكير</string>
   <string name="setting_display_page_auto_play_tts_desc">تشغيل TTS تلقائيًا بعد اكتمال إنشاء رسالة المساعد</string>
@@ -939,8 +937,6 @@
   <string name="setting_page_documentation_desc">عرض إرشادات استخدام التطبيق ووثائق المساعدة</string>
   <string name="setting_page_donate">تبرع</string>
   <string name="setting_page_donate_desc">إذا أعجبك، ادعم عمل المؤلف</string>
-  <string name="setting_page_dynamic_color">الألوان الديناميكية</string>
-  <string name="setting_page_dynamic_color_desc">توليد ألوان سمة التطبيق ديناميكيًا من خلفية الشاشة</string>
   <string name="setting_page_extensions">الإضافات</string>
   <string name="setting_page_extensions_desc">إدارة حقن المطالبات والمهارات والمزيد</string>
   <string name="setting_page_general_settings">الإعدادات العامة</string>
@@ -951,7 +947,7 @@
   <string name="setting_page_model_and_services">النماذج والخدمات</string>
   <string name="setting_page_no_share_app">لم يتم العثور على تطبيق مشاركة</string>
   <string name="setting_page_preferences">التفضيلات</string>
-  <string name="setting_page_preferences_desc">المظهر والإشعارات وواجهة المستخدم والإعدادات العامة</string>
+  <string name="setting_page_preferences_desc">الإشعارات وواجهة المستخدم والإعدادات العامة</string>
   <string name="setting_page_preferences_general">عام</string>
   <string name="setting_page_preferences_general_desc">سلوك التفاعل، التمرير، إعدادات الإدخال</string>
   <string name="setting_page_preferences_network">الشبكة</string>
@@ -965,8 +961,6 @@
   <string name="setting_page_preferences_network_user_agent_desc">اتركه فارغًا لاستخدام %1$s</string>
   <string name="setting_page_preferences_notification">الإشعارات</string>
   <string name="setting_page_preferences_notification_desc">تنبيهات التحديث، إشعارات توليد الرسائل، النافذة العائمة في الخلفية</string>
-  <string name="setting_page_preferences_theme">المظهر</string>
-  <string name="setting_page_preferences_theme_desc">الألوان الديناميكية، السمة، وضع AMOLED الداكن</string>
   <string name="setting_page_preferences_ui">تفضيلات واجهة المستخدم</string>
   <string name="setting_page_preferences_ui_desc">عرض الرسائل، الخطوط، كتل التعليمات البرمجية</string>
   <string name="setting_page_providers">المزوّدون</string>
@@ -992,7 +986,7 @@
   <string name="setting_page_sponsor_alert_dismiss">ليس الآن</string>
   <string name="setting_page_sponsor_alert_title">دعم المطوّر</string>
   <string name="setting_page_theme_setting">السمة</string>
-  <string name="setting_page_theme_setting_desc">تخصيص نظام ألوان التطبيق</string>
+  <string name="setting_page_theme_setting_desc">رمادي دافئ · فاتح أو داكن أو حسب النظام</string>
   <string name="setting_page_tts_service">خدمات الكلام</string>
   <string name="setting_page_tts_service_desc">تكوين مزوّدي تحويل النص إلى كلام والتعرّف على الكلام</string>
   <string name="setting_page_tts_settings">إعدادات TTS</string>
@@ -1101,7 +1095,6 @@
   <string name="setting_theme_page_custom_themes">السمات المخصصة</string>
   <string name="setting_theme_page_delete_theme_message">هل أنت متأكد من رغبتك في حذف هذه السمة؟</string>
   <string name="setting_theme_page_delete_theme_title">حذف السمة</string>
-  <string name="setting_theme_page_dynamic_color_hint">اللون الديناميكي مُفعّل. قم بتعطيله في التفضيلات &gt; السمة لاستخدام سمات مخصصة.</string>
   <string name="setting_theme_page_edit_theme">تعديل السمة</string>
   <string name="setting_theme_page_export_success">تم نسخ JSON السمة إلى الحافظة</string>
   <string name="setting_theme_page_import_success">تم استيراد السمة بنجاح</string>
@@ -1582,8 +1575,6 @@
   <string name="translator_page_clear_history">مسح</string>
   <string name="translator_page_clear_history_title">مسح سجل الترجمة</string>
   <string name="translator_page_clear_history_message">سيتم حذف جميع سجلات الترجمة. لا يمكن التراجع عن هذا.</string>
-  <string name="setting_display_page_enable_quote_highlight_title">تمييز النص المقتبس</string>
-  <string name="setting_display_page_enable_quote_highlight_desc">تلوين النص داخل علامات الاقتباس بلون السمة لإبراز حوار الشخصيات</string>
   <string name="workspace_detail_copy_path">نسخ المسار</string>
   <string name="workspace_detail_path_copied">تم نسخ المسار</string>
   <string name="media_creation_page_selected_count">تم تحديد %1$d</string>

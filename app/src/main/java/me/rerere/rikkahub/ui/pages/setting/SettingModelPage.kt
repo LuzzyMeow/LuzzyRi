@@ -28,6 +28,7 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiBrain01
 import me.rerere.hugeicons.stroke.AiEditing
+import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.BubbleChat
 import me.rerere.hugeicons.stroke.ScanText
@@ -155,6 +156,11 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    val drawingModel = rememberModelListState(
+        modelId = settings.imageGenerationModelId,
+        providers = settings.providers.filterIsInstance<me.rerere.ai.provider.ProviderSetting.OpenAI>(),
+        type = ModelType.IMAGE,
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -273,6 +279,14 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     placeholder = R.string.setting_model_page_follow_chat_model,
                     onClear = { vm.updateSettings { latest -> latest.copy(ocrModelId = null) } },
                 )
+                modelItem(
+                    icon = HugeIcons.AiMagic,
+                    title = R.string.system_tool_drawing,
+                    description = R.string.system_tool_drawing_desc,
+                    state = drawingModel,
+                    iconContainerColor = containerColor,
+                    iconContentColor = contentColor,
+                )
             }
         }
     }
@@ -291,6 +305,9 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
     }
     ModelListSheet(state = ocrModel) {
         vm.updateSettings { latest -> latest.copy(ocrModelId = it.id) }
+    }
+    ModelListSheet(state = drawingModel) {
+        vm.updateSettings { latest -> latest.copy(imageGenerationModelId = it.id) }
     }
 }
 

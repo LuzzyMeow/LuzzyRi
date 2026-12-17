@@ -7,8 +7,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
-import me.rerere.ai.provider.ProviderBackend
-import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionArchive
@@ -17,10 +15,13 @@ import me.rerere.rikkahub.data.ai.rtk.RtkConfig
 import me.rerere.rikkahub.data.ai.rtk.RtkStatsStore
 import me.rerere.rikkahub.data.ai.rtk.RtkToolAdapter
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.local.buildAssistantManagementTools
+import me.rerere.rikkahub.data.ai.tools.local.buildSelfBindingTools
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.craft.CraftTools
 import me.rerere.rikkahub.data.ai.tools.local.craftAppId
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.effectiveLocalTools
@@ -66,9 +67,6 @@ internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boo
  *
  * 按 provider 的 backend 判断，不看 modelId；找不到 provider 时按远端处理，保持原有行为。
  */
-internal fun isLocalInferenceProvider(provider: ProviderSetting?): Boolean =
-    (provider as? ProviderSetting.OpenAI)?.backend == ProviderBackend.LOCAL_LLAMA_CPP
-
 class InvalidMcpServerNamesException(val names: List<String>) :
     IllegalStateException("Invalid MCP server names: ${names.joinToString(", ")}")
 
@@ -87,6 +85,7 @@ class ChatToolFactory(
     private val craftRunner: CraftRunner,
     private val craftCatalog: CraftCatalog,
     private val agentWorkStore: AgentWorkStore,
+    private val settingsStore: SettingsStore,
 ) {
     private val rtkSpillDir = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() }
     private val compactionArchive = CompactionArchive(File(context.filesDir, "compaction"))
@@ -99,7 +98,6 @@ class ChatToolFactory(
         workspaceCwd: String? = null,
     ): List<Tool> {
         // 本机 llama.cpp 推理没有工具调用能力：不构建任何工具，也就不会把工具定义或工具说明发给它
-        if (isLocalInferenceProvider(model.findProvider(settings.providers))) return emptyList()
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
         val weaveEnabled = CompactionProfiles.weaveEnabled(assistant.memoryMode)
@@ -120,6 +118,13 @@ class ChatToolFactory(
                     assistantId = assistant.id.toString(),
                 )
             )
+            val ownerId = assistant.id.toString()
+            if (LocalToolOption.AssistantManagement in assistant.effectiveLocalTools) {
+                addAll(buildAssistantManagementTools(settingsStore, conversationRepository, ownerId, skillManager))
+            }
+            if (LocalToolOption.PresetToolManagement in assistant.effectiveLocalTools) {
+                addAll(buildSelfBindingTools(settingsStore, conversationRepository, ownerId))
+            }
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }

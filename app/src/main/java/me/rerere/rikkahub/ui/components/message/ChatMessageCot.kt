@@ -82,7 +82,9 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Notice -> {
-                currentThinkingSteps.add(ThinkingStep.NoticeStep(part))
+                if (part.title != "RP增强" && part.title != "RP字段") {
+                    currentThinkingSteps.add(ThinkingStep.NoticeStep(part))
+                }
             }
 
             // 只承载 thoughtSignature 等元数据的空文本不显示，也不打断思考块

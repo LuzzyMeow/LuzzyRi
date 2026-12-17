@@ -217,25 +217,21 @@ class ChatRequestFactory(
     ): Pair<AgentRequest, AgentHooks> {
         val rpEnhancementEnabled = turn.assistant.memoryMode == AssistantMemoryMode.RP &&
             LocalToolOption.RpEnhanced in turn.assistant.localTools
-        val requestMessages = if (
-            rpEnhancementEnabled && messages.lastOrNull()?.role == MessageRole.ASSISTANT
-        ) {
-            messages.dropLast(1) + messages.last().copy(
-                parts = messages.last().parts.filterNot { it is UIMessagePart.Text },
-            )
-        } else {
-            messages
-        }
-        var rpEnhancementPhase = RpEnhancementPhase.MODEL_RESPONSE
+        val continuing = messages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }
+        var rpEnhancementPhase = if (continuing?.parts.orEmpty().any { part ->
+                part is UIMessagePart.Notice && part.title == RP_ANALYSIS_TITLE &&
+                    rpReviewFieldNumbers(part.text).size == RP_ENHANCEMENT_REVIEW_FIELD_COUNT
+            }
+        ) RpEnhancementPhase.FINAL_RESPONSE else RpEnhancementPhase.RP_ANALYSIS
         var rpReviewStart = 0
-        var rpReviewAttempts = 0
+        var recallNotice = if (continuing == null) turn.memoryRecallNotice() else null
         val request = AgentRequest(
             provider = usageRecorder.wrap(
                 providerManager.getProviderByType(turn.providerSetting),
                 UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
             ),
             providerSetting = turn.providerSetting,
-            messages = requestMessages,
+            messages = messages,
             // AgentLoop 会用 request.tools 覆盖每一步的 params.tools，这里同样按本地推理裁剪
             tools = toolsForStep(turn.tools, isLocalInference(turn.providerSetting)),
             stream = turn.assistant.streamOutput,
@@ -244,7 +240,29 @@ class ChatRequestFactory(
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                rpReviewStart = messages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }?.parts?.size ?: 0
+                val rpPrompt = when (rpEnhancementPhase) {
+                    RpEnhancementPhase.RP_ANALYSIS -> RP_ENHANCEMENT_REVIEW_REQUEST
+                    RpEnhancementPhase.REVIEW_RETRY -> RP_ENHANCEMENT_RETRY_REQUEST
+                    RpEnhancementPhase.FINAL_RESPONSE -> RP_ENHANCEMENT_FINAL_REQUEST
+                }
+                val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
+                val step = buildStep(
+                    turn = turn,
+                    messages = messages,
+                    processingStatus = processingStatus,
+                    applyToolStrategy = !analyzing,
+                    rpEnhancementPrompt = rpPrompt.takeIf { rpEnhancementEnabled },
+                )
+                return step.copy(
+                    params = if (analyzing) step.params.copy(
+                        reasoningLevel = ReasoningLevel.OFF,
+                        model = step.params.model.copy(tools = emptySet()),
+                    ) else step.params,
+                    retryEmptyStreamWithoutStreaming = turn.assistant.memoryMode == AssistantMemoryMode.RP,
+                    allowTools = !analyzing,
+                    requireVisibleReply = turn.assistant.memoryMode == AssistantMemoryMode.RP,
+                )
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int): UIMessage {
@@ -252,7 +270,7 @@ class ChatRequestFactory(
                     it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
                 return if (rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE) {
-                    preview.copy(parts = preview.parts.filterNot { it is UIMessagePart.Text })
+                    preview.asRpAnalysis(newPartsFrom)
                 } else {
                     preview
                 }
@@ -267,64 +285,40 @@ class ChatRequestFactory(
                 if (!rpEnhancementEnabled || rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE) {
                     return finished
                 }
-                val reviewedParts = finished.parts.map { part ->
-                    if (part is UIMessagePart.Text && rpEnhancementPhase == RpEnhancementPhase.REVIEW) {
-                        UIMessagePart.Notice(title = "RP字段", text = part.text)
-                    } else {
-                        part
-                    }
-                }
-                return finished.copy(parts = reviewedParts.filterNot { it is UIMessagePart.Text })
+                return finished.asRpAnalysis(newPartsFrom)
             }
 
             override suspend fun continueAfterStep(message: UIMessage): UIMessage? {
                 if (!rpEnhancementEnabled) return null
                 return when (rpEnhancementPhase) {
-                    RpEnhancementPhase.MODEL_RESPONSE -> {
-                        // A request resumed after tool approval may already contain unreviewed prose.
-                        // Keep reasoning/tool audit parts, and remove every prose part until RP review passes.
-                        val generated = message.parts.filterNot { it is UIMessagePart.Text }
-                        val parts = generated + UIMessagePart.Notice(
-                            title = "RP增强",
-                            text = RP_ENHANCEMENT_REVIEW_REQUEST,
-                        )
-                        rpReviewStart = parts.size
-                        rpEnhancementPhase = RpEnhancementPhase.REVIEW
-                        message.copy(parts = parts)
-                    }
-
-                    RpEnhancementPhase.REVIEW -> {
+                    RpEnhancementPhase.RP_ANALYSIS, RpEnhancementPhase.REVIEW_RETRY -> {
                         val review = message.parts.drop(rpReviewStart)
                             .filterIsInstance<UIMessagePart.Notice>()
-                            .filter { it.title == "RP字段" }
+                            .filter { it.title == RP_ANALYSIS_TITLE }
                             .joinToString("\n") { it.text }
                             .trim()
                             .take(RP_ENHANCEMENT_REVIEW_LIMIT)
                         val completedFields = rpReviewFieldNumbers(review)
                         if (completedFields.size != RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
-                            check(rpReviewAttempts == 0) { "RP增强校验未完整填写14项RP字段，已停止输出正文" }
-                            rpReviewAttempts++
-                            val preserved = message.parts.take(rpReviewStart)
-                            val retryParts = preserved + UIMessagePart.Notice(
-                                title = "RP增强",
-                                text = RP_ENHANCEMENT_RETRY_REQUEST,
-                            )
-                            rpReviewStart = retryParts.size
-                            return message.copy(parts = retryParts)
+                            check(rpEnhancementPhase == RpEnhancementPhase.RP_ANALYSIS) { "RP增强校验未完整填写14项RP字段，已停止输出正文" }
+                            rpEnhancementPhase = RpEnhancementPhase.REVIEW_RETRY
+                            return message.copy(parts = message.parts.filterNot {
+                                it is UIMessagePart.Notice && it.title == RP_ANALYSIS_TITLE
+                            })
                         }
-                        val preserved = message.parts.take(rpReviewStart)
-                        val finalParts = preserved +
-                            UIMessagePart.Notice(title = "RP分析", text = review) +
-                            UIMessagePart.Notice(title = "RP增强", text = RP_ENHANCEMENT_FINAL_REQUEST)
                         rpEnhancementPhase = RpEnhancementPhase.FINAL_RESPONSE
-                        message.copy(parts = finalParts)
+                        message
                     }
 
                     RpEnhancementPhase.FINAL_RESPONSE -> null
                 }
             }
 
-            override suspend fun pendingParts() = takePendingParts()
+            override suspend fun pendingParts(): List<UIMessagePart> {
+                val notice = recallNotice
+                recallNotice = null
+                return listOfNotNull(notice) + takePendingParts()
+            }
 
             override suspend fun shouldPause(message: UIMessage) = pauseAfterTools(message)
         }
@@ -376,7 +370,7 @@ class ChatRequestFactory(
             )
         }
         val summary = result.message.compressionSummaryOrNull()
-            ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
+                    ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
         return summary.ifBlank { error("Failed to generate compressed summary") }
     }
 
@@ -386,6 +380,7 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         applyToolStrategy: Boolean = true,
+        rpEnhancementPrompt: String? = null,
     ): StepRequest {
         val assistant = turn.assistant
         // 本地推理没有工具调用能力：不声明工具、不强制工具策略、不写工具说明段
@@ -394,7 +389,12 @@ class ChatRequestFactory(
         val cleanMessages = messages.map { message ->
             message.withoutUiOnlyMemoryEmbedding().let { clean ->
                 clean.copy(
-                    parts = clean.parts.map { part ->
+                    parts = clean.parts.filterNot { part ->
+                        part is UIMessagePart.Notice && (part.title == MEMORY_RECALL_TITLE ||
+                            part.title == "RP增强" || part.title == "RP字段" ||
+                            (part.title == RP_ANALYSIS_TITLE &&
+                                (message.id != messages.lastOrNull()?.id || rpEnhancementPrompt != RP_ENHANCEMENT_FINAL_REQUEST)))
+                    }.map { part ->
                         if (part is UIMessagePart.Text) {
                             part.copy(text = part.text.stripRpMemoryCitations())
                         } else {
@@ -403,7 +403,7 @@ class ChatRequestFactory(
                     }
                 )
             }
-        }
+        }.filter { it.parts.isNotEmpty() }
         val requestMessages = buildList {
             val memoryInContext = turn.settings.rpMemory.enabled &&
                 turn.memoryEntries.any { it.enabled } &&
@@ -427,6 +427,10 @@ class ChatRequestFactory(
                 if (memoryInContext) {
                     appendLine()
                     append(rpMemoryCitationInstruction)
+                }
+                if (!rpEnhancementPrompt.isNullOrBlank()) {
+                    appendLine()
+                    append(rpEnhancementPrompt)
                 }
                 // 工具prompt
                 toolSystemPrompts(stepTools, turn.model, cleanMessages, localInference).forEach { prompt ->
@@ -487,10 +491,25 @@ class ChatRequestFactory(
 }
 
 private enum class RpEnhancementPhase {
-    MODEL_RESPONSE,
-    REVIEW,
+    RP_ANALYSIS,
+    REVIEW_RETRY,
     FINAL_RESPONSE,
 }
+
+internal const val RP_ANALYSIS_TITLE = "RP分析"
+internal const val MEMORY_RECALL_TITLE = "记忆召回"
+
+private fun ChatTurnContext.memoryRecallNotice(): UIMessagePart.Notice? {
+    val hits = memoryRecallTrace?.recalls?.size ?: memoryFileRecall?.recalls?.size ?: return null
+    val failed = memoryRecallTrace?.error != null || memoryFileRecall?.error != null
+    val result = if (failed) "本轮未能完成记忆检索" else "本轮召回 $hits 条记忆"
+    return UIMessagePart.Notice(title = MEMORY_RECALL_TITLE, text = result)
+}
+
+private fun UIMessage.asRpAnalysis(fromIndex: Int): UIMessage = copy(parts = parts.mapIndexedNotNull { index, part ->
+    if (index < fromIndex || part !is UIMessagePart.Text) part
+    else part.text.takeIf(String::isNotBlank)?.let { UIMessagePart.Notice(title = RP_ANALYSIS_TITLE, text = it) }
+})
 
 private const val RP_ENHANCEMENT_REVIEW_LIMIT = 4_000
 private const val RP_ENHANCEMENT_REVIEW_FIELD_COUNT = 14
@@ -502,7 +521,7 @@ private fun rpReviewFieldNumbers(text: String): Set<Int> =
         .toSet()
 
 private val RP_ENHANCEMENT_REVIEW_REQUEST = """
-    完成当前轮次的 RP 前置分析。请根据对话、角色卡和可见工具结果，填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。
+    本次请求先生成当前轮次的 RP 分析。请根据对话、角色卡和可见工具结果填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。
     1. 叙事风格与视角
     2. 时间与角色状态变化
     3. 关系、边界与双方能动性
@@ -517,7 +536,7 @@ private val RP_ENHANCEMENT_REVIEW_REQUEST = """
     12. 回复构成与格式约束
     13. 已存在且未解决的伏笔
     14. 因果、时间、知识、行动和关系一致性
-    此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出隐藏思维链。工具调用已经完成。
+    此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出逐步思维链。
 """.trimIndent()
 
 private val RP_ENHANCEMENT_RETRY_REQUEST = """

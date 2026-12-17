@@ -1,144 +1,116 @@
 <p align="center">
-  <img src="docs/readme/banner.png" alt="LuzzyRi banner" width="100%">
+  <img src="docs/readme/banner.png" alt="LuzzyRi" width="100%">
 </p>
 
 <h1 align="center">LuzzyRi</h1>
 
 <p align="center">
-  <b>本地优先的 Android AI 聊天与角色工作空间</b><br/>
-  把远端大模型、本机 llama.cpp、角色记忆、工具调用与工作区放进同一个应用。
+  <strong>Android 上的 AI 聊天、角色记忆与个人知识工作空间</strong><br>
+  把多家模型、角色卡、记忆、知识库与本地 Markdown 笔记放在同一处。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.1-7c3aed?style=for-the-badge" alt="version">
-  <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="android">
-  <img src="https://img.shields.io/badge/Kotlin-2.4-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white" alt="kotlin">
-  <img src="https://img.shields.io/badge/Compose-Material%203-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="compose">
-  <img src="https://img.shields.io/badge/llama.cpp-v1.1.1-000000?style=for-the-badge" alt="llama.cpp">
-  <img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=for-the-badge" alt="license">
+  <img src="https://img.shields.io/badge/version-1.2.4-566b76?style=for-the-badge" alt="版本 1.2.4">
+  <img src="https://img.shields.io/badge/build-141-788d85?style=for-the-badge" alt="构建 141">
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
+  <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
+  <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
 </p>
 
 <p align="center">
-  <a href="#功能亮点">功能</a> ·
-  <a href="#本地推理-llamacpp">本地推理</a> ·
-  <a href="#模型中心">模型中心</a> ·
-  <a href="#截图">截图</a> ·
-  <a href="#下载与安装">下载</a> ·
-  <a href="#从源码构建">构建</a> ·
-  <a href="#项目结构">结构</a>
+  <a href="#功能一览">功能一览</a> ·
+  <a href="#聊天与角色">聊天与角色</a> ·
+  <a href="#记忆与知识库">记忆与知识库</a> ·
+  <a href="#markdown-笔记">Markdown 笔记</a> ·
+  <a href="#下载">下载</a> ·
+  <a href="#开发">开发</a>
 </p>
 
 ---
 
-## 截图
+## LuzzyRi 1.2.4 · 141
+
+LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，并在独立知识库和本地笔记中整理资料。
 
 <p align="center">
-  <img src="docs/readme/screenshot-home.png" alt="LuzzyRi 首页" width="320">
+  <img src="docs/readme/icon.png" alt="LuzzyRi 应用图标" width="112">
 </p>
 
-<p align="center"><sub>首页：默认助手「鹿溪」、模型配置、聊天历史、角色库与工作区</sub></p>
+<p align="center"><sub>产品与数据流示意图，非应用界面截图</sub></p>
 
----
+<p align="center">
+  <img src="docs/readme/architecture.svg" alt="LuzzyRi 产品功能与数据流示意图" width="100%">
+</p>
 
-## 功能亮点
+## 界面预览
 
-| 模块 | 你能做什么 |
+<p align="center">
+  <img src="docs/readme/theme-warm-gray.png" alt="暖灰浅色主题" width="240">
+  <img src="docs/readme/theme-warm-gray-dark.png" alt="暖灰深色主题" width="240">
+  <img src="docs/readme/notes-preview.png" alt="Markdown 笔记预览" width="240">
+</p>
+
+<p align="center"><sub>暖灰浅色、暖灰深色与 Markdown 笔记预览</sub></p>
+
+## 功能一览
+
+| 区域 | 当前能力 |
 |---|---|
-| 💬 **多模型聊天** | 接入 OpenAI Chat / Responses、Gemini、Claude、ChatGPT 与任意兼容 API；多 Key 轮换、协议分发、流式输出、工具调用与推理等级 |
-| 🧠 **本地推理（llama.cpp）** | 下载 GGUF 模型到本机离线推理：Qwen3 0.6B 等 20+ 聊天模型；支持流式、取消、释放；`Qwen3-Embedding 0.6B` 本地嵌入 |
-| 🗂 **模型中心** | 类似 Model Hub 的界面：**发现**（搜索 hf-mirror 上的 GGUF 模型、查看量化文件/README/作者头像/各下载源可用性）与**本机**（已装模型、体积、删除、在聊天中使用） |
-| ⬇️ **下载管理** | 多源回退 `hf-mirror → HuggingFace → ModelScope`；SHA-256 + 大小双校验；HTTP Range 断点续传；**暂停 / 继续 / 删除**；空间与本地写入错误分类保护 |
-| 🪄 **Lumina 流光吐字** | 流式回复的流光渐变、入场模糊与光晕拖尾：字素级吐字（约 30 字/秒 + 1.2s 追赶上限）、柔和/流光/华彩三预设，可在 设置 → 偏好 → 界面 开关 |
-| 🧾 **文件编辑卡片** | 聊天中同一条回复的所有文件写入/编辑聚合为「已编辑 N 个文件 +A −D」卡片：查看变更、逐文件增删、收起、撤销 |
-| 🧠 **记忆系统** | `RP`（单会话逐轮总结）与 `NORMAL`（角色级记忆库）两种模式；NORMAL 支持自动整理（阈值 3 轮、120s 超时、5 分钟冷却、每小时上限 6 次，防后台死循环）与**嵌入召回 Top-K 搜索** |
-| ✅ **动态验证** | 本地 backend 无需 API Key：用已安装的本地聊天模型（默认 `Qwen3.5-2B`）与本地嵌入模型做流式/范数/相似度验证 |
-| 🧰 **工具 & 工作区** | 工作区读写/终端/搜索、MCP、本地工具（含 B 站视频字幕等）、默认助手「鹿溪」的固定工具策略 |
-| 🔄 **更新检测** | 启动检查 `LuzzyMeow/LuzzyRi` 的 GitHub Releases：镜像轮换（`gh-proxy.com` 等）→ 直连回退；从 `LuzzyRi-<version>-debug.apk` 提取版本，仅更高版本弹窗，可忽略 24 小时 |
-| 🎨 **外观** | Material 3 Expressive、动态取色与多套主题预设、对话背景、应用图标与提供商图标匹配 |
+| **聊天与角色** | 流式聊天、RP 分析、记忆召回与工具调用时间线、角色卡导入、会话标题编辑与动态更新、对话分支。 |
+| **模型与服务商** | 配置 OpenAI 兼容、Google、Anthropic 等服务；内置聚合服务支持多 API Key、协议选择、轮换与使用限制。模型能力按服务商配置提供。 |
+| **RP 与普通记忆** | RP 模式按会话保存逐轮总结与召回，NORMAL 模式按角色管理记忆。支持记忆整理、召回测试，以及在聊天菜单中快速浏览角色或会话记忆。 |
+| **知识库** | 导入文档、PDF、图片、网页内容及本地笔记副本，配置分段与嵌入模型，后台建立向量索引，并按库设置进行向量召回测试。角色可绑定知识库并使用受绑定范围约束的知识库工具。 |
+| **本地 Markdown 笔记** | 离线编辑和预览 Markdown，管理目录、标签、搜索、双链、反向链接、附件、修订与回收站；支持 Markdown 文件/文件夹导入以及 ZIP 备份和恢复。 |
+| **工具与工作区** | 按角色启用内置工具、搜索、MCP 与工作区能力。系统工具可管理角色设置和绑定、生成可下载图片，也可创建主题包供用户启用。 |
+| **外观与交互** | Luzzy 暖灰主题，支持浅色与深色模式；括号文字高亮、可调聊天背景和流光吐字开关。 |
+| **B 站视频工具** | 角色可启用只读视频信息与字幕读取，字幕需要在应用内登录，并可作为聊天附件导出。 |
 
----
+## 聊天与角色
 
-## 本地推理（llama.cpp）
+LuzzyRi 支持 OpenAI Chat Completions 与 Responses、Google Gemini、Anthropic Messages 等接口。STA1N 与 SSLL 的内置配置支持按 API Key 选择协议，并可设置并发和消费限制。可接入其他符合相应协议的服务商。
 
-<p align="center">
-  <img src="docs/readme/architecture.svg" alt="LuzzyRi architecture" width="100%">
-</p>
+导入角色卡后，可以使用角色描述、首条消息和角色卡资源。选择 RP 记忆时，应用按角色卡导入规则提供相应预设和工具默认值。鹿溪是应用提供的默认角色之一，其固定工作区和部分默认工具遵循应用内的锁定规则。
 
-- **引擎**：`llama.cpp` 固定 `v1.1.1`（提交 `1579b02545274244eb159d204218d8dfab37baf0`），作为 git 子模块位于 `ai/src/main/cpp/third_party/llama.cpp`（GitCode 匿名镜像），以 NDK + CMake 3.22.1 静态链入 `libllamacpp_jni.so`，ABI 为 `arm64-v8a` 与 `x86_64`。
-- **聊天**：GGUF 加载、`llama_chat_apply_template` 对话模板、逐 token 流式回调、取消（原子标志）与释放、上下文/线程参数；错误码映射到统一 `LlamaCppError`。
-- **嵌入**：`Qwen3-Embedding-0.6B-Q8_0.gguf`（639,150,592 字节，`sha256 06507c7b…c3e439`）实测 **pooling = LAST (3)**（取自模型元数据）、**1024 维**、**L2 范数 ≈ 1**、同文本余弦相似度 **1.0**。
-- **模型目录**：26 条 llama.cpp 聊天模型（如 `Qwen3 0.6B`、`Qwen3.5 0.8B/2B/4B`、`Qwen3 4B/8B`、`Qwen2.5-Coder` 系列、`Llama 3.2`、`Gemma 3`、`SmolLM` 系列等）+ `Qwen3 Embedding 0.6B`；每条固定仓库/版本/文件名/SHA-256/大小/许可证。
-- **下载源**：默认 **hf-mirror → HuggingFace → ModelScope**，按条目使用各自仓库与 revision（HF/镜像用 `main`，ModelScope 用 `master`），失败自动回退下一个源。
+聊天工具调用使用应用内受限工具管线。工作区文件操作、搜索、MCP 与知识库访问均受当前角色启用项和数据绑定范围控制。知识库内容、网页结果、字幕和其他外部文本作为不可信输入处理。
 
----
+## 记忆与知识库
 
-## 模型中心
+RP 与 NORMAL 是两套独立记忆模式。RP 记忆按会话保存逐轮总结与可选向量，NORMAL 记忆按角色保存 Markdown 记忆及其来源。启用嵌入模型后可进行相似度召回；没有可用的嵌入模型时不会把记忆标记为已向量化。
 
-- **发现**：关键词搜索（hf-mirror `/api/models?search=…&filter=gguf`）、排序（推荐 / 最新）、详情面板：作者头像（组织/用户 avatar 接口 + 缓存 + 应用图标回退）、标签、下载/点赞、许可证、README 文本、GGUF 量化文件列表（体积/量化标签）、来源可用性（hf-mirror / HuggingFace / ModelScope）。宽屏左右分栏，窄屏底部弹层。
-- **本机**：已安装聊天/嵌入模型列表（量化标签、体积、类型）；详情含安装路径、SHA-256、删除与「可在聊天中选择」提示。
-- **下载管理**：顶栏下载入口带任务数；任务列表支持进度、**暂停/继续/删除**。暂停保留 `.part`，继续发送 `Range: bytes=<len>-` 续传（206 追加并续算 SHA-256；200 从头重下；416 同源重试）；只有双校验通过才落盘并写 `.verified` 指纹。
+知识库与角色记忆分开存储。索引任务在后台执行，整轮索引成功后才切换到新一代索引，失败时保留先前可用的索引。知识库支持纯向量余弦召回，可设置 Top K 和相似度阈值。当前没有关键词/混合检索或重排功能，也不会自动把知识库召回注入每轮聊天。
 
----
+文档和现代 Office 文件解析后按文本分块建立索引。选用 Gemini Developer API 的 gemini-embedding-2 后，超过 6 页或 12 MiB 的 PDF 逐页建立视觉向量，大尺寸 JPG、PNG 用重叠图块建立视觉向量。每个分片归入同一文件，全部完成后才切换索引。知识库单文件导入上限为 50 MiB。索引错误会显示在知识库或条目状态中。
 
-## 下载与安装
+## Markdown 笔记
 
-- 发布方式：**只提供 Debug APK**（与历史版本一致），命名 `LuzzyRi-<version>-debug.apk`（如 `LuzzyRi-1.2.1-debug.apk`），包含 `arm64-v8a` 与 `x86_64`。
-- 在 [Releases](https://github.com/LuzzyMeow/LuzzyRi/releases) 页下载最新包安装即可；当前应用内版本：`1.2.1`（versionCode `138`）。
-- 系统要求：Android 8.0（API 26）及以上；本地推理建议使用 `arm64-v8a` 真机并预留模型体积 + 运行内存。
+笔记保存在应用本地数据库与私有附件目录中，不要求联网。编辑器支持 Markdown 正文、标签、目录管理、全文子串搜索、<code>[[双链]]</code>、反向链接、附件、撤销/重做、修订恢复和回收站。支持 Markdown 文件或文件夹导入，并可通过 ZIP 备份导出和恢复笔记。
 
----
+笔记与知识库保持独立。将笔记导入知识库会创建知识库副本，之后需要由知识库自己的索引任务处理；本地笔记的后续修改不会自动同步到该副本。
 
-## 从源码构建
+## 下载
 
-前置：JDK 17+（本项目验证使用 JDK 21）、Android SDK（platform 37）、CMake 3.22.1、NDK 28.x（`llama.cpp` 编译需要）。
+从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v1.2.4) 下载 **LuzzyRi-1.2.4.apk**。当前版本为 **1.2.4，versionCode 141**，提供 Android Debug APK。
 
-```bash
-git clone --recurse-submodules git@github.com:LuzzyMeow/LuzzyRi.git
+最低系统版本为 Android 8.0（API 26）。
+
+## 开发
+
+项目使用 Jetpack Compose、Kotlin、JDK 21、Gradle 9.6.0 与 Android Gradle Plugin 9.4.0。当前项目维护的构建入口为 <code>:app:assembleGithubDebug</code>。
+
+<pre><code>git clone https://github.com/LuzzyMeow/LuzzyRi.git
 cd LuzzyRi
-# 如克隆时未附加子模块：
-git submodule update --init --recursive
+./gradlew :app:assembleGithubDebug --no-daemon --no-configuration-cache</code></pre>
 
-# 构建 Debug APK（GitHub 渠道）
-./gradlew :app:assembleGithubDebug
-# 产物：app/build/outputs/apk/github/debug/app-github-universal-debug.apk（按 ABI 分包的 APK 也在同目录）
+Windows 环境使用 <code>gradlew.bat</code>。机器上若未配置 Android SDK 路径，可在本地 <code>local.properties</code> 指定 SDK 目录。
 
-# 单元测试
-./gradlew :app:testGithubDebugUnitTest :ai:testDebugUnitTest
-```
-
-> Windows 下使用 `gradlew.bat`；如本机没有默认 SDK/NDK 路径，请设置 `JAVA_HOME`、`ANDROID_HOME`（以及 NDK/CMake 路径）或本地 `local.properties`。
-
----
-
-## 项目结构
-
-| 路径 | 说明 |
+| 目录 | 内容 |
 |---|---|
-| `app/` | Android 应用：Compose UI、聊天/模型中心/记忆/设置、下载与更新、工具页面、Koin 依赖注入 |
-| `ai/` | AI 核心：Provider 抽象与远端实现、本地 `llama.cpp` JNI（`src/main/cpp`）、契约与测试 |
-| `common/`、`document/`、`search/`、`speech/`、`mediagen/`、`oauth/`、`terminal/`、`workspace/`、`web/` | 公共工具、文档解析、搜索、语音、媒体生成、OAuth、终端、工作区与 Web 能力 |
-| `ui/`、`material3/` | 共享 UI 主题与组件 |
-| `web-ui/`、`tools/` | Web 管理界面与工具脚本 |
-| `docs/` | 架构与开发文档（入口 `docs/00_INDEX.md`）及 README 资源（`docs/readme/`） |
-| `.github/` | CI 工作流（每日构建 / 发布）与 Issue 模板 |
+| <code>app/</code> | Android 应用界面、聊天、角色、记忆、知识库和笔记 |
+| <code>ai/</code> | 模型接口与 AI 调用逻辑 |
+| <code>document/</code>、<code>search/</code>、<code>speech/</code>、<code>mediagen/</code> | 文档解析、搜索、语音与媒体能力模块 |
+| <code>workspace/</code>、<code>terminal/</code>、<code>web/</code> | 工作区、终端与 Web 能力 |
+| <code>docs/</code> | 项目文档、图片与 README 视觉素材 |
 
----
+## 许可与致谢
 
-## 1.2.1 更新摘要
-
-- 本地模型中心重构（发现/本机双 Tab、搜索与详情、头像、下载管理面板）
-- 本地模型详情修正（仓库 revision 与文件 SHA-256 分离）、文件下载/暂停/继续链路
-- 动态验证支持本地聊天 + 本地嵌入（免 API Key，默认 `Qwen3.5-2B`）
-- 记忆页新增嵌入召回 Top-K 搜索；后台记忆整理防死循环（无进展即停、阈值 3、120s 超时、5 分钟冷却、每小时 6 次上限）
-- 聊天页文件编辑聚合卡片（+A −D、查看变更、撤销、收起）
-- 流式 **Lumina 流光吐字**（三预设、设置开关）
-- 更新检测切到 `LuzzyMeow/LuzzyRi` Releases（镜像轮换 + 直连回退，仅更高版本弹窗）
-
----
-
-## 致谢与许可
-
-- 本项目源自并基于 **RikkaHub** 上游与 **LuzzyRP** 单仓拆分而来（LuzzyRP 仓库保留另一产品线）。
-- 本地推理使用 [llama.cpp](https://github.com/ggml-org/llama.cpp)（MIT），通过 GitCode 匿名镜像固定版本获取。
-- 模型下载优先使用 [hf-mirror.com](https://hf-mirror.com) 镜像，其次 HuggingFace 与 ModelScope。
-- 本项目以 **GNU Affero General Public License v3.0 (AGPL-3.0)** 授权，详见 [LICENSE](LICENSE)。
+LuzzyRi 以 [GNU Affero General Public License v3.0](LICENSE) 授权。项目基于 RikkaHub 上游并包含 LuzzyRi 定制。

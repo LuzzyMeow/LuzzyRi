@@ -39,6 +39,11 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
 import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
+import me.rerere.rikkahub.data.knowledge.supportsKnowledgeEmbeddings
+import me.rerere.rikkahub.data.knowledge.supportsKnowledgeModel
+import me.rerere.ai.provider.ProviderSetting
+import androidx.work.await
+import kotlinx.coroutines.CancellationException
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.listDisplayName
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
@@ -88,26 +93,18 @@ fun RagConfigSheet(
     val embeddingModelId = draft?.embeddingModelId?.let { runCatching { kotlin.uuid.Uuid.parse(it) }.getOrNull() }
     val embeddingState = rememberModelListState(
         modelId = embeddingModelId,
-        providers = settings.providers,
+        providers = settings.providers.filter(::supportsKnowledgeEmbeddings).map { provider ->
+            if (provider is ProviderSetting.Google) {
+                provider.copy(models = provider.models.filter { supportsKnowledgeModel(provider, it) })
+            } else provider
+        },
         type = ModelType.EMBEDDING,
     )
 
-    // 首开面板：读库 → 无已选嵌入模型时自动预选并探测维度（设计文档 §6.2）
     LaunchedEffect(baseId) {
         val loaded = repository.getBase(baseId) ?: return@LaunchedEffect
         base = loaded
-        var initial = KnowledgeRagDraft.from(loaded)
-        if (loaded.embeddingModelId == null) {
-            runCatching { resolver.pickEmbeddingModel() }.getOrNull()?.let { resolved ->
-                initial = initial.copy(embeddingModelId = resolved.modelId)
-                val dimensions = resolver.probeDimensions(resolved)
-                if (dimensions != null) {
-                    repository.updateBase(loaded.copy(embeddingModelId = resolved.modelId, dimensions = dimensions))
-                    base = repository.getBase(baseId)
-                }
-            }
-        }
-        draft = initial
+        draft = KnowledgeRagDraft.from(loaded)
     }
 
     val current = draft
@@ -120,12 +117,21 @@ fun RagConfigSheet(
     fun commit(next: KnowledgeBaseEntity, reindex: Boolean) {
         saving = true
         scope.launch {
-            runCatching {
-                repository.updateBase(next)
-                if (reindex) KnowledgeIndexWorker.enqueue(context, baseId)
-            }.onFailure { errorText = it.message }
-            saving = false
-            onSaved(if (reindex) rebuildStartedText else savedText)
+            try {
+                val embedding = if (reindex) {
+                    next.embeddingModelId?.let { resolver.findEmbeddingModel(it) }
+                        ?: error("嵌入模型已停用或供应商不支持嵌入")
+                } else null
+                repository.updateRagSettings(next)
+                if (embedding != null) KnowledgeIndexWorker.enqueue(context, baseId, embedding).await()
+                onSaved(if (reindex) rebuildStartedText else savedText)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorText = e.message
+            } finally {
+                saving = false
+            }
         }
     }
 
@@ -168,7 +174,7 @@ fun RagConfigSheet(
                                 Text(
                                     stringResource(
                                         R.string.knowledge_add_file_hint,
-                                        "txt, md, csv, pdf, docx, xlsx, pptx, epub",
+                                        "txt, md, csv, pdf, docx, xlsx, pptx, epub, jpg, png (Gemini embedding 2)",
                                     )
                                 )
                             },
@@ -177,6 +183,10 @@ fun RagConfigSheet(
 
                     // ---- 嵌入 ----
                     SectionTitle(stringResource(R.string.knowledge_rag_section_embedding))
+                    Text(
+                        stringResource(R.string.knowledge_embedding_media_support),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     CardGroup {
                         item(
                             onClick = { embeddingState.open() },
@@ -334,13 +344,11 @@ fun RagConfigSheet(
                         onClick = {
                             val next = current.applyTo(target)
                             // 换嵌入模型且库已有向量：必须先确认再重建（§4.7）
-                            val modelChanged = target.embeddingModelId != null &&
-                                next.embeddingModelId != target.embeddingModelId &&
-                                target.dimensions > 0
-                            if (modelChanged) {
+                            val modelChanged = next.embeddingModelId != null && next.embeddingModelId != target.embeddingModelId
+                            if (modelChanged && target.dimensions > 0) {
                                 showRebuildConfirm = true
                             } else {
-                                commit(next, reindex = false)
+                                commit(next, reindex = modelChanged)
                             }
                         },
                     ) {

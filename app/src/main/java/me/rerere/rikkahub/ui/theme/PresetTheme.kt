@@ -2,15 +2,8 @@ package me.rerere.rikkahub.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
-import me.rerere.rikkahub.ui.theme.presets.AutumnThemePreset
-import me.rerere.rikkahub.ui.theme.presets.BlackThemePreset
-import me.rerere.rikkahub.ui.theme.presets.ClaudeThemePreset
+import androidx.compose.runtime.remember
 import me.rerere.rikkahub.ui.theme.presets.LuzzyThemePreset
-import me.rerere.rikkahub.ui.theme.presets.MinimalThemePreset
-import me.rerere.rikkahub.ui.theme.presets.OceanThemePreset
-import me.rerere.rikkahub.ui.theme.presets.SakuraThemePreset
-import me.rerere.rikkahub.ui.theme.presets.SpringThemePreset
-import me.rerere.rikkahub.ui.theme.presets.StudioThemePreset
 
 data class PresetTheme(
     val id: String,
@@ -23,19 +16,7 @@ data class PresetTheme(
     }
 }
 
-val PresetThemes by lazy {
-    listOf(
-        LuzzyThemePreset,
-        StudioThemePreset,
-        SakuraThemePreset,
-        OceanThemePreset,
-        SpringThemePreset,
-        AutumnThemePreset,
-        BlackThemePreset,
-        MinimalThemePreset,
-        ClaudeThemePreset,
-    )
-}
+val PresetThemes by lazy { listOf(LuzzyThemePreset) }
 
 fun findPresetTheme(id: String): PresetTheme {
     return PresetThemes.find { it.id == id } ?: LuzzyThemePreset
@@ -43,11 +24,18 @@ fun findPresetTheme(id: String): PresetTheme {
 
 fun findThemeById(id: String, customThemes: List<CustomTheme>): PresetTheme? {
     PresetThemes.find { it.id == id }?.let { return it }
-    val custom = customThemes.find { it.id == id } ?: return null
+    val custom = customThemes.find { it.id == id && it.id.isNotBlank() } ?: return null
     return PresetTheme(
         id = custom.id,
-        name = { androidx.compose.material3.Text(custom.name) },
+        name = { androidx.compose.material3.Text(custom.name.ifBlank { custom.id }) },
         standardLight = custom.generateColorScheme(dark = false),
         standardDark = custom.generateColorScheme(dark = true),
     )
+}
+
+@Composable
+fun rememberSelectedTheme(themeId: String, customThemes: List<CustomTheme>): PresetTheme {
+    return remember(themeId, customThemes) {
+        findThemeById(themeId, customThemes) ?: LuzzyThemePreset
+    }
 }

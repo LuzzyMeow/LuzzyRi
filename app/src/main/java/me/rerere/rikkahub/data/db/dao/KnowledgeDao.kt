@@ -69,6 +69,53 @@ interface KnowledgeBaseDao {
     @Upsert
     suspend fun upsert(base: KnowledgeBaseEntity)
 
+    @Query("UPDATE knowledge_base SET name = :name, updated_at = :updatedAt WHERE id = :id")
+    suspend fun rename(id: String, name: String, updatedAt: Long)
+
+    @Query("UPDATE knowledge_base SET group_id = :groupId, updated_at = :updatedAt WHERE id = :id")
+    suspend fun move(id: String, groupId: String?, updatedAt: Long)
+
+    @Query("""
+        UPDATE knowledge_base SET chunk_size = :chunkSize, chunk_overlap = :chunkOverlap,
+            chunk_strategy = :chunkStrategy, chunk_separator = :chunkSeparator, top_k = :topK,
+            threshold = :threshold, hybrid_search = :hybridSearch, updated_at = :updatedAt
+        WHERE id = :id
+    """)
+    suspend fun updateRagSettings(
+        id: String, chunkSize: Int, chunkOverlap: Int, chunkStrategy: String,
+        chunkSeparator: String, topK: Int, threshold: Float, hybridSearch: Boolean, updatedAt: Long,
+    ): Int
+
+    @Query("""
+        UPDATE knowledge_base SET embedding_model_id = :modelId, embedding_provider_id = :providerId,
+            dimensions = :dimensions WHERE id = :id
+    """)
+    suspend fun updateEmbeddingBinding(id: String, modelId: String, providerId: String, dimensions: Int)
+
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM knowledge_chunk c JOIN knowledge_embedding e ON e.chunk_id = c.id
+        WHERE c.base_id = :baseId AND c.generation = :generation
+          AND (e.model_id != :modelId OR e.dimensions != :dimensions))
+    """)
+    suspend fun hasIncompatibleStagedEmbeddings(baseId: String, generation: Int, modelId: String, dimensions: Int): Boolean
+
+    @Upsert
+    suspend fun writeIndexRun(run: KnowledgeIndexRunEntity)
+
+    @Transaction
+    suspend fun finishIndex(
+        run: KnowledgeIndexRunEntity, itemId: String?, modelId: String, providerId: String, dimensions: Int,
+    ) {
+        val now = checkNotNull(run.finishedAt)
+        val base = checkNotNull(getById(run.baseId))
+        check(run.generation == base.generation + 1) { "索引代次已变更" }
+        if (itemId == null) switchGeneration(run.baseId, run.generation, now)
+        else switchItemGeneration(run.baseId, itemId, run.generation, now)
+        updateEmbeddingBinding(run.baseId, modelId, providerId, dimensions)
+        updateStatus(run.baseId, KnowledgeBaseEntity.STATUS_IDLE, now)
+        writeIndexRun(run)
+    }
+
     @Query("UPDATE knowledge_base SET status = :status, updated_at = :updatedAt WHERE id = :id")
     suspend fun updateStatus(id: String, status: String, updatedAt: Long)
 
@@ -101,12 +148,7 @@ interface KnowledgeBaseDao {
     @Transaction
     suspend fun switchItemGeneration(baseId: String, itemId: String, generation: Int, updatedAt: Long) {
         val activeGeneration = getById(baseId)?.generation ?: return
-        if (getChunkCountForItemGeneration(itemId, generation) == 0) {
-            deleteChunksForItem(itemId)
-            deleteItem(itemId)
-            updateStatus(baseId, KnowledgeBaseEntity.STATUS_IDLE, updatedAt)
-            return
-        }
+        check(getChunkCountForItemGeneration(itemId, generation) > 0) { "条目的暂存索引不存在" }
         deleteItemChunksExceptGeneration(itemId, generation)
         moveItemChunksToGeneration(itemId, generation, activeGeneration)
         markItemIndexed(itemId, activeGeneration, updatedAt)

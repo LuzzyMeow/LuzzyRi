@@ -190,6 +190,10 @@ class LocalTools(
         ) {
             tools.addAll(knowledgeBaseTools(assistantId))
         }
+        if (assistantId.isNotBlank()) {
+            if (LocalToolOption.ThemeBuild in options) tools += buildThemeTools(settingsStore, assistantId)
+            if (LocalToolOption.Drawing in options) tools += buildDrawingTool(settingsStore, providerManager, filesManager, assistantId)
+        }
         return tools
     }
 }

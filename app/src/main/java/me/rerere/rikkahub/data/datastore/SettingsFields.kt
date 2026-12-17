@@ -4,7 +4,6 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import me.rerere.ai.core.ReasoningLevel
-import me.rerere.rikkahub.data.localmodels.LocalModelSource
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.reflect.KProperty1
 import kotlin.uuid.Uuid
@@ -15,7 +14,6 @@ import kotlin.uuid.Uuid
  * 就近声明在这里（而不是 [SettingsStore] 的 companion），因为它只被下面这一个字段使用；
  * 名字就是用户盘上的格式，改动等于丢掉已有设置。
  */
-private val LOCAL_MODEL_PREFERRED_SOURCE = stringPreferencesKey("local_model_preferred_source")
 
 /**
  * [Settings] 的一个字段和它在 DataStore 里的 key 的对应关系。
@@ -202,17 +200,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 赞助提醒
         plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },
 
-        // 本地模型下载源偏好（枚举按 name 存取，与 reasoningLevel 同款）
-        SettingsField(
-            LOCAL_MODEL_PREFERRED_SOURCE,
-            Settings::localModelPreferredSource,
-            { copy(localModelPreferredSource = it) },
-            encode = { it.name },
-            // 以后删改枚举时旧值不能崩：读不出来就回退默认源。
-            decode = { name ->
-                LocalModelSource.entries.find { it.name == name } ?: LocalModelSource.HF_MIRROR
-            },
-        ),
     )
 }
 

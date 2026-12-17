@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,21 +32,7 @@ internal fun HighlightFontSettingsContent(
     displaySetting: DisplaySetting,
     onUpdate: (DisplaySetting) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        CardGroup {
-            switchItem(
-                checked = displaySetting.enableQuoteHighlight,
-                onCheckedChange = { onUpdate(displaySetting.copy(enableQuoteHighlight = it)) },
-                supportingContent = {
-                    Text(stringResource(R.string.setting_display_page_enable_quote_highlight_desc))
-                },
-                headlineContent = {
-                    Text(stringResource(R.string.setting_display_page_enable_quote_highlight_title))
-                },
-            )
-        }
-        BracketHighlightSettingsCard(displaySetting, onUpdate)
-    }
+    BracketHighlightSettingsCard(displaySetting, onUpdate)
 }
 
 @Composable

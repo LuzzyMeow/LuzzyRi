@@ -1,8 +1,7 @@
 package me.rerere.rikkahub.data.knowledge
 
 import me.rerere.common.android.Logging
-import me.rerere.ai.provider.providers.local.LocalModelProviderError
-import me.rerere.ai.provider.providers.local.LocalModelProviderException
+import kotlinx.coroutines.CancellationException
 import me.rerere.rikkahub.data.model.quantizeEmbedding
 
 /**
@@ -215,6 +214,7 @@ class KnowledgeEmbedder(
     ): List<List<Float>> {
         val first = runCatching { requester.requestEmbeddings(resolved, batchInputs) }
         val vectors = first.getOrElse { error ->
+            if (error is CancellationException || error.isNetworkLike()) throw error
             // 上下文越界是确定性失败，重试同一批不会变好，直接映射成可读的错误码。
             contextOverflowMessage(error)?.let { message ->
                 throw KnowledgeEmbeddingException(KnowledgeErrorCode.EMBEDDING_CONTEXT_OVERFLOW, message)
@@ -222,6 +222,7 @@ class KnowledgeEmbedder(
             Logging.log(TAG, "嵌入请求失败，重试一次：${error.message}")
             runCatching { requester.requestEmbeddings(resolved, batchInputs) }
                 .getOrElse { retryError ->
+                    if (retryError is CancellationException || retryError.isNetworkLike()) throw retryError
                     contextOverflowMessage(retryError)?.let { message ->
                         throw KnowledgeEmbeddingException(KnowledgeErrorCode.EMBEDDING_CONTEXT_OVERFLOW, message)
                     }
@@ -255,20 +256,12 @@ class KnowledgeEmbedder(
     /**
      * 把「本地模型上下文越界」识别出来，返回给用户看的文案；不是越界返回 null。
      *
-     * 依赖链：原生层 `llama_inference.cpp` 抛 `CONTEXT_OVERFLOW` →
-     * `LlamaCppError.ContextOverflow` → `LocalModelProviderError.CONTEXT_OVERFLOW`
-     * （包在 [LocalModelProviderException] 里）。这里沿 cause 链找，同时兜底匹配原生层文案，
-     * 避免中间层包装导致识别失败。
+     * 沿 cause 链读取历史后端的错误标记或上下文越界文案。
      */
     private fun contextOverflowMessage(error: Throwable): String? {
         var current: Throwable? = error
         var depth = 0
         while (current != null && depth < 8) {
-            if (current is LocalModelProviderException &&
-                current.code == LocalModelProviderError.CONTEXT_OVERFLOW
-            ) {
-                return "分块超出本地嵌入模型的上下文窗口（n_ctx = 2048 tokens），请减小分段长度后重建索引"
-            }
             val message = current.message.orEmpty()
             if (message.contains("CONTEXT_OVERFLOW") || message.contains("exceeds context window")) {
                 return "分块超出本地嵌入模型的上下文窗口（n_ctx = 2048 tokens），请减小分段长度后重建索引"

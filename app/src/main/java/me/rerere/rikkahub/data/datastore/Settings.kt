@@ -13,7 +13,6 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.localmodels.LocalModelSource
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.NarrativePerspective
@@ -98,8 +97,6 @@ data class Settings(
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val sponsorAlertDismissedAt: Int = 0,
-    // 本地模型下载时优先使用的源；失败会按 HF_MIRROR → HUGGINGFACE → MODEL_SCOPE 自动回退
-    val localModelPreferredSource: LocalModelSource = LocalModelSource.HF_MIRROR,
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
@@ -189,7 +186,6 @@ data class DisplaySetting(
     val swipeToConversationMap: Boolean = true,
     val enableAutoScroll: Boolean = true,
     val enableLatexRendering: Boolean = true,
-    val enableQuoteHighlight: Boolean = false,
     val enableBracketHighlight: Boolean = true,
     val bracketHighlightColor: Long? = 0xFFF59E0B,
     val enableBlurEffect: Boolean = false,

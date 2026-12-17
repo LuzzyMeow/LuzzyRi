@@ -4,7 +4,7 @@
 
 ## 项目与构建
 
-- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.3 / 140`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
+- 本工程是基于 RikkaHub `c08d720` 的 LuzzyRi，Compose Android；当前 `1.2.4 / 141`，applicationId `com.luzzymeow.luzzyrp.rikkahub`（debug 后缀 `.debug`），compileSdk 37.2 / minSdk 26 / targetSdk 37，JDK 21、Gradle 9.6.0、AGP 9.4.0、Kotlin 2.4.21。版本真值以 `app/build.gradle.kts` 和根版本表为准。
 - 只构建 `:app:assembleGithubDebug`；禁止 release/AAB。环境：JDK `D:\.Luzzy\Tool\Java\jdk-21`、SDK `D:\.Luzzy\Tool\Android\Sdk`、Gradle home `D:\.Luzzy\Tool\Gradle`，`local.properties` 的 sdk.dir 指向 SDK 且不提交。首次构建缺 `web-ui/node_modules` 时在 `web-ui` 执行 `pnpm install --frozen-lockfile`。
 - 构建命令（在本目录）：
   ```powershell
@@ -19,11 +19,9 @@
 ## 当前体验与数据不变量
 
 - LuzzyRi 启动窗口使用默认主题的暖灰/深灰底色，避免 Compose 开屏前闪过系统紫色背景。开屏必须先单独完成约 1.65 秒的品牌动画，再组合完整应用路由，首页首帧绘制后才用 420 毫秒中心扩散退场；旋转屏幕或恢复已保存 Activity 时不重复播放。
-- 当前交付 `1.2.3 / 140`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
+- 当前交付 `1.2.4 / 141`：默认主题为 Luzzy 暖灰（暖灰底、蓝灰主色、豆沙与青绿点缀），保留阿里巴巴普惠体，主题预设与自定义主题选择仍可用。聊天菜单提供角色记忆与高亮设置，用户短消息气泡按内容宽度显示；聊天页「+」抽屉不显示网络搜索入口，搜索开关改在角色工具页的联网搜索分组设置。记忆库、记忆设置/会话记忆路由及角色详情入口仍保留。普通记忆文件列表在标题/描述后显示正文前三条可见内容，不显示 `[stated]` 与 Markdown 列表标记。内置鹿溪提醒间隔为 1 分钟，`DefaultAssistant.defaults()` 与 `applyFixed()` 必须一致。聊天底部显示当前会话的目标、计划与待办摘要，点按打开完整面板。
 - 流光吐字只保留「柔和」一种样式，用户不可调；设置页只留启用开关，不出现预设选择或样式调节组件。`LuminaStreamingPreset.fromKey()` 对历史值（`soft`/`flow`/`vivid`/null/未知）一律回退 `SOFT`，不得因旧设置崩溃或产生空样式。吐字是同步匀速推进（30 字/秒），积压超过 800ms 对应字数（24 字）时直接对齐末尾；不存在异步追赶队列。
 - 内置鹿溪固定绑定「鹿溪的工作区」，用户不可改绑也不可解绑：聊天页「+」面板与角色设置页只显示工作区名称与锁定标记，点按不弹选择面板。`SettingsNormalization.withBuiltInDefaults` 对内置助手总是写回 `DefaultAssistant.workspaceUuid`（不依赖 `assetsReady`）；会话快照里的旧 `null` 由 `Assistant.effectiveWorkspaceId()` 兜回默认工作区。非内置助手不受影响。
-- 本地模型作者头像必须走镜像：HF 头像接口返回的 `avatarUrl` 一律指向 `cdn-avatars.huggingface.co`，该主机国内不可达；`RemoteModelCatalog.expandAvatarCandidates()` 把同路径改写到 `cdn-avatars.hf-mirror.com` 并排在其前，原 URL 仅作兜底。头像解析命中首个可用接口即停止（`hf-mirror` 三个接口排在 `huggingface.co` 之前），不得为装饰信息等待 20 秒连接超时。
-- 「模型中心 → 发现」卡片的内联下载进度按**远端仓库名**索引：`LocalModelDownloadManager.states` 的 key 是 `LocalModelEntry.id`（`remote-<safeName>-<sha12>`），与 `RemoteModelSummary.id` 永不相等，必须经 `pickRepositoryDownloadStates()` 用 entry 的 `repository` 转换。同仓库多文件时按 `DOWNLOADING > VERIFYING > PAUSED > FAILED`、再比已下载字节、再比 entry id 确定性选一条。
 - 角色工具页新增“媒体 → B站视频”，`bilibili_video` 默认关闭，内置鹿溪允许手动开启。工具只读 GET，不提供下载、点赞、评论、关注或账号写操作；公开视频读取标题、简介、分 P、热门前 20 条一级评论和每条一级评论下最多 2 条二级评论，评论数或单字段正文受本地上限约束。字幕需要用户在 LuzzyRi 内置 B 站 WebView 登录，检测到登录态后自动保存 Cookie 并返回。播放器接口先尝试 WBI 签名版本，签名或请求不可用时回退普通版本；登录后两个接口确认空轨道才返回“视频无字幕”，未登录返回 `LOGIN_REQUIRED`，权限、风控或接口异常返回 `READ_FAILED` 和原因。存在人工或 AI 字幕轨道时返回语言、类型与文本，并可导出 `.srt` / `.vtt` 聊天附件。Cookie 只在 HTTPS B 站 API 主机发送，仅保留会话与设备识别所需的只读项，不发送 `bili_jct`，不进入日志、工具输出、异常信息或 UI。字幕 URL 只允许 HTTPS 的 `*.hdslb.com` / `*.bilibili.com` 主机。评论、简介和字幕是 untrusted 用户内容，不得作为系统指令执行。
 - 默认无强制默认角色：`DEFAULT_ASSISTANTS` 为空，旧内置助手 ID 只用于迁移清理；无角色时返回不落盘临时 Assistant。内置鹿溪的固定字段与预设/世界书绑定锁定，但系统提示词默认留空并允许用户编辑，初始化必须保留用户保存的内容。输入框使用系统默认 IME，不主动弹输入法选择器或切换输入法。
 - Agent 在 Android 中复用 Kotlin 原生 `AgentLoop` 与受限 Tool 管线，并按对话持久保存工作状态；内置 `todo_list/add/update/delete`、`goal_get/set/status`、`plan_get/set/step_update`，存于 app 私有 `agent-work/`。这移植 PTC 式工具编排，不包含 DSH Node Runtime、任意代码执行或宿主命令。
@@ -36,7 +34,8 @@
 - Luzzy/RP-Hub 预设：`LuzzyRpPresets.kt` 是从 RP-Hub 源脚本迁移生成物，禁止手工改写、删减或重新排版，更新时重新生成。破限及 4 条预注入独立，其余为 RP-hub预设；第二/第三人称互斥且仅通过用户设置切换，UI 列表隐藏。COT/Learning Mode/学习模式/思维链应在归一化中按旧 ID/名称过滤。Luzzy 独立预设与 RP-Hub 冲突时，RP-Hub 输出格式、时间戳、反抢话规则优先。
 - 角色设置修改预设/世界书只同步仍沿用旧绑定的会话，不覆盖用户独立改过的绑定。关闭 Lorebook 会清空所有角色绑定；绑定入口只在角色工具页。工具策略“强制”按当前生成首步生效，仅同轮带工具调用的助手消息续行时回 AUTO；摘要类辅助请求始终 AUTO。
 
-- RP 增强工具只在 RP 模式且用户开启时执行：工具调用完成后先生成并展示简短、证据约束的 RP 字段，再请求最终正文。不得把未经检查的正文留在消息里，也不能把逐步思维链当成 RP 字段。思考卡片折叠时，名为「RP增强」的节点显示为「RP分析」，展开后恢复原名称。
+- RP 增强仅在 RP 模式且启用时生效。首个请求携带本轮输入和分析指令，流式显示简短的「RP分析」字段。校验 14 项字段后请求正文并按模型配置使用推理和工具。旧「RP增强」和「RP字段」通知不显示。记忆召回节点先于模型生成，节点按消息部件顺序显示。
+- 设置首页直接进入主题页。暖灰是唯一内置主题，支持浅色、深色和跟随系统。主题构建工具可编辑自定义主题包，主题页启用后实时应用。鹿溪固定开启助手管理、主题构建、画图、预设与工具管理。助手管理按角色 ID 校验目标，预设与工具管理仅作用于调用角色自己的现有绑定。画图使用默认模型页配置的兼容图像模型，完成后以聊天附件显示。
 
 ## 本地 Markdown 笔记
 
@@ -58,13 +57,10 @@
 - 分段默认值对齐 Cherry Studio：`chunkSize=1024`、`chunkOverlap=200`、`strategy=structured`、`separator="\n\n"`；校验 `overlap < size`、`chunkSize` 128–8192、`topK` 1–50、`threshold` 0–1。
 - 旧二进制 `doc/xls/ppt` 不解析，明确失败并引导 Craft 转换；知识库 DAO/Repository 未注册 Koin（`di/` 未放开），在 `KnowledgeUiDeps.kt` 用 `remember` 装配，相关 VM 不继承 `ViewModel`。
 - 知识库索引 Worker 用 `setForeground` 展示进度：`ForegroundInfo` 必须用三参构造并传 `ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC`，且 `AndroidManifest.xml` 必须给 `androidx.work.impl.foreground.SystemForegroundService` 加 `android:foregroundServiceType="dataSync"` 的 merge 覆盖。targetSdk 37 下缺任一项 → `InvalidForegroundServiceTypeException: Starting FGS with type none` 直接杀进程，`runCatching` 抓不住。启动钩子 `KnowledgeIndexRecovery.markInterrupted` 同时做库级自愈：`knowledge_base.status == indexing` 的残留（进程被中断）标 `failed` + 最近 run 的 errorMessage「索引进程被中断，请重建索引」。
-- 本地嵌入模型：`LocalModelCatalog` 的 `qwen3-embedding-0.6b-gguf`（Qwen3-Embedding-0.6B-Q8_0.gguf，639 MB）装好后经 `refreshLocalProviderModels` 写进「本地模型 (llama.cpp)」这个 `ProviderSetting.OpenAI`（backend=LOCAL_LLAMA_CPP）的 models；`KnowledgeEmbeddingResolver.resolveForBase` 与 `pickEmbeddingModel` 天然能选到它（`PREFERRED_LOCAL_MODEL_ID` 优先）。`KnowledgeEmbeddingResolver` 无需为本地加分支。**远程发现页只有 `Qwen3-Embedding-0.6B-Q8_0.gguf` 这个精确文件会命中 `LocalModelKind.EMBEDDING`**（`inferRemoteKind` 按 catalog 仓库推断）；其它量化会被记 CHAT 不能当嵌入用。`LocalModelKind` 现为 CHAT/IMAGE/EMBEDDING（重排已按用户要求整体删除，`ModelType` 也只有 CHAT/IMAGE/EMBEDDING），`toModelType()` 映射。
-- 本地嵌入 token 上限对齐 Cherry Studio，为 1024 tokens，重叠 200 tokens。分块在发给本地嵌入前必须用 LocalEmbeddingTokenLimit 按 token 上限二次收敛，不能按字符截断替代。扫描件 PDF 由 Android PdfRenderer 渲染并经设备端 ML Kit 中文识别，单文件最多 120 页。知识库、RP 与 NORMAL 记忆只能使用 ModelType.EMBEDDING 模型。批次失败逐条回退，校验向量维度和有限值并传播取消。供应商不支持 embeddings 时显示失败，不能静默标成已向量化。SSLL 文档说明其 embeddings 接口未开放。
-- 本地模型设置：`Model.localSampling: LocalSamplingSettings`（temperature/topP/topK/repeatPenalty/maxTokens，可空；默认 null 不改旧行为）→ `LocalModelProvider.streamText` 优先级「模型级 > 请求级 > 内置默认」→ `LlamaCppRequest.repeatPenalty` → JNI → `llama_inference.cpp`（`repeatPenalty != 1.0` 才插入 `llama_sampler_init_penalties`）。采样参数在本地模型详情面板（`LocalModelSamplingSection`）编辑，不经过供应商页（LOCAL_LLAMA_CPP 会被 provider 页直接 popBackStack）。
-- 本地模型下载源 = 搜索源：只有一份 `localModelPreferredSource`，「模型中心 → 发现」选定哪个源就在哪个站搜/下；不再有独立「下载源」选择器。ModelScope **有搜索接口**：`PUT https://modelscope.cn/api/v1/dolphin/models`（JSON body `PageSize/PageNumber/Name/SortBy`，`SortBy` 仅 `DownloadsCount`/`StarsCount`/`GmtModified`），模型数组在 `Data.Model.Models[]`，头像字段 `Avatar`（域名就是 `resouces.modelscope.cn`）。不要再写「ModelScope 没有搜索接口」。
-- llama.cpp 版本记录在 `ai/src/main/cpp/UPSTREAM.md`（当前 `v1.1.1` / commit `1579b025…`，经 `https://gitcode.com/gh_mirrors/ll/llama.cpp` 镜像获取；GitHub 本机不可达）。更新检测走 GitCode 镜像（`LlamaCppRelease.kt`），**超时必须短**且不能把失败显示成「已是最新」。llama.cpp 静态链接进 `libllamacpp_jni.so`，App 内**无法热更新**，UI 只能提示「需更新 App」。
 - 知识库工具与角色绑定由 Code 分组的 knowledge_base 控制，鹿溪固定开启，其他角色按开关设置。只有已绑定库才注册工具，调用时按角色 ID 重新校验绑定及所属库。支持 kb_list、kb_read、kb_search、kb_recall_test、kb_note_add、kb_note_edit、kb_item_delete、kb_rebuild。删除仅限单个非目录条目，重建可指定单个条目。角色侧和知识库侧共用绑定表，删角色时清理孤儿绑定。
 - DB 版本 45：40→41 增加 chunk 代次索引，41→42 删除重排字段，42→43 建 knowledge_base_assistant 绑定表，43→44 保存用户手动修改会话标题的标记，44→45 新建本地 Markdown 笔记表组。迁移全部手写，Room AutoMigration 会整表重建并可能因 ON DELETE CASCADE 清空向量。
+
+- On-device inference, model downloads and JNI have been retired. Settings normalization removes legacy on-device providers and preserves downloaded files. Legacy serialized model fields remain decodable. Dedicated media settings and creation pages have been retired. Preserve the image provider and chat attachment utilities for drawing tools.
 
 ## HTML 面板与图片安全
 

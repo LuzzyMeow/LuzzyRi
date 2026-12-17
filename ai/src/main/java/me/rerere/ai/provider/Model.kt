@@ -20,10 +20,7 @@ data class Model(
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
     val contextLength: Int = 1_000_000,
-    /**
-     * 本地 llama.cpp 采样参数；只有 backend == LOCAL_LLAMA_CPP 的模型会读取，其余供应商忽略。
-     * 字段全部可空，null 表示「跟随角色设置 → 内置默认」，因此默认构造不改变任何既有行为。
-     */
+    /** Retained for decoding settings and model snapshots from earlier versions. */
     val localSampling: LocalSamplingSettings = LocalSamplingSettings(),
 )
 

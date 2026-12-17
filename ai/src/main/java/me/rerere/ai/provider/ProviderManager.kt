@@ -61,16 +61,14 @@ class ProviderManager(
     fun <T : ProviderSetting> getProviderByType(setting: T): Provider<T> {
         @Suppress("UNCHECKED_CAST")
         return when (setting) {
-            is ProviderSetting.OpenAI -> getProvider(setting.backend.providerName())
+            is ProviderSetting.OpenAI -> {
+                require(setting.backend == ProviderBackend.REMOTE) { "On-device providers have been retired" }
+                getProvider("openai")
+            }
             is ProviderSetting.Google -> getProvider("google")
             is ProviderSetting.Claude -> getProvider("claude")
             is ProviderSetting.ChatGPT -> getProvider("chatgpt")
             is ProviderSetting.Grok -> getProvider("grok")
         } as Provider<T>
     }
-}
-
-internal fun ProviderBackend.providerName(): String = when (this) {
-    ProviderBackend.REMOTE -> "openai"
-    ProviderBackend.LOCAL_LLAMA_CPP -> "local"
 }

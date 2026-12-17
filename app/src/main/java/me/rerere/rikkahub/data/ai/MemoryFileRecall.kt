@@ -10,7 +10,6 @@ import me.rerere.ai.provider.EmbeddingGenerationParams
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
-import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
@@ -19,7 +18,6 @@ import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
-import me.rerere.rikkahub.data.knowledge.LocalEmbeddingTokenLimit
 import me.rerere.rikkahub.data.db.entity.MemoryEmbeddingEntity
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.RP_MEMORY_EMBEDDING_TOOL_NAME
@@ -113,31 +111,6 @@ internal suspend fun runMemoryRecallTest(
     if (files.isEmpty()) return@withContext emptyList()
     val inputs = listOf(query) + files.map(::memoryFileEmbeddingText)
     val provider = providerManager.getProviderByType(providerSetting)
-    if (providerSetting is ProviderSetting.OpenAI && providerSetting.backend == ProviderBackend.LOCAL_LLAMA_CPP) {
-        val queryVector = provider.generateEmbedding(
-            providerSetting = providerSetting,
-            params = EmbeddingGenerationParams(
-                model = model,
-                input = listOf(LocalEmbeddingTokenLimit.fitText(query)),
-            ),
-        ).embeddings.single().toFloatArray()
-        val candidates = files.mapNotNull { file ->
-            runCatching {
-                val vector = provider.generateEmbedding(
-                    providerSetting = providerSetting,
-                    params = EmbeddingGenerationParams(
-                        model = model,
-                        input = listOf(LocalEmbeddingTokenLimit.fitText(memoryFileEmbeddingText(file))),
-                    ),
-                ).embeddings.single().toFloatArray()
-                MemoryFileSimilarity(file, cosineSimilarity(queryVector, vector))
-            }.onFailure { error ->
-                if (error is kotlinx.coroutines.CancellationException) throw error
-                Logging.log(TAG, "本地记忆召回测试跳过 " + file.path + ": " + error.message)
-            }.getOrNull()
-        }
-        return@withContext rankMemoryFileSimilarities(candidates, limit)
-    }
     val embeddings = provider.generateEmbedding(
         providerSetting = providerSetting,
         params = EmbeddingGenerationParams(model = model, input = inputs),
@@ -311,9 +284,6 @@ class MemoryFileEmbeddingManager(
         settings: Settings,
         modelId: Uuid,
     ) {
-        val model = settings.findModelById(modelId)
-            ?.takeIf { it.type == ModelType.EMBEDDING }
-            ?: error("请先选择向量模型")
         val stored = repository.getForMemory(memoryId).associateBy { it.path }
         val paths = files.mapTo(HashSet()) { it.path }
         stored.values.filter { it.path !in paths }.forEach {
@@ -325,20 +295,6 @@ class MemoryFileEmbeddingManager(
                 dequantize(cached).isEmpty()
         }
         if (stale.isEmpty()) return
-        val providerSetting = model.findProvider(settings.providers)
-            ?: error("向量模型没有可用的提供商")
-        if (providerSetting is ProviderSetting.OpenAI && providerSetting.backend == ProviderBackend.LOCAL_LLAMA_CPP) {
-            stale.forEach { file ->
-                try {
-                    embedAndStore(memoryId, file, settings, modelId)
-                } catch (error: kotlinx.coroutines.CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    Logging.log(TAG, "本地记忆文件向量化失败 " + file.path + ": " + error.message)
-                }
-            }
-            return
-        }
         stale.chunked(EMBEDDING_BATCH_SIZE).forEach { batch ->
             try {
                 val vectors = requestEmbeddings(
@@ -415,18 +371,11 @@ class MemoryFileEmbeddingManager(
         val providerSetting = model.findProvider(settings.providers)
             ?: error("向量模型没有可用的提供商")
         val provider = providerManager.getProviderByType(providerSetting)
-        val safeInputs = if (providerSetting is ProviderSetting.OpenAI &&
-            providerSetting.backend == ProviderBackend.LOCAL_LLAMA_CPP
-        ) {
-            inputs.map(LocalEmbeddingTokenLimit::fitText)
-        } else {
-            inputs
-        }
         val result = provider.generateEmbedding(
             providerSetting = providerSetting,
             params = EmbeddingGenerationParams(
                 model = model,
-                input = safeInputs,
+                input = inputs,
                 customHeaders = model.customHeaders,
                 customBody = model.customBodies,
             ),

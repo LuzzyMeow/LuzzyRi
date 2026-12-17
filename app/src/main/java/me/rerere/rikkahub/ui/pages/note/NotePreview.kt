@@ -19,9 +19,9 @@ import me.rerere.bettertext.markdown.MarkdownComponents
 import me.rerere.rikkahub.data.notes.NotePreviewSection
 import me.rerere.rikkahub.data.notes.rewriteWikiLinksForPreview
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeBlock
-import me.rerere.rikkahub.ui.components.richtext.MathBlock
 import me.rerere.rikkahub.ui.components.richtext.MaterialMarkdown
 import me.rerere.rikkahub.ui.components.richtext.MaterialMarkdownDefaults
+import me.rerere.rikkahub.ui.components.richtext.MathBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
@@ -78,7 +78,7 @@ fun NotePreviewList(
     LazyColumn(
         state = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     ) {
         itemsIndexed(
             items = sections,

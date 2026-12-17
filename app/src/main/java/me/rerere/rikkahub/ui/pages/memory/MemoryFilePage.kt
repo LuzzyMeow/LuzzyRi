@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,13 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.ui.toast.ToastType
-import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
-import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
-import me.rerere.ai.provider.providers.local.InstalledLocalModel
-import me.rerere.ai.provider.providers.local.InstalledLocalModelResolver
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Cancel01
@@ -66,6 +61,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.MemoryFileSimilarity
 import me.rerere.rikkahub.data.ai.memoryRecallTestSnippet
 import me.rerere.rikkahub.data.ai.runMemoryRecallTest
+import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.MemoryWriteResult
@@ -353,44 +350,28 @@ private fun MemoryFileDetail(
     }
 }
 
-private const val MEMORY_RECALL_EMBEDDING_MODEL_ID = "qwen3-embedding-0.6b-gguf"
-
-/** 优先用内置的 Qwen3 Embedding 0.6B，其他已安装的嵌入模型也能用来测试。 */
-internal fun pickInstalledEmbeddingModel(models: List<InstalledLocalModel>): InstalledLocalModel? =
-    models.firstOrNull {
-        it.type == ModelType.EMBEDDING && it.id == MEMORY_RECALL_EMBEDDING_MODEL_ID
-    } ?: models.firstOrNull { it.type == ModelType.EMBEDDING }
-
 private fun formatSimilarity(value: Float): String = String.format(Locale.US, "%.3f", value)
 
 /**
- * 记忆页的嵌入召回测试：输入查询，用已安装的本地嵌入模型给这个记忆库的所有文件打分，
- * 列出相似度最高的 5 条（路径、得分、正文片段）。只是本地计算，不写入向量缓存。
+ * Scores memory files with the configured embedding provider without updating the cache.
  */
 @Composable
 private fun MemoryRecallTestCard(files: List<MemoryFile>) {
     val providerManager = koinInject<ProviderManager>()
-    val resolver = koinInject<InstalledLocalModelResolver>()
     val settings by rememberUserSettingsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val localProvider = remember(settings.providers) {
-        settings.providers.filterIsInstance<ProviderSetting.OpenAI>()
-            .firstOrNull { it.backend == ProviderBackend.LOCAL_LLAMA_CPP }
-    }
+    val embeddingModel = settings.findModelById(settings.rpMemory.embeddingModelId)
+        ?.takeIf { it.type == ModelType.EMBEDDING }
+        ?: settings.providers.asSequence().filter { it.enabled }.flatMap { it.models.asSequence() }
+            .firstOrNull { it.type == ModelType.EMBEDDING }
+    val embeddingProvider = embeddingModel?.findProvider(settings.providers) as? ProviderSetting.OpenAI
 
     var query by rememberSaveable { mutableStateOf("") }
-    var embeddingModel by remember { mutableStateOf<InstalledLocalModel?>(null) }
-    var embeddingModelChecked by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var hits by remember { mutableStateOf<List<MemoryFileSimilarity>>(emptyList()) }
-
-    LaunchedEffect(resolver) {
-        embeddingModel = runCatching { pickInstalledEmbeddingModel(resolver.listInstalled()) }.getOrNull()
-        embeddingModelChecked = true
-    }
 
     CardGroup {
         formItem(
@@ -416,9 +397,10 @@ private fun MemoryRecallTestCard(files: List<MemoryFile>) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
-                        enabled = !loading && query.isNotBlank() && embeddingModel != null && files.isNotEmpty(),
+                        enabled = !loading && query.isNotBlank() && embeddingProvider != null && files.isNotEmpty(),
                         onClick = {
                             val embedding = embeddingModel ?: return@TextButton
+                            val provider = embeddingProvider ?: return@TextButton
                             loading = true
                             error = null
                             hits = emptyList()
@@ -426,15 +408,8 @@ private fun MemoryRecallTestCard(files: List<MemoryFile>) {
                                 runCatching {
                                     runMemoryRecallTest(
                                         providerManager = providerManager,
-                                        providerSetting = localProvider ?: ProviderSetting.OpenAI(
-                                            name = "Local",
-                                            backend = ProviderBackend.LOCAL_LLAMA_CPP,
-                                        ),
-                                        model = Model(
-                                            modelId = embedding.id,
-                                            displayName = embedding.displayName,
-                                            type = ModelType.EMBEDDING,
-                                        ),
+                                        providerSetting = provider,
+                                        model = embedding,
                                         files = files,
                                         query = query,
                                     )
@@ -456,7 +431,7 @@ private fun MemoryRecallTestCard(files: List<MemoryFile>) {
                     }
                 }
 
-                if (embeddingModelChecked && embeddingModel == null) {
+                if (embeddingProvider == null) {
                     Text(
                         text = stringResource(R.string.embed_check_recall_no_model),
                         style = MaterialTheme.typography.bodySmall,

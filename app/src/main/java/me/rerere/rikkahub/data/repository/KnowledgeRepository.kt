@@ -145,9 +145,27 @@ class KnowledgeRepository(
         return id
     }
 
-    suspend fun updateBase(base: KnowledgeBaseEntity) {
-        baseDao.upsert(base.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun renameBase(id: String, name: String) {
+        baseDao.rename(id, name, System.currentTimeMillis())
     }
+
+    suspend fun moveBase(id: String, groupId: String?) {
+        baseDao.move(id, groupId, System.currentTimeMillis())
+    }
+
+    suspend fun updateRagSettings(base: KnowledgeBaseEntity) {
+        check(baseDao.updateRagSettings(
+            base.id, base.chunkSize, base.chunkOverlap, base.chunkStrategy, base.chunkSeparator,
+            base.topK, base.threshold, base.hybridSearch, System.currentTimeMillis(),
+        ) == 1) { "知识库已删除" }
+    }
+
+    suspend fun finishIndex(run: KnowledgeIndexRunEntity, itemId: String?, modelId: String, providerId: String, dimensions: Int) {
+        baseDao.finishIndex(run, itemId, modelId, providerId, dimensions)
+    }
+
+    suspend fun hasIncompatibleStagedEmbeddings(baseId: String, generation: Int, modelId: String, dimensions: Int): Boolean =
+        baseDao.hasIncompatibleStagedEmbeddings(baseId, generation, modelId, dimensions)
 
     suspend fun updateBaseStatus(id: String, status: String) {
         baseDao.updateStatus(id, status, System.currentTimeMillis())

@@ -101,6 +101,8 @@ import me.rerere.rikkahub.data.model.isUiOnlyMemoryEmbedding
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_TOOL
+import me.rerere.rikkahub.data.ai.RP_ANALYSIS_TITLE
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
 import me.rerere.rikkahub.ui.components.message.streaming.LuminaStreamingText
 import me.rerere.rikkahub.ui.components.message.tools.FileEditSummaryCard
@@ -661,7 +663,7 @@ private fun MessagePartsBlock(
                     emptyList()
                 } else if (item is UIMessagePart.Tool && item.isExecuted) {
                     when (item.toolName) {
-                        SHOW_IMAGE_TOOL_NAME -> listOf(item) + item.output.filterIsInstance<UIMessagePart.Image>()
+                        SHOW_IMAGE_TOOL_NAME, DRAW_IMAGE_TOOL -> listOf(item) + item.output.filterIsInstance<UIMessagePart.Image>()
                         PRESENT_FILE_TOOL_NAME -> listOf(item) + item.output.filterIsInstance<UIMessagePart.Document>()
                         else -> listOf(item)
                     }
@@ -796,7 +798,10 @@ private fun MessagePartsBlock(
                                 }
                             }
 
-                            is ThinkingStep.NoticeStep -> ChatMessageNoticeStep(notice = step.notice)
+                            is ThinkingStep.NoticeStep -> ChatMessageNoticeStep(
+                                notice = step.notice,
+                                streaming = loading && step === visibleSteps.lastOrNull() && step.notice.title == RP_ANALYSIS_TITLE,
+                            )
                         }
                     }
                 }

@@ -9,9 +9,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.Operation
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
+import me.rerere.rikkahub.data.model.quantizeEmbedding
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -110,6 +113,8 @@ class KnowledgeIndexWorker(
 
         const val INPUT_BASE_ID = "base_id"
         const val INPUT_ITEM_ID = "item_id"
+        private const val INPUT_MODEL_ID = "model_id"
+        private const val INPUT_PROVIDER_ID = "provider_id"
         const val PROGRESS_DONE_ITEMS = "done_items"
         const val PROGRESS_TOTAL_ITEMS = "total_items"
         const val PROGRESS_PHASE = "phase"
@@ -139,26 +144,24 @@ class KnowledgeIndexWorker(
          *
          * `APPEND_OR_REPLACE` + 按库唯一名：同一库的重复请求排队执行，不同库互不影响。
          */
-        fun enqueue(context: Context, baseId: String) {
-            enqueue(context, baseId, null)
-        }
+        fun enqueue(context: Context, baseId: String, embedding: ResolvedEmbeddingModel? = null): Operation =
+            enqueue(context, baseId, null, embedding)
 
         fun enqueueItem(context: Context, baseId: String, itemId: String) {
             enqueue(context, baseId, itemId)
         }
 
-        private fun enqueue(context: Context, baseId: String, itemId: String?) {
-            val inputData = if (itemId == null) {
-                workDataOf(INPUT_BASE_ID to baseId)
-            } else {
-                workDataOf(INPUT_BASE_ID to baseId, INPUT_ITEM_ID to itemId)
-            }
+        private fun enqueue(context: Context, baseId: String, itemId: String?, embedding: ResolvedEmbeddingModel? = null): Operation {
+            val inputData = workDataOf(
+                INPUT_BASE_ID to baseId, INPUT_ITEM_ID to itemId,
+                INPUT_MODEL_ID to embedding?.modelId, INPUT_PROVIDER_ID to embedding?.providerId,
+            )
             val request = OneTimeWorkRequestBuilder<KnowledgeIndexWorker>()
                 .setInputData(inputData)
                 .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(
+            return WorkManager.getInstance(context).enqueueUniqueWork(
                 uniqueWorkName(baseId),
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request,
@@ -182,8 +185,13 @@ class KnowledgeIndexWorker(
         val itemId = inputData.getString(INPUT_ITEM_ID)
         return runCatching { index(baseId, itemId) }
             .getOrElse { error ->
+                if (error is CancellationException) throw error
                 Logging.log(TAG, "索引 $baseId 未捕获异常：${error.message}")
-                Result.retry()
+                if (error.isNetworkLike() && runAttemptCount < MAX_ERROR_RETRIES) return Result.retry()
+                val deps = buildDeps(get<AppDatabase>())
+                val base = deps.repository.getBase(baseId) ?: return Result.success()
+                val run = deps.repository.getActiveIndexRun(baseId) ?: return Result.success()
+                abort(deps, base, run, "索引失败：${error.message}")
             }
     }
 
@@ -214,6 +222,12 @@ class KnowledgeIndexWorker(
                 localPdfOcr = LocalPdfOcr(),
                 chunker = KnowledgeChunker(),
                 embedder = KnowledgeEmbedder(resolver),
+                mediaEmbedder = KnowledgeMediaEmbedder { file, mime, provider, emit ->
+                    val api = resolver.gemini
+                    KnowledgeMediaSlices().visit(file, mime) { location, sliceMime, bytes ->
+                        emit(location, api.embedMedia(provider, api.mediaPart(sliceMime, bytes)))
+                    }
+                },
             ),
         )
     }
@@ -223,23 +237,27 @@ class KnowledgeIndexWorker(
 
         val base = deps.repository.getBase(baseId) ?: run {
             Logging.log(TAG, "知识库 $baseId 不存在，放弃索引")
-            return Result.failure()
+            return Result.success()
         }
         if (targetItemId != null) {
             val target = deps.repository.getItem(targetItemId)
-            if (target?.baseId != baseId || target.type == KnowledgeItemEntity.TYPE_DIRECTORY) {
-                return Result.failure()
+            if (target?.baseId != baseId || !KnowledgeIndexPlanner.isCandidate(target)) {
+                return Result.success()
             }
         }
 
         // ---- 1. run + 代次 ----
         val activeRun = deps.repository.getActiveIndexRun(baseId)
-        val run = if (activeRun != null && activeRun.generation > base.generation) {
+        if (activeRun != null && activeRun.id != id.toString()) {
+            abort(deps, base, activeRun, "上一项索引任务已中断")
+        }
+        val run = if (activeRun != null && activeRun.id == id.toString() && activeRun.generation > base.generation) {
             // 续跑：复用未结束的 run，保住已完成条目的进度。
             activeRun
         } else {
+            deps.repository.discardGeneration(baseId, base.generation + 1)
             KnowledgeIndexRunEntity(
-                id = Uuid.random().toString(),
+                id = id.toString(),
                 baseId = baseId,
                 generation = base.generation + 1,
                 phase = KnowledgeIndexRunEntity.PHASE_PREPARE,
@@ -249,17 +267,27 @@ class KnowledgeIndexWorker(
         if (isStopped) return cancelled(deps, base, run)
 
         // ---- 2. 嵌入模型与维度（§6.2） ----
-        val resolved = deps.resolver.resolveForBase(base) ?: return abort(
+        val requestedModelId = inputData.getString(INPUT_MODEL_ID)
+        val resolved = (if (requestedModelId == null) deps.resolver.resolveForBase(base)
+            else deps.resolver.findEmbeddingModel(requestedModelId, inputData.getString(INPUT_PROVIDER_ID))) ?: return abort(
             deps, base, run,
             message = "未配置可用的嵌入模型，无法建立索引",
         )
-        val dimensions = if (base.dimensions > 0) base.dimensions else {
+        val sameBinding = base.embeddingModelId == resolved.modelId &&
+            (base.embeddingProviderId == null || base.embeddingProviderId == resolved.providerId)
+        if (!sameBinding && targetItemId != null && base.dimensions > 0) {
+            return abort(deps, base, run, "更换嵌入模型需要重建整库索引")
+        }
+        val dimensions = if (targetItemId != null && sameBinding && base.dimensions > 0) base.dimensions else {
             deps.resolver.probeDimensions(resolved) ?: return abort(
                 deps, base, run,
                 message = "探测嵌入维度失败，无法建立索引",
             )
         }
-        // 自动识别到的模型 / 维度立刻落库，续跑时用同一模型，避免换模型导致维度不一致。
+        if (deps.repository.hasIncompatibleStagedEmbeddings(baseId, run.generation, resolved.modelId, dimensions)) {
+            return abort(deps, base, run, "续跑时嵌入模型或维度已变更，请重建索引")
+        }
+        // 只有成功提交时才发布新模型与维度，召回在此之前始终读取旧代次。
         val indexingBase = base.copy(
             embeddingModelId = resolved.modelId,
             embeddingProviderId = resolved.providerId,
@@ -267,7 +295,7 @@ class KnowledgeIndexWorker(
             status = KnowledgeBaseEntity.STATUS_INDEXING,
             updatedAt = System.currentTimeMillis(),
         )
-        deps.repository.updateBase(indexingBase)
+        deps.repository.updateBaseStatus(baseId, KnowledgeBaseEntity.STATUS_INDEXING)
 
         // ---- 3. 选取条目 ----
         val candidates = deps.itemDao.listByStatus(
@@ -292,7 +320,6 @@ class KnowledgeIndexWorker(
         notifyProgress(current)
 
         // ---- 4. 逐条目处理（§8.3 循环体） ----
-        var failedItems = current.failedItems
         for (item in plan.items) {
             if (isStopped) return cancelled(deps, indexingBase, current)
 
@@ -311,8 +338,8 @@ class KnowledgeIndexWorker(
                     current = current.copy(doneItems = current.doneItems + 1)
 
                 is KnowledgeItemIndexer.Outcome.Failed -> {
-                    failedItems += 1
-                    current = current.copy(failedItems = failedItems)
+                    current = current.copy(failedItems = current.failedItems + 1)
+                    return abort(deps, indexingBase, current, "条目索引失败：${item.title}（${outcome.code.userMessage()}）")
                 }
 
                 is KnowledgeItemIndexer.Outcome.Retryable -> {
@@ -337,33 +364,18 @@ class KnowledgeIndexWorker(
             return Result.retry()
         }
 
-        // A generation is an all-items snapshot. Keep the old snapshot active if any item failed.
-        if (failedItems > 0) {
-            return abort(deps, indexingBase, current, "$failedItems 个条目索引失败，已保留上一代可用索引")
-        }
-
         // ---- 6. 提交代次（§8.3：单事务切换，旧代次此时才删） ----
         return runCatching {
             current = current.copy(phase = KnowledgeIndexRunEntity.PHASE_COMMIT)
             deps.repository.upsertIndexRun(current)
-            if (targetItemId == null) {
-                deps.repository.commitGeneration(baseId, current.generation)
-                deps.repository.updateBase(
-                    indexingBase.copy(
-                        generation = current.generation,
-                        status = KnowledgeBaseEntity.STATUS_IDLE,
-                        updatedAt = System.currentTimeMillis(),
-                    )
-                )
-            } else {
-                deps.repository.commitItemGeneration(baseId, targetItemId, current.generation)
-            }
-            deps.repository.upsertIndexRun(
-                current.copy(currentItemId = null, finishedAt = System.currentTimeMillis())
+            deps.repository.finishIndex(
+                current.copy(currentItemId = null, finishedAt = System.currentTimeMillis()),
+                targetItemId, resolved.modelId, resolved.providerId, dimensions,
             )
             errorAttempts.remove(current.id)
             Result.success()
         }.getOrElse { error ->
+            if (error is CancellationException) throw error
             Logging.log(TAG, "提交代次失败：${error.message}")
             abort(deps, indexingBase, current, "提交索引失败：${error.message}")
         }
@@ -384,9 +396,7 @@ class KnowledgeIndexWorker(
      * （中间态刻意不写目标代次，见该类的注释）。不处理的话 UI 会永远显示「解析中」，
      * 直到下次启动才被 [KnowledgeIndexRecovery.markInterrupted] 兜住。这里直接复用同一段恢复逻辑。
      *
-     * 一律返回 [Result.failure]：§8.1 只允许 IO / 网络错误走 `retry()`，而那条路径在条目循环里
-     * 直接 `return Result.retry()`，不经过这里。走到这里的都是「重试也不会变好」的情况
-     * （无嵌入模型、探测失败、超过重试上限、提交失败、被取消）。
+     * 库与运行记录保存失败原因。WorkManager 继续执行排在这次运行之后的重建请求。
      */
     private suspend fun abort(
         deps: Deps,
@@ -414,14 +424,14 @@ class KnowledgeIndexWorker(
             )
         }.onFailure { Logging.log(TAG, "结束索引任务失败：${it.message}") }
         errorAttempts.remove(run.id)
-        return Result.failure()
+        // The run row carries the failure. Success at the scheduler level lets queued rebuilds run.
+        return Result.success()
     }
 
     /**
      * 被取消（`isStopped`）：清掉本代次半成品后正常结束。
      *
-     * WorkManager 取消的任务再 `retry()` 会立刻被再次取消，白跑一轮清理；
-     * 这里用 `Result.failure()` 让任务正常结束，用户重新点「建立索引」时再入队即可。
+     * WorkManager 终止协程时由下一次索引或启动恢复接管清理。
      */
     private suspend fun cancelled(
         deps: Deps,
@@ -489,6 +499,7 @@ internal class KnowledgeItemIndexer(
     private val localPdfOcr: LocalPdfOcr = LocalPdfOcr(),
     private val chunker: KnowledgeChunker,
     private val embedder: KnowledgeEmbedder,
+    private val mediaEmbedder: KnowledgeMediaEmbedder? = null,
 ) {
 
     /** 单条目的处理结果。 */
@@ -517,7 +528,21 @@ internal class KnowledgeItemIndexer(
     ): Outcome {
         // ---- 解析：读正文（§5.3 第一步） ----
         markInProgress(item, KnowledgeItemEntity.STATUS_PARSING)
-        val text = when (val read = readItemText(item)) {
+        val imageMime = knowledgeImageMime(item.title).takeIf { item.type == KnowledgeItemEntity.TYPE_FILE }
+        val google = (resolved.providerSetting as? me.rerere.ai.provider.ProviderSetting.Google)
+            ?.takeIf { resolved.supportsMedia() && mediaEmbedder != null }
+        val mime = imageMime ?: "application/pdf".takeIf {
+            item.type == KnowledgeItemEntity.TYPE_FILE && extensionOf(item.title) == "pdf"
+        }
+        if (google != null && mime != null) {
+            return indexMedia(base, item, generation, resolved, google, mime, expectedDimensions)
+        }
+        val read = if (imageMime != null) {
+            TextRead.Failure(KnowledgeErrorCode.UNSUPPORTED_FORMAT, "图片索引需要 Gemini Developer API 的 gemini-embedding-2")
+        } else {
+            readItemText(item)
+        }
+        val text = when (read) {
             is TextRead.Ok -> read.text
             is TextRead.Failure -> {
                 markFailed(item, read.code, read.message)
@@ -589,11 +614,9 @@ internal class KnowledgeItemIndexer(
                 ?: draft.text
         }
         val embedded = try {
-            embedder.embed(
-                resolved = resolved,
-                inputs = inputs,
-                expectedDimensions = expectedDimensions,
-            )
+            embedder.embed(resolved, inputs, expectedDimensions)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: KnowledgeEmbeddingException) {
             // 维度不一致是库级问题，重试同一条也不会变好 → 条目级失败。
             // 已经写入本代次的分块没有向量，会变成孤儿：这里清掉，失败条目的 chunk_count 归零。
@@ -636,6 +659,79 @@ internal class KnowledgeItemIndexer(
             )
         )
         return Outcome.Completed
+    }
+
+    private suspend fun indexMedia(
+        base: KnowledgeBaseEntity,
+        item: KnowledgeItemEntity,
+        generation: Int,
+        resolved: ResolvedEmbeddingModel,
+        provider: me.rerere.ai.provider.ProviderSetting.Google,
+        mime: String,
+        expectedDimensions: Int,
+    ): Outcome {
+        markInProgress(item, KnowledgeItemEntity.STATUS_CHUNKING)
+        repository.deleteChunksByItemAndGeneration(item.id, generation)
+        markInProgress(item, KnowledgeItemEntity.STATUS_EMBEDDING)
+        var ordinal = 0
+        suspend fun stage(text: String, heading: String?, vector: KnowledgeEmbedder.Embedded) {
+            val now = System.currentTimeMillis()
+            val chunk = KnowledgeChunkEntity(
+                id = Uuid.random().toString(), itemId = item.id, baseId = item.baseId,
+                ordinal = ordinal, text = text, tokenEstimate = KnowledgeTokenizer.estimateTokens(text),
+                startOffset = 0, endOffset = 0, heading = heading,
+                contentHash = sha256(text), generation = generation, createdAt = now,
+            )
+            repository.insertChunks(listOf(chunk))
+            repository.insertEmbeddings(listOf(KnowledgeEmbeddingEntity(
+                chunkId = chunk.id, modelId = resolved.modelId, dimensions = vector.dimensions,
+                vectorQ = vector.vectorQ, scale = vector.scale, contentHash = chunk.contentHash, updatedAt = now,
+            )))
+            ordinal++
+        }
+        return try {
+            val file = repository.resolve(requireNotNull(item.relativePath) { "媒体文件路径缺失" })
+            checkNotNull(mediaEmbedder).embed(file, mime, provider) { location, vector ->
+                if (expectedDimensions > 0 && vector.size != expectedDimensions) throw KnowledgeEmbeddingException(
+                    KnowledgeErrorCode.EMBEDDING_DIMENSION_MISMATCH, "媒体分片向量的维度与知识库不一致",
+                )
+                val packed = quantizeEmbedding(vector) ?: throw KnowledgeEmbeddingException(
+                    KnowledgeErrorCode.EMBEDDING_FAILED, "媒体分片向量无效",
+                )
+                stage(listOfNotNull(item.title, location).joinToString(" · "), location,
+                    KnowledgeEmbedder.Embedded(0, packed.first, packed.second, packed.third))
+            }
+            check(ordinal > 0) { "没有可索引的媒体分片" }
+            if (mime == "application/pdf") {
+                val parsed = parser.parse(file, item.title)
+                if (parsed is KnowledgeParseResult.Success) {
+                    val drafts = chunker.chunk(parsed.text, base.chunkSize, base.chunkOverlap, base.chunkStrategy, base.chunkSeparator)
+                    val inputs = drafts.map { draft -> listOfNotNull(draft.heading, draft.text).joinToString("\n") }
+                    val vectors = embedder.embed(resolved, inputs, expectedDimensions)
+                    for (vector in vectors) {
+                        val draft = drafts[vector.chunkIndex]
+                        stage(draft.text, draft.heading, vector)
+                    }
+                }
+            }
+            repository.updateItem(item.copy(
+                status = KnowledgeItemEntity.STATUS_COMPLETED, errorCode = null, errorMessage = null,
+                chunkCount = ordinal, indexedGeneration = generation,
+            ))
+            Outcome.Completed
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            repository.deleteChunksByItemAndGeneration(item.id, generation)
+            if (error.isNetworkLike()) {
+                restoreForRetry(item)
+                Outcome.Retryable(error.message.orEmpty())
+            } else {
+                val code = (error as? KnowledgeEmbeddingException)?.code ?: KnowledgeErrorCode.EMBEDDING_FAILED
+                markFailed(item, code, error.message.orEmpty())
+                Outcome.Failed(code)
+            }
+        }
     }
 
     /**
@@ -756,8 +852,14 @@ internal class KnowledgeItemIndexer(
             else -> TextRead.Failure(KnowledgeErrorCode.DIRECTORY_NOT_MIGRATED, "目录条目不参与索引")
         }
 
-    /** 网络类错误的启发式判定：`IOException` 之外，Ktor / OkHttp 会抛带这些名字的异常。 */
-    private fun Throwable.isNetworkLike(): Boolean {
+    private fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+}
+
+/** 网络类错误的启发式判定：`IOException` 之外，Ktor / OkHttp 会抛带这些名字的异常。 */
+internal fun Throwable.isNetworkLike(): Boolean {
         var current: Throwable? = this
         var depth = 0
         while (current != null && depth < 8) {
@@ -772,10 +874,4 @@ internal class KnowledgeItemIndexer(
             depth += 1
         }
         return false
-    }
-
-    private fun sha256(text: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(text.toByteArray())
-            .joinToString("") { "%02x".format(it) }
 }

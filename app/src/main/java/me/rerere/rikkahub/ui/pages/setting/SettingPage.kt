@@ -73,8 +73,8 @@ import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Megaphone01
-import me.rerere.hugeicons.stroke.Moon02
 import me.rerere.hugeicons.stroke.Package01
+import me.rerere.hugeicons.stroke.PaintBoard
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Search01
@@ -82,8 +82,6 @@ import me.rerere.hugeicons.stroke.SearchRemove
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Share04
-import me.rerere.hugeicons.stroke.SmartPhone01
-import me.rerere.hugeicons.stroke.Sun01
 import me.rerere.hugeicons.stroke.UserCircle
 import me.rerere.hugeicons.stroke.WavingHand01
 import me.rerere.hugeicons.stroke.Zap
@@ -96,9 +94,6 @@ import me.rerere.rikkahub.data.sync.importer.LocalImportScanner
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.ui.CardGroupScope
-import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
-import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.StudioHeading
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.pages.chat.UserSettingsDialog
@@ -107,8 +102,7 @@ import me.rerere.rikkahub.ui.components.ui.permission.NotificationPermissionCard
 import me.rerere.rikkahub.ui.components.ui.permission.rememberLocalNetworkPermissionState
 import me.rerere.rikkahub.ui.components.ui.permission.rememberNotificationPermissionState
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.hooks.rememberColorMode
-import me.rerere.rikkahub.ui.theme.ColorMode
+import me.rerere.rikkahub.ui.theme.presets.LUZZY_THEME_ID
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -237,6 +231,15 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         ),
         SettingEntry(
             group = SettingGroup.GENERAL,
+            icon = HugeIcons.PaintBoard,
+            title = stringResource(R.string.setting_page_theme_setting),
+            description = settings.customThemes.firstOrNull {
+                it.id == settings.themeId && it.id.isNotBlank() && it.id != LUZZY_THEME_ID
+            }?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.setting_page_theme_setting_desc),
+            onClick = { navController.navigate(Screen.SettingTheme) },
+        ),
+        SettingEntry(
+            group = SettingGroup.GENERAL,
             icon = HugeIcons.LookTop,
             title = stringResource(R.string.setting_page_assistant),
             description = stringResource(R.string.setting_page_assistant_desc),
@@ -304,13 +307,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         ),
         SettingEntry(
             group = SettingGroup.MODEL,
-            icon = HugeIcons.Folder01,
-            title = stringResource(R.string.local_models_setting_title),
-            description = stringResource(R.string.local_models_setting_desc),
-            onClick = { navController.navigate(Screen.SettingLocalModels) },
-        ),
-        SettingEntry(
-            group = SettingGroup.MODEL,
             icon = HugeIcons.Book02,
             title = stringResource(R.string.luzzy_memory_title),
             description = stringResource(R.string.luzzy_memory_desc),
@@ -336,13 +332,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             title = stringResource(R.string.setting_page_tts_service),
             description = stringResource(R.string.setting_page_tts_service_desc),
             onClick = { navController.navigate(Screen.SettingSpeech) },
-        ),
-        SettingEntry(
-            group = SettingGroup.MODEL,
-            icon = HugeIcons.Image02,
-            title = stringResource(R.string.setting_page_media),
-            description = stringResource(R.string.setting_page_media_desc),
-            onClick = { navController.navigate(Screen.SettingMedia) },
         ),
         SettingEntry(
             group = SettingGroup.MODEL,
@@ -555,15 +544,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                         supportingContent = { Text(stringResource(R.string.luzzy_user_settings_entry_desc)) },
                                         headlineContent = { Text(userName) },
                                     )
-                                    ColorModeItem(
-                                        onChanged = {
-                                            navController.navigate(Screen.Setting) {
-                                                popUpTo(Screen.Setting) {
-                                                    inclusive = true
-                                                }
-                                            }
-                                        },
-                                    )
                                 }
 
                                 SettingGroup.ABOUT -> {
@@ -674,45 +654,6 @@ private fun SettingsSearchEmpty(modifier: Modifier = Modifier) {
             text = stringResource(R.string.setting_page_search_settings_empty),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-private fun ColorMode.icon(): ImageVector = when (this) {
-    ColorMode.SYSTEM -> HugeIcons.SmartPhone01
-    ColorMode.LIGHT -> HugeIcons.Sun01
-    ColorMode.DARK -> HugeIcons.Moon02
-}
-
-// 外观模式：整页只有这一行带分段按钮，单独拆出来。
-// CardGroup 的内容 lambda 是普通 DSL，不能调 composable，所以状态放在 formItem 的内容里。
-private fun CardGroupScope.ColorModeItem(onChanged: () -> Unit) = formItem {
-    var colorMode by rememberColorMode()
-    val containerColor = MaterialTheme.colorScheme.primaryContainer
-    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        CardGroupIcon(colorMode.icon(), containerColor = containerColor, contentColor = contentColor)
-        Text(stringResource(R.string.setting_page_color_mode))
-    }
-    ConnectedChoiceButtons(
-        options = ColorMode.entries,
-        selected = colorMode,
-        onSelect = {
-            colorMode = it
-            onChanged()
-        },
-    ) { mode, selected ->
-        ConnectedChoiceLabel(
-            text = when (mode) {
-                ColorMode.SYSTEM -> stringResource(R.string.setting_page_color_mode_system)
-                ColorMode.LIGHT -> stringResource(R.string.setting_page_color_mode_light)
-                ColorMode.DARK -> stringResource(R.string.setting_page_color_mode_dark)
-            },
-            selected = selected,
-            icon = mode.icon(),
         )
     }
 }

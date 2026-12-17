@@ -7,14 +7,13 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,10 +21,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -42,16 +42,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,11 +70,15 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -100,14 +103,16 @@ import me.rerere.rikkahub.data.db.dao.NoteSummary
 import me.rerere.rikkahub.data.db.entity.NoteAttachmentEntity
 import me.rerere.rikkahub.data.db.entity.NoteEntity
 import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
+import me.rerere.rikkahub.data.notes.NoteMarkdownParser
 import me.rerere.rikkahub.data.notes.NoteOutlineHeading
 import me.rerere.rikkahub.data.notes.NoteRevision
 import me.rerere.rikkahub.data.notes.NoteRevisionSummary
-import me.rerere.rikkahub.data.notes.NoteMarkdownParser
 import me.rerere.rikkahub.data.notes.buildNotePreviewSections
 import me.rerere.rikkahub.data.notes.decodeWikiPreviewDestination
 import me.rerere.rikkahub.data.notes.extractNoteOutline
 import me.rerere.rikkahub.data.repository.NoteRepository
+import me.rerere.rikkahub.ui.components.ui.ItemAction
+import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.knowledge.MarkdownEditHistory
 import me.rerere.rikkahub.ui.pages.knowledge.MarkdownToolbar
@@ -115,11 +120,8 @@ import me.rerere.rikkahub.ui.pages.knowledge.applyMarkdownAction
 import me.rerere.rikkahub.ui.pages.knowledge.applyMarkdownHeadingLevel
 import me.rerere.rikkahub.ui.pages.knowledge.markdownHeadingLevelAt
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
-import me.rerere.rikkahub.ui.components.ui.ItemAction
-import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.compose.koinInject
-import java.util.Locale
 
 private data class NoteEditorSnapshot(
     val title: String,
@@ -152,7 +154,7 @@ fun NoteEditorPage(
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val focusRequester = remember { FocusRequester() }
     val bodyState = remember(noteId) { TextFieldState() }
     val history = remember(noteId) { MarkdownEditHistory() }
@@ -582,12 +584,15 @@ fun NoteEditorPage(
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            TopAppBar(
                 title = {
                     Text(
                         stringResource(
                             if (currentNoteId == null) R.string.note_new else R.string.note_edit
-                        )
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
                     )
                 },
                 navigationIcon = {
@@ -633,7 +638,9 @@ fun NoteEditorPage(
                             ),
                         )
                     )
-                    TextButton(
+                    Button(
+                        modifier = Modifier.padding(end = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
                         enabled = loaded && !saving && (dirty || currentNoteId == null),
                         onClick = { save() },
                     ) {
@@ -655,63 +662,89 @@ fun NoteEditorPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text(stringResource(R.string.note_title_label)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = tagInput,
-                    onValueChange = { tagInput = it },
-                    label = { Text(stringResource(R.string.note_tags_label)) },
-                    placeholder = { Text(stringResource(R.string.note_tags_placeholder)) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Surface(
-                    onClick = { showFolderPicker = true },
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.padding(top = 8.dp),
-                ) {
+            val colors = MaterialTheme.colorScheme
+            val titleLabel = stringResource(R.string.note_title_label)
+            val tagsLabel = stringResource(R.string.note_tags_label)
+            Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
+                if (previewMode) {
+                    Text(
+                        title.ifBlank { stringResource(R.string.note_untitled) },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(vertical = 12.dp),
+                    )
+                } else {
+                    BasicTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = titleLabel },
+                        cursorBrush = SolidColor(colors.primary),
+                        textStyle = MaterialTheme.typography.headlineSmall.copy(
+                            color = colors.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        decorationBox = { input ->
+                            Box(Modifier.heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
+                                if (title.isEmpty()) {
+                                    Text(titleLabel, style = MaterialTheme.typography.headlineSmall,
+                                        color = colors.onSurfaceVariant)
+                                }
+                                input()
+                            }
+                        },
+                    )
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(
-                            imageVector = HugeIcons.FolderOpen,
-                            contentDescription = stringResource(R.string.note_folder_choose),
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = folderName ?: stringResource(R.string.note_uncategorized),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Surface(
+                            onClick = { showFolderPicker = true },
+                            shape = MaterialTheme.shapes.medium,
+                            color = colors.primaryContainer,
+                            modifier = Modifier.weight(0.42f, fill = false),
+                        ) {
+                            Row(
+                                Modifier.heightIn(min = 44.dp).padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(HugeIcons.FolderOpen, stringResource(R.string.note_folder_choose), Modifier.size(16.dp))
+                                Text(folderName ?: stringResource(R.string.note_uncategorized),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        BasicTextField(
+                            value = tagInput,
+                            onValueChange = { tagInput = it },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.58f).semantics { contentDescription = tagsLabel },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.tertiary),
+                            cursorBrush = SolidColor(colors.primary),
+                            decorationBox = { input ->
+                                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                    if (tagInput.isEmpty()) {
+                                        Text(stringResource(R.string.note_tags_placeholder),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                            color = colors.onSurfaceVariant)
+                                    }
+                                    input()
+                                }
+                            },
                         )
                     }
                 }
+                HorizontalDivider(color = colors.outlineVariant)
             }
-            Text(
-                text = stringResource(R.string.note_tags_hint),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-            )
 
             if (previewMode) {
                 if (body.isBlank()) {
@@ -732,9 +765,7 @@ fun NoteEditorPage(
                         sections = previewSections,
                         listState = previewListState,
                         onLinkClick = { url -> handlePreviewLink(url) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
+                        modifier = Modifier.widthIn(max = 800.dp).weight(1f).fillMaxWidth(),
                     )
                 }
             } else {
@@ -743,7 +774,7 @@ fun NoteEditorPage(
                     focusRequester = focusRequester,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .widthIn(max = 800.dp),
                 )
                 if (wikiContext != null) {
                     NoteWikiSuggestionStrip(
@@ -1521,9 +1552,7 @@ private fun NoteMarkdownEditArea(
 ) {
     Box(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.large)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
-            .padding(12.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         if (state.text.isEmpty()) {
             Text(
@@ -1537,9 +1566,8 @@ private fun NoteMarkdownEditArea(
             modifier = Modifier
                 .fillMaxSize()
                 .focusRequester(focusRequester),
-            textStyle = MaterialTheme.typography.bodyMedium.copy(
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
                 color = MaterialTheme.colorScheme.onSurface,
-                fontFamily = JetbrainsMono,
             ),
             lineLimits = TextFieldLineLimits.MultiLine(),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

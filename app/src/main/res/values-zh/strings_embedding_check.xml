@@ -18,8 +18,8 @@
   <string name="embed_check_recall_query">查询</string>
   <string name="embed_check_recall_placeholder">输入查询，给这个记忆库的文件打分</string>
   <string name="embed_check_recall_action">测试</string>
-  <string name="embed_check_recall_hint">用设备端嵌入模型给这里的记忆文件打分，列出余弦相似度最高的 5 条，不会写入记忆。</string>
-  <string name="embed_check_recall_no_model">没有已安装的嵌入模型，请先在「设置 → 设备端模型」里安装 Qwen3 Embedding 0.6B。</string>
+  <string name="embed_check_recall_hint">使用已配置的嵌入模型为记忆文件打分，列出余弦相似度最高的 5 条。测试不会更新记忆缓存。</string>
+  <string name="embed_check_recall_no_model">请在供应商设置中配置嵌入模型后再测试。</string>
   <string name="embed_check_recall_no_files">这个记忆库还没有可打分的记忆文件。</string>
   <string name="embed_check_recall_failed">召回测试失败：%1$s</string>
   <string name="embed_check_recall_score">相似度 %1$s</string>

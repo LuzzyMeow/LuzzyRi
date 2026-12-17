@@ -5,6 +5,7 @@ import me.rerere.ai.provider.ToolChoiceMode
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.ALL_LOCAL_TOOL_OPTIONS
 import me.rerere.rikkahub.data.ai.tools.local.CRAFT_TOOL_OPTIONS
+import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
 import kotlin.uuid.Uuid
 
 object DefaultAssistant {
@@ -66,7 +67,7 @@ object DefaultAssistant {
         enableWebSearch = true,
         toolCallStrategy = ToolChoiceMode.AUTO,
         localTools = ALL_LOCAL_TOOL_OPTIONS + CRAFT_TOOL_OPTIONS +
-            LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase,
+            LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase + FIXED_SYSTEM_TOOLS,
         modeInjectionIds = emptySet(),
         lorebookIds = emptySet(),
         useGradientBackground = false,
@@ -90,7 +91,7 @@ object DefaultAssistant {
         }
         val newSkills = builtinSkillNames - assistant.builtInSkillsSeen
         val fixedTools = if (assistant.id == id) {
-            listOf(LocalToolOption.BilibiliVideo, LocalToolOption.KnowledgeBase)
+            listOf(LocalToolOption.BilibiliVideo, LocalToolOption.KnowledgeBase, LocalToolOption.TimeInfo) + FIXED_SYSTEM_TOOLS
         } else {
             emptyList()
         }
@@ -108,13 +109,8 @@ object DefaultAssistant {
             enableWebSearch = true,
             timeReminderIntervalMinutes = 1,
             toolCallStrategy = ToolChoiceMode.AUTO,
-            localTools = if (phoneUseSupported) {
-                (ALL_LOCAL_TOOL_OPTIONS + CRAFT_TOOL_OPTIONS + assistant.localTools + fixedTools).distinct()
-            } else {
-                (ALL_LOCAL_TOOL_OPTIONS + CRAFT_TOOL_OPTIONS + assistant.localTools + fixedTools)
-                    .filterNot { it == LocalToolOption.PhoneUse }
-                    .distinct()
-            },
+            localTools = (assistant.localTools + fixedTools).distinct()
+                .filter { phoneUseSupported || it != LocalToolOption.PhoneUse },
             modeInjectionIds = emptySet(),
             lorebookIds = emptySet(),
             workspaceId = Uuid.parse(workspaceId),

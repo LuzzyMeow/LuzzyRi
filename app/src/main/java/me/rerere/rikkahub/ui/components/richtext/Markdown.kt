@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -146,13 +145,11 @@ fun MarkdownBlock(
     enableBracketHighlight: Boolean = false,
 ) {
     val enableLatexRendering = LocalSettings.current.displaySetting.enableLatexRendering
-    val enableQuoteHighlight = LocalSettings.current.displaySetting.enableQuoteHighlight
     val bracketHighlightEnabled = enableBracketHighlight &&
         LocalSettings.current.displaySetting.enableBracketHighlight
     val customBracketColor = LocalSettings.current.displaySetting.bracketHighlightColor
     val fontSize = LocalTextStyle.current.merge(style).fontSize
     val density = LocalDensity.current
-    val quoteColor = MaterialTheme.colorScheme.tertiary
     val chatBackgroundColor = LocalChatBackgroundColor.current ?: MaterialTheme.colorScheme.background
     val bracketHighlightColor = remember(chatBackgroundColor, customBracketColor) {
         resolveBracketHighlightColor(customBracketColor?.let { Color(it) })
@@ -165,7 +162,7 @@ fun MarkdownBlock(
         }
     }
     val defaultTheme = MaterialMarkdownDefaults.theme(style)
-    val theme = remember(defaultTheme, fontSize, density, enableQuoteHighlight, quoteColor) {
+    val theme = remember(defaultTheme, fontSize, density) {
         defaultTheme.copy(
             inlineCode = defaultTheme.inlineCode.copy(
                 fontFamily = JetbrainsMono,
@@ -173,7 +170,6 @@ fun MarkdownBlock(
             ),
             // 段落间距跟随字号，调整字体大小时保持比例
             blockSpacing = if (fontSize.isSp) with(density) { fontSize.toDp() } else defaultTheme.blockSpacing,
-            quotedText = SpanStyle(color = quoteColor).takeIf { enableQuoteHighlight },
         )
     }
 

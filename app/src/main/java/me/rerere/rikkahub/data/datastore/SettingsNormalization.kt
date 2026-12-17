@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
@@ -23,6 +24,10 @@ internal fun Settings.normalized(phoneUseSupported: Boolean = PhoneUseManager.is
 // 补齐缺失的内置提供商/助手/TTS，内置提供商和推荐提供商的描述信息始终以代码里的为准
 internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseManager.isSupported): Settings {
     var providers = this.providers.ifEmpty { DEFAULT_PROVIDERS }.toMutableList()
+    val removedModelIds = providers.filter { it.isRetiredLocalProvider() }
+        .flatMap { it.models }.mapTo(HashSet()) { it.id }
+    providers.removeAll { it.isRetiredLocalProvider() }
+    val retiredModelIds = removedModelIds - providers.flatMap { it.models }.map { it.id }.toSet()
     providers.removeAll { provider ->
         provider.id in LEGACY_DEFAULT_PROVIDER_IDS &&
             provider.models.isEmpty() &&
@@ -35,7 +40,6 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
     }
     providers = providers.map { provider ->
         val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
-        val recommendedProvider = RECOMMENDED_PROVIDERS.find { it.id == provider.id }
         when {
             defaultProvider != null -> {
                 val normalized = provider.copyProvider(
@@ -50,14 +54,17 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
                 }
             }
 
-            // 描述不落盘，从推荐列表添加的提供商读盘后按 id 补回
-            recommendedProvider != null -> provider.copyProvider(
-                description = recommendedProvider.description,
-                shortDescription = recommendedProvider.shortDescription,
-            )
-
             else -> provider
         }
+    }.map { provider ->
+        val models = provider.models.map { model ->
+            if (model.providerOverwrite?.isRetiredLocalProvider() == true) {
+                model.copy(providerOverwrite = null)
+            } else {
+                model
+            }
+        }
+        provider.copyProvider(models = models)
     }.toMutableList()
     val assistants = this.assistants.filterNot {
         it.id in LEGACY_DEFAULT_ASSISTANT_IDS && !it.isBuiltIn
@@ -129,6 +136,11 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         } else {
             assistant
         }
+    }.map { assistant ->
+        assistant.copy(
+            chatModelId = assistant.chatModelId?.takeUnless { it in retiredModelIds },
+            memoryEmbeddingModelId = assistant.memoryEmbeddingModelId?.takeUnless { it in retiredModelIds },
+        )
     }.sortedByDescending { it.isBuiltIn }
     val replaceLegacyBingDefault = this.searchServices.size == 1 &&
         this.searchServices.single() is SearchServiceOptions.BingLocalOptions
@@ -148,6 +160,15 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
     return copy(
         displaySetting = normalizedDisplaySetting,
         providers = providers,
+        chatModelId = if (chatModelId in retiredModelIds) {
+            copy(providers = providers).firstAvailableChatModel?.id ?: chatModelId
+        } else {
+            chatModelId
+        },
+        fastModelId = fastModelId?.takeUnless { it in retiredModelIds },
+        memoryModelId = memoryModelId?.takeUnless { it in retiredModelIds },
+        translateModeId = translateModeId?.takeUnless { it in retiredModelIds },
+        ocrModelId = ocrModelId?.takeUnless { it in retiredModelIds },
         assistants = normalizedAssistants,
         ttsProviders = ttsProviders,
         modeInjections = modeInjections,
@@ -157,6 +178,10 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
 }
 
 // 旧设置没有引导标记；填过任一项用户信息就视为已完成，升级后不再重复弹出
+private fun ProviderSetting.isRetiredLocalProvider(): Boolean =
+    id == LEGACY_LOCAL_MODEL_PROVIDER_ID ||
+        (this is ProviderSetting.OpenAI && backend == ProviderBackend.LOCAL_LLAMA_CPP)
+
 private fun DisplaySetting.migratedFirstSetupFlag(): DisplaySetting {
     if (userSetupShown || !hasUserProfile()) return this
     return copy(userSetupShown = true)

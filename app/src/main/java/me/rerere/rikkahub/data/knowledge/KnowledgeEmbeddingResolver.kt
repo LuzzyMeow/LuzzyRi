@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.knowledge
 
+import kotlinx.coroutines.CancellationException
 import me.rerere.ai.provider.EmbeddingGenerationParams
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
@@ -9,15 +10,36 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
+/** An OpenAI-compatible configuration supplies the text embedding endpoint unless explicitly unsupported. */
+internal fun supportsKnowledgeEmbeddings(provider: ProviderSetting): Boolean {
+    if (provider is ProviderSetting.Google) {
+        return provider.enabled && !provider.vertexAI && provider.apiKey.isNotBlank() &&
+            provider.baseUrl.trimEnd('/') == "https://generativelanguage.googleapis.com/v1beta"
+    }
+    if (provider !is ProviderSetting.OpenAI || !provider.enabled) return false
+    if (provider.backend != ProviderBackend.REMOTE) return false
+    return when (provider.baseUrl.toHttpUrlOrNull()?.host) {
+        null, "api2.ssll.asia", "api.deepseek.com" -> false
+        else -> true
+    }
+}
+
+internal fun supportsKnowledgeModel(provider: ProviderSetting, model: Model): Boolean =
+    model.type == ModelType.EMBEDDING && (provider !is ProviderSetting.Google ||
+        model.modelId.removePrefix("models/") in setOf("gemini-embedding-001", "gemini-embedding-2"))
 
 /**
  * 一个已解析出来的嵌入模型：提供商配置 + 模型本身。
  *
- * 只接受 [ProviderSetting.OpenAI]，因为只有 OpenAI 协议（含本地 llama.cpp 后端）实现了
- * `generateEmbedding`，见 `ai/provider/providers/{openai,local}`。
+ * OpenAI 兼容请求通过 ProviderManager，Gemini Developer API 由知识库独立接入。
  */
 data class ResolvedEmbeddingModel(
-    val providerSetting: ProviderSetting.OpenAI,
+    val providerSetting: ProviderSetting,
     val model: Model,
 ) {
     /** 落 `knowledge_base.embedding_model_id` / `knowledge_embedding.model_id` 的值。 */
@@ -32,7 +54,10 @@ data class ResolvedEmbeddingModel(
      * 本地嵌入受 `n_ctx`（默认 2048 tokens）硬限制，索引前要按
      * [LocalEmbeddingTokenLimit] 做 token 级收敛；远程模型没有这个限制，不做额外切分。
      */
-    fun isLocalLlamaCpp(): Boolean = providerSetting.backend == ProviderBackend.LOCAL_LLAMA_CPP
+    fun isLocalLlamaCpp(): Boolean = (providerSetting as? ProviderSetting.OpenAI)?.backend == ProviderBackend.LOCAL_LLAMA_CPP
+
+    fun supportsMedia(): Boolean = providerSetting is ProviderSetting.Google &&
+        model.modelId.removePrefix("models/") == "gemini-embedding-2"
 }
 
 /**
@@ -48,7 +73,7 @@ data class ResolvedEmbeddingModel(
  * 的单测不必构造需要 Android `Context` 的 `ProviderManager` 与 `SettingsStore`。
  */
 interface KnowledgeEmbeddingGateway {
-    /** 先按库上已配置的模型找回，找不到再自动预选；返回 null 表示当前没有可用嵌入模型。 */
+    /** 已绑定的库必须命中绑定。未绑定的库才进行自动预选。 */
     suspend fun resolveForBase(base: KnowledgeBaseEntity): ResolvedEmbeddingModel?
 
     /** 一次请求拿回 [inputs] 对应的向量；不切批、不校验。 */
@@ -61,74 +86,63 @@ interface KnowledgeEmbeddingGateway {
 class KnowledgeEmbeddingResolver(
     private val providerManager: ProviderManager,
     private val settingsStore: SettingsStore,
-) : KnowledgeEmbeddingRequester, KnowledgeEmbeddingGateway {
+) : KnowledgeEmbeddingRequester, KnowledgeEmbeddingGateway, KoinComponent {
+    private val client: OkHttpClient by inject()
+    internal val gemini by lazy { KnowledgeGeminiApi(client) }
     companion object {
         private const val TAG = "KnowledgeEmbeddingResolver"
-
-        /**
-         * 优先用的本地嵌入模型，与 `MemoryFilePage.pickInstalledEmbeddingModel()`、
-         * `ProviderConnectionTester.LOCAL_EMBEDDING_MODEL_ID` 保持同一个偏好。
-         */
-        const val PREFERRED_LOCAL_MODEL_ID = "qwen3-embedding-0.6b-gguf"
 
         /** 探测维度用的固定输入（§6.2 第 2 步）。 */
         const val PROBE_INPUT = "test"
     }
 
     /**
-     * 先按库上已配置的 `embedding_model_id` 找回那个模型；找不到（模型被删 / 未配置）再自动预选。
-     *
-     * 返回 null 表示当前没有任何可用的嵌入模型，调用方应把库标成「仅可保存资料」（§6.2 第 3 步）。
+     * 按保存的供应商与模型 UUID 解析绑定。旧数据没有供应商 UUID 时要求模型 UUID 唯一。
      */
     override suspend fun resolveForBase(base: KnowledgeBaseEntity): ResolvedEmbeddingModel? {
         val providers = settingsStore.awaitLoaded().providers
         val configuredId = base.embeddingModelId
-        if (configuredId != null) {
-            val configured = providers.asSequence()
-                .filterIsInstance<ProviderSetting.OpenAI>()
-                .filter { it.enabled }
-                .mapNotNull { provider ->
-                    provider.models
-                        .firstOrNull { it.id.toString() == configuredId && it.type == ModelType.EMBEDDING }
-                        ?.let { ResolvedEmbeddingModel(provider, it) }
-                }
-                .firstOrNull()
-            if (configured != null) return configured
-        }
+        if (configuredId != null) return findEmbeddingModel(providers, configuredId, base.embeddingProviderId)
+        if (base.embeddingProviderId != null || base.dimensions > 0) return null
         return pickEmbeddingModel(providers)
     }
 
+    suspend fun findEmbeddingModel(modelId: String, providerId: String? = null): ResolvedEmbeddingModel? =
+        findEmbeddingModel(settingsStore.awaitLoaded().providers, modelId, providerId)
+
+    private fun findEmbeddingModel(
+        providers: List<ProviderSetting>, modelId: String, providerId: String?,
+    ): ResolvedEmbeddingModel? = providers.asSequence()
+        .filter { supportsKnowledgeEmbeddings(it) && (providerId == null || it.id.toString() == providerId) }
+        .flatMap { provider -> provider.models.asSequence().map { ResolvedEmbeddingModel(provider, it) } }
+        .filter { it.modelId == modelId && supportsKnowledgeModel(it.providerSetting, it.model) }
+        .singleOrNull()
+
     /**
-     * 从 `settings.providers` 里取第一个 enabled 且 `type == ModelType.EMBEDDING` 的模型；
-     * 优先匹配本地 [PREFERRED_LOCAL_MODEL_ID]。
-     *
-     * 模型遍历以 `ProviderSetting` 的实际字段为准（`enabled` / `models`），不做其它猜测。
+     * 自动预选只用文本嵌入。向 Gemini 发送原始文件需要用户显式选择对应模型。
      */
     suspend fun pickEmbeddingModel(): ResolvedEmbeddingModel? =
         pickEmbeddingModel(settingsStore.awaitLoaded().providers)
 
     private fun pickEmbeddingModel(providers: List<ProviderSetting>): ResolvedEmbeddingModel? {
-        val perProvider = providers.asSequence()
+        return providers.asSequence()
             .filterIsInstance<ProviderSetting.OpenAI>()
-            .filter { it.enabled }
+            .filter(::supportsKnowledgeEmbeddings)
             .mapNotNull { provider ->
-                val embeddingModels = provider.models.filter { it.type == ModelType.EMBEDDING }
-                if (embeddingModels.isEmpty()) return@mapNotNull null
-                val preferred = embeddingModels.firstOrNull { it.modelId == PREFERRED_LOCAL_MODEL_ID }
-                ResolvedEmbeddingModel(provider, preferred ?: embeddingModels.first())
+                provider.models.firstOrNull { it.type == ModelType.EMBEDDING }
+                    ?.let { ResolvedEmbeddingModel(provider, it) }
             }
-            .toList()
-        // 本地 Qwen3 Embedding 排在任何远程模型前面（§6.2 第 1 步的「优先匹配」）。
-        return perProvider.firstOrNull { it.model.modelId == PREFERRED_LOCAL_MODEL_ID }
-            ?: perProvider.firstOrNull()
+            .firstOrNull()
     }
 
     /**
      * 用 [PROBE_INPUT] 探测维度（§6.2 第 2 步）。失败返回 null，不抛异常。
      */
     suspend fun probeDimensions(resolved: ResolvedEmbeddingModel): Int? = runCatching {
-        requestEmbeddings(resolved, listOf(PROBE_INPUT)).firstOrNull()?.size?.takeIf { it > 0 }
+        requestEmbeddings(resolved, listOf(PROBE_INPUT)).singleOrNull()
+            ?.takeIf { it.isNotEmpty() && it.all(Float::isFinite) }?.size
     }.onFailure {
+        if (it is CancellationException || it.isNetworkLike()) throw it
         Logging.log(TAG, "探测嵌入维度失败：${it.message}")
     }.getOrNull()
 
@@ -142,6 +156,9 @@ class KnowledgeEmbeddingResolver(
         inputs: List<String>,
     ): List<List<Float>> {
         if (inputs.isEmpty()) return emptyList()
+        if (resolved.providerSetting is ProviderSetting.Google) {
+            return gemini.embedText(resolved.providerSetting, resolved.model.modelId, inputs)
+        }
         val provider = providerManager.getProviderByType(resolved.providerSetting)
         return provider.generateEmbedding(
             providerSetting = resolved.providerSetting,

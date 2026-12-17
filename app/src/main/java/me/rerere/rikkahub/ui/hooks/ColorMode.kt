@@ -32,11 +32,6 @@ fun rememberCurrentColorMode(): ColorMode {
     return colorModeValue.toColorMode()
 }
 
-@Composable
-fun rememberAmoledDarkMode(): MutableState<Boolean> {
-    return rememberSharedPreferenceBoolean("amoledDark", false)
-}
-
 private fun String?.toColorMode(): ColorMode {
     return ColorMode.entries.firstOrNull { it.name == this } ?: ColorMode.SYSTEM
 }

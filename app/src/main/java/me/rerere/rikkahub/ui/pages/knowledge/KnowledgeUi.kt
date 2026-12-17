@@ -9,6 +9,7 @@ import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
 import me.rerere.rikkahub.data.knowledge.KnowledgeFileKind
 import me.rerere.rikkahub.data.knowledge.isIndexable
 import me.rerere.rikkahub.data.knowledge.kindOf
+import me.rerere.rikkahub.data.knowledge.knowledgeImageMime
 import java.util.Locale
 
 /**
@@ -197,13 +198,13 @@ enum class KnowledgeFileRejection {
 fun knowledgeFileRejection(fileName: String, sizeBytes: Long): KnowledgeFileRejection? = when {
     sizeBytes > KNOWLEDGE_MAX_SOURCE_FILE_BYTES -> KnowledgeFileRejection.TOO_LARGE
     kindOf(fileName) == KnowledgeFileKind.LEGACY_OFFICE -> KnowledgeFileRejection.LEGACY_OFFICE
-    !isIndexable(kindOf(fileName)) -> KnowledgeFileRejection.UNSUPPORTED
+    !isIndexable(kindOf(fileName)) && knowledgeImageMime(fileName) == null -> KnowledgeFileRejection.UNSUPPORTED
     else -> null
 }
 
 /** 文件选择器提示里列出的受支持扩展名（按字母序，便于阅读与断言）。 */
 fun knowledgeSupportedExtensionList(): List<String> =
-    me.rerere.rikkahub.data.knowledge.INDEXABLE_EXTENSIONS.sorted()
+    (me.rerere.rikkahub.data.knowledge.INDEXABLE_EXTENSIONS + listOf("jpg", "jpeg", "png")).sorted()
 
 /** 落盘用的安全文件名：去掉路径分隔符与 `..`，空名回退。 */
 fun safeKnowledgeFileName(name: String): String {

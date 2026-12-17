@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.knowledge
 import android.content.Context
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.work.WorkManager
 import kotlinx.coroutines.flow.first
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -13,6 +14,8 @@ import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeIndexRunEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
 import me.rerere.rikkahub.data.repository.KnowledgeRepository
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
 /**
  * 崩溃恢复（`docs/knowledge-base-design.md` §8.2）。
@@ -28,7 +31,8 @@ import me.rerere.rikkahub.data.repository.KnowledgeRepository
  * - [markInterrupted] 收 `AppDatabase`，走 `listByStatus` 一次按状态查，启动钩子用这个
  *   （`KnowledgeRepository` 与知识库 DAO 都没有注册进 DI，启动时手上只有 `AppDatabase`）。
  */
-object KnowledgeIndexRecovery {
+object KnowledgeIndexRecovery : KoinComponent {
+    private val context: Context by inject()
 
     private const val TAG = "KnowledgeIndexRecovery"
 
@@ -93,6 +97,9 @@ object KnowledgeIndexRecovery {
         var touched = 0
         bases.forEach { base ->
             runCatching {
+                val work = WorkManager.getInstance(context)
+                    .getWorkInfosForUniqueWorkFlow(KnowledgeIndexWorker.uniqueWorkName(base.id)).first()
+                if (work.any { !it.state.isFinished }) return@runCatching
                 touched += markInterruptedInBase(itemDao, base.id)
                 touched += markBaseInterrupted(baseDao, runDao, base)
             }.onFailure {
@@ -140,9 +147,9 @@ object KnowledgeIndexRecovery {
         runDao: KnowledgeIndexRunDao,
         base: KnowledgeBaseEntity,
     ): Int {
-        if (base.status != KnowledgeBaseEntity.STATUS_INDEXING) return 0
-        val now = System.currentTimeMillis()
         val openRuns = runDao.listByBase(base.id).filter { it.finishedAt == null }
+        if (base.status != KnowledgeBaseEntity.STATUS_INDEXING && openRuns.isEmpty()) return 0
+        val now = System.currentTimeMillis()
         if (openRuns.isNotEmpty()) {
             openRuns.forEach { run ->
                 runDao.upsert(

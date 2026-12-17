@@ -1,0 +1,12 @@
+<resources>
+    <string name="system_tool_group">System</string>
+    <string name="system_tool_group_desc">Role settings, appearance and image generation</string>
+    <string name="system_tool_assistant">Role management</string>
+    <string name="system_tool_assistant_desc">Read and update permitted role settings</string>
+    <string name="system_tool_theme">Theme builder</string>
+    <string name="system_tool_theme_desc">Create and manage custom theme packages</string>
+    <string name="system_tool_drawing">Drawing</string>
+    <string name="system_tool_drawing_desc">Generate downloadable images with the configured image model</string>
+    <string name="system_tool_bindings">Preset and tool management</string>
+    <string name="system_tool_bindings_desc">Manage this role’s presets, skills, MCP servers and lorebooks</string>
+</resources>

@@ -610,8 +610,6 @@
   <string name="setting_asr_page_add_provider">Добавить поставщика ASR</string>
   <string name="setting_asr_page_default_name">ASR</string>
   <string name="setting_asr_page_edit_provider">Изменить поставщика ASR</string>
-  <string name="setting_display_page_amoled_dark_mode_desc">Использовать чёрный фон в тёмной теме, подходит для AMOLED-экранов</string>
-  <string name="setting_display_page_amoled_dark_mode_title">AMOLED-тёмная тема</string>
   <string name="setting_display_page_auto_collapse_thinking_desc">Автоматически сворачивать блок мышления после его завершения</string>
   <string name="setting_display_page_auto_collapse_thinking_title">Автоматически сворачивать мысли</string>
   <string name="setting_display_page_auto_play_tts_desc">Автоматически воспроизводить TTS после завершения генерации ответа ассистента</string>
@@ -773,8 +771,6 @@
   <string name="setting_page_documentation_desc">Просмотрите инструкции по использованию приложения и справочную документацию</string>
   <string name="setting_page_donate">Поддержать</string>
   <string name="setting_page_donate_desc">Если вам нравится, поддержите автора</string>
-  <string name="setting_page_dynamic_color">Динамический цвет</string>
-  <string name="setting_page_dynamic_color_desc">Динамически создавать цвета темы приложения на основе обоев</string>
   <string name="setting_page_extensions">Расширения</string>
   <string name="setting_page_extensions_desc">Управление внедрением подсказок, навыками и другими возможностями</string>
   <string name="setting_page_general_settings">Общие настройки</string>
@@ -807,7 +803,7 @@
   <string name="setting_page_sponsor_alert_dismiss">Не сейчас</string>
   <string name="setting_page_sponsor_alert_title">Поддержать разработчика</string>
   <string name="setting_page_theme_setting">Тема</string>
-  <string name="setting_page_theme_setting_desc">Настроить цветовую схему приложения</string>
+  <string name="setting_page_theme_setting_desc">Тёплый серый · Светлая, тёмная или системная</string>
   <string name="setting_theme_page_preset_themes">Предустановленные темы</string>
   <string name="setting_theme_page_custom_themes">Пользовательские темы</string>
   <string name="setting_theme_page_add_theme">Создать</string>
@@ -820,7 +816,6 @@
   <string name="setting_theme_page_tertiary_color">Третичный цвет</string>
   <string name="setting_theme_page_preview">Предпросмотр</string>
   <string name="setting_theme_page_save">Сохранить</string>
-  <string name="setting_theme_page_dynamic_color_hint">Динамические цвета включены. Отключите их в разделе Настройки &gt; Тема, чтобы использовать пользовательские темы.</string>
   <string name="setting_page_tts_service">Служба преобразования текста в речь</string>
   <string name="setting_page_tts_service_desc">Настроить поставщиков службы преобразования текста в речь</string>
   <string name="setting_page_tts_settings">Настройки TTS</string>
@@ -1075,9 +1070,7 @@
   <string name="setting_display_page_custom_font_remove">Удалить пользовательский шрифт</string>
   <string name="setting_display_page_custom_font_title">Пользовательский шрифт</string>
   <string name="setting_page_preferences">Настройки</string>
-  <string name="setting_page_preferences_desc">Тема, уведомления, интерфейс и общие настройки</string>
-  <string name="setting_page_preferences_theme">Тема</string>
-  <string name="setting_page_preferences_theme_desc">Динамические цвета, тема, тёмный режим AMOLED</string>
+  <string name="setting_page_preferences_desc">Уведомления, интерфейс и общие настройки</string>
   <string name="setting_page_preferences_notification">Уведомления</string>
   <string name="setting_page_preferences_notification_desc">Оповещения об обновлениях, уведомления о генерации сообщений, фоновое плавающее окно</string>
   <string name="setting_page_preferences_general">Общие</string>
@@ -1584,8 +1577,6 @@
   <string name="translator_page_clear_history">Очистить</string>
   <string name="translator_page_clear_history_title">Очистить историю переводов</string>
   <string name="translator_page_clear_history_message">Все записи перевода будут удалены. Это действие нельзя отменить.</string>
-  <string name="setting_display_page_enable_quote_highlight_title">Подсветка цитируемого текста</string>
-  <string name="setting_display_page_enable_quote_highlight_desc">Окрашивать текст в кавычках в цвет темы, чтобы реплики персонажей выделялись</string>
   <string name="workspace_detail_copy_path">Скопировать путь</string>
   <string name="workspace_detail_path_copied">Путь скопирован</string>
   <string name="media_creation_page_selected_count">Выбрано: %1$d</string>

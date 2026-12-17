@@ -102,9 +102,11 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
 
 /** 发给模型的运行时通知，例如后台命令结束；展开后显示发给模型的原文 */
 @Composable
-fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice) {
-    val displayTitle = if (!isExpanded && notice.title == "RP增强") "RP分析" else notice.title
-    ChainOfThoughtStep(
+fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice, streaming: Boolean = false) {
+    var expanded by remember { mutableStateOf(false) }
+    ControlledChainOfThoughtStep(
+        expanded = streaming || expanded,
+        onExpandedChange = { expanded = it },
         icon = {
             Icon(
                 imageVector = HugeIcons.Notification01,
@@ -115,7 +117,7 @@ fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice) {
         },
         label = {
             Text(
-                text = displayTitle,
+                text = notice.title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary,
                 maxLines = 2,

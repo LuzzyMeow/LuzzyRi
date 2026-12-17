@@ -473,6 +473,21 @@ class KnowledgeRecallTesterTest {
 
         override suspend fun getById(id: String) = rows.value.firstOrNull { it.id == id }
         override suspend fun upsert(base: KnowledgeBaseEntity) = Unit
+        override suspend fun rename(id: String, name: String, updatedAt: Long) = Unit
+
+        override suspend fun move(id: String, groupId: String?, updatedAt: Long) = Unit
+
+        override suspend fun updateRagSettings(
+            id: String, chunkSize: Int, chunkOverlap: Int, chunkStrategy: String,
+            chunkSeparator: String, topK: Int, threshold: Float, hybridSearch: Boolean, updatedAt: Long,
+        ): Int = 1
+
+        override suspend fun updateEmbeddingBinding(id: String, modelId: String, providerId: String, dimensions: Int) = Unit
+
+        override suspend fun hasIncompatibleStagedEmbeddings(baseId: String, generation: Int, modelId: String, dimensions: Int) = false
+
+        override suspend fun writeIndexRun(run: KnowledgeIndexRunEntity) = Unit
+
         override suspend fun updateStatus(id: String, status: String, updatedAt: Long) = Unit
         override suspend fun updateItemCount(id: String, itemCount: Int, updatedAt: Long) = Unit
         override suspend fun updateGeneration(id: String, generation: Int, updatedAt: Long) = Unit

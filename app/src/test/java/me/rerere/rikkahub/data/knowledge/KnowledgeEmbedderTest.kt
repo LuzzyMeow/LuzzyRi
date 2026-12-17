@@ -282,10 +282,7 @@ class KnowledgeEmbedderTest {
     @Test
     fun `local context overflow maps to a readable error code without retrying`() = runTest {
         val requester = RecordingRequester { _, _ ->
-            throw me.rerere.ai.provider.providers.local.LocalModelProviderException(
-                me.rerere.ai.provider.providers.local.LocalModelProviderError.CONTEXT_OVERFLOW,
-                "Embedding text exceeds context window",
-            )
+            throw IllegalStateException("Embedding text exceeds context window")
         }
         val embedder = KnowledgeEmbedder(requester)
 

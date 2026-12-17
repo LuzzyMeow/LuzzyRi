@@ -1,8 +1,7 @@
 package me.rerere.rikkahub.data.model
 
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
-import me.rerere.rikkahub.data.ai.tools.local.ALL_LOCAL_TOOL_OPTIONS
-import me.rerere.rikkahub.data.ai.tools.local.CRAFT_TOOL_OPTIONS
+import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,14 +32,22 @@ class MemoryModeLockTest {
     }
 
     @Test
-    fun `built-in assistant is forced to normal memory and all local tools`() {
-        val source = Assistant(memoryMode = AssistantMemoryMode.RP, localTools = emptyList())
+    fun `built-in assistant keeps fixed tools without restoring disabled optional tools`() {
+        val source = DefaultAssistant.defaults().copy(
+            memoryMode = AssistantMemoryMode.RP,
+            localTools = emptyList(),
+        )
         val applied = DefaultAssistant.applyFixed(source, null)
 
         assertEquals(source.id, applied.id)
         assertTrue(applied.isBuiltIn)
         assertEquals(AssistantMemoryMode.NORMAL, applied.memoryMode)
-        assertEquals(ALL_LOCAL_TOOL_OPTIONS + CRAFT_TOOL_OPTIONS, applied.localTools)
+        assertEquals(
+            (FIXED_SYSTEM_TOOLS + LocalToolOption.TimeInfo +
+                LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase).toSet(),
+            applied.localTools.toSet(),
+        )
+        assertTrue(LocalToolOption.ThemeBuild in applied.localTools)
         assertTrue(applied.enableWebSearch)
     }
 }

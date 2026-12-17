@@ -276,6 +276,7 @@ fun KnowledgeBaseDetailPage(baseId: String) {
                     items(items = state.items, key = { it.id }, contentType = { it.type }) { item ->
                         KnowledgeItemRow(
                             item = item,
+                            activeGeneration = state.base?.generation ?: 0,
                             selected = item.id in state.selection,
                             onOpen = {
                                 when (item.type) {
@@ -391,13 +392,17 @@ fun KnowledgeBaseDetailPage(baseId: String) {
 @Composable
 private fun KnowledgeItemRow(
     item: KnowledgeItemEntity,
+    activeGeneration: Int,
     selected: Boolean,
     onOpen: () -> Unit,
     onToggleSelect: () -> Unit,
     onDelete: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    val style = knowledgeStatusStyle(item.status)
+    val status = if (item.status == KnowledgeItemEntity.STATUS_COMPLETED && item.indexedGeneration > activeGeneration) {
+        KnowledgeItemEntity.STATUS_EMBEDDING
+    } else item.status
+    val style = knowledgeStatusStyle(status)
     val isDirectory = knowledgeItemIsDirectory(item.type)
     val failed = item.status == KnowledgeItemEntity.STATUS_FAILED
     val subtitle = knowledgeItemSubtitle(item)
@@ -457,7 +462,7 @@ private fun KnowledgeItemRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     // 进行中的行内不确定进度（§4.1）
-                    if (knowledgeStatusIsActive(item.status)) {
+                    if (knowledgeStatusIsActive(status)) {
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()

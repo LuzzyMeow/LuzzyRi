@@ -29,8 +29,31 @@ val CRAFT_TOOL_OPTIONS: List<LocalToolOption> = listOf(
     LocalToolOption.CraftSoundCraft,
 )
 
+val FIXED_SYSTEM_TOOLS = listOf(
+    LocalToolOption.AssistantManagement,
+    LocalToolOption.ThemeBuild,
+    LocalToolOption.Drawing,
+    LocalToolOption.PresetToolManagement,
+)
+
 @Serializable
 sealed class LocalToolOption {
+    @Serializable
+    @SerialName("assistant_management")
+    data object AssistantManagement : LocalToolOption()
+
+    @Serializable
+    @SerialName("theme_build")
+    data object ThemeBuild : LocalToolOption()
+
+    @Serializable
+    @SerialName("drawing")
+    data object Drawing : LocalToolOption()
+
+    @Serializable
+    @SerialName("preset_tool_management")
+    data object PresetToolManagement : LocalToolOption()
+
     @Serializable
     @SerialName("javascript_engine")
     data object JavascriptEngine : LocalToolOption()

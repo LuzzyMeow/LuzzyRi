@@ -18,8 +18,8 @@
   <string name="embed_check_recall_query">Query</string>
   <string name="embed_check_recall_placeholder">Type a query to score this library\'s memory files</string>
   <string name="embed_check_recall_action">Test</string>
-  <string name="embed_check_recall_hint">Runs on-device embeddings over the memory files here and lists the top 5 by cosine similarity. Nothing is written to memory.</string>
-  <string name="embed_check_recall_no_model">No embedding model is installed. Install Qwen3 Embedding 0.6B from Settings → On-device models first.</string>
+  <string name="embed_check_recall_hint">Scores the memory files here with the configured embedding model and lists the top 5 by cosine similarity. This test does not update the memory cache.</string>
+  <string name="embed_check_recall_no_model">Configure an embedding model in Providers to run this test.</string>
   <string name="embed_check_recall_no_files">This library has no memory files to score yet.</string>
   <string name="embed_check_recall_failed">Recall test failed: %1$s</string>
   <string name="embed_check_recall_score">similarity %1$s</string>

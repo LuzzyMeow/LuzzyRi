@@ -607,8 +607,6 @@
   <string name="setting_asr_page_add_provider">ASR-Anbieter hinzufügen</string>
   <string name="setting_asr_page_default_name">ASR</string>
   <string name="setting_asr_page_edit_provider">ASR-Anbieter bearbeiten</string>
-  <string name="setting_display_page_amoled_dark_mode_desc">Im dunklen Design einen rein schwarzen Hintergrund verwenden, geeignet für AMOLED-Bildschirme</string>
-  <string name="setting_display_page_amoled_dark_mode_title">AMOLED-Dunkelmodus</string>
   <string name="setting_display_page_auto_collapse_thinking_desc">Denkinhalt nach Abschluss des Denkens automatisch einklappen</string>
   <string name="setting_display_page_chat_list_model_icon_desc">Ob Modellsymbole in Nachrichten der Chatliste angezeigt werden</string>
   <string name="setting_display_page_chat_list_model_icon_title">Modellsymbol in Chatliste</string>
@@ -817,17 +815,13 @@
   <string name="setting_page_documentation_desc">Anweisungen zur App-Nutzung und Hilfedokumentation anzeigen</string>
   <string name="setting_page_donate">Spenden</string>
   <string name="setting_page_donate_desc">Wenn es dir gefällt, unterstütze die Arbeit des Autors</string>
-  <string name="setting_page_dynamic_color">Dynamische Farben</string>
-  <string name="setting_page_dynamic_color_desc">Erzeuge die Designfarben der App dynamisch aus deinem Hintergrundbild</string>
   <string name="setting_page_extensions">Erweiterungen</string>
   <string name="setting_page_default_model">Standardmodell und Prompt</string>
   <string name="setting_page_default_model_desc">Standardmodelle für jede Funktion festlegen</string>
   <string name="setting_page_display_setting">Anzeigeeinstellungen</string>
   <string name="setting_page_display_setting_desc">Anzeigeeinstellungen verwalten</string>
   <string name="setting_page_preferences">Einstellungen</string>
-  <string name="setting_page_preferences_desc">Design, Benachrichtigungen, Oberfläche und allgemeine Einstellungen</string>
-  <string name="setting_page_preferences_theme">Design</string>
-  <string name="setting_page_preferences_theme_desc">Dynamische Farben, Design, AMOLED-Dunkelmodus</string>
+  <string name="setting_page_preferences_desc">Benachrichtigungen, Oberfläche und allgemeine Einstellungen</string>
   <string name="setting_page_preferences_notification">Benachrichtigungen</string>
   <string name="setting_page_preferences_notification_desc">Update-Hinweise, Benachrichtigungen zur Nachrichtengenerierung, schwebendes Hintergrundfenster</string>
   <string name="setting_page_color_mode">Farbmodus</string>
@@ -891,7 +885,7 @@
   <string name="setting_provider_page_claude_prompt_caching">Prompt-Caching (cache_control)</string>
   <string name="setting_provider_page_configuration">Konfiguration</string>
   <string name="setting_page_theme_setting">Design</string>
-  <string name="setting_page_theme_setting_desc">Passe das Farbschema der App an</string>
+  <string name="setting_page_theme_setting_desc">Warmes Grau · Hell, Dunkel oder System</string>
   <string name="setting_theme_page_preset_themes">Voreingestellte Designs</string>
   <string name="setting_theme_page_custom_themes">Eigene Designs</string>
   <string name="setting_theme_page_add_theme">Neu</string>
@@ -957,7 +951,6 @@
   <string name="setting_theme_page_import_theme">Importieren</string>
   <string name="setting_theme_page_export_success">Theme-JSON in die Zwischenablage kopiert</string>
   <string name="setting_theme_page_import_success">Theme erfolgreich importiert</string>
-  <string name="setting_theme_page_dynamic_color_hint">Dynamische Farbe ist aktiviert. Deaktiviere sie unter Einstellungen &gt; Theme, um benutzerdefinierte Themes zu verwenden.</string>
   <string name="setting_page_tts_service">Sprachdienste</string>
   <string name="setting_page_tts_service_desc">Konfiguriere Anbieter für Sprachausgabe und Spracherkennung</string>
   <string name="setting_provider_page_save">Speichern</string>
@@ -1544,8 +1537,6 @@
   <string name="translator_page_clear_history">Leeren</string>
   <string name="translator_page_clear_history_title">Übersetzungsverlauf leeren</string>
   <string name="translator_page_clear_history_message">Alle Übersetzungseinträge werden gelöscht. Dies kann nicht rückgängig gemacht werden.</string>
-  <string name="setting_display_page_enable_quote_highlight_title">Zitierten Text hervorheben</string>
-  <string name="setting_display_page_enable_quote_highlight_desc">Text in Anführungszeichen mit der Themenfarbe einfärben, damit Dialoge von Figuren besser auffallen</string>
   <string name="workspace_detail_copy_path">Pfad kopieren</string>
   <string name="workspace_detail_path_copied">Pfad kopiert</string>
   <string name="media_creation_page_selected_count">%1$d ausgewählt</string>

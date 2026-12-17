@@ -98,7 +98,6 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
-import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderKeyModelGroup
 import me.rerere.ai.provider.ProviderProtocol
 import me.rerere.ai.provider.TextGenerationParams
@@ -202,10 +201,6 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val provider = settings.providers.find { it.id == id } ?: return
-    if ((provider as? ProviderSetting.OpenAI)?.backend == ProviderBackend.LOCAL_LLAMA_CPP) {
-        LaunchedEffect(id) { navController.popBackStack() }
-        return
-    }
     val pager = rememberPagerState { ProviderDetailTab.entries.size }
     val toaster = LocalToaster.current
     val context = LocalContext.current

@@ -244,6 +244,19 @@ class KnowledgeRepositoryTest {
     }
 
     @Test
+    fun `missing staged item chunks leave the active item and index intact`() = runBlocking {
+        val baseId = repository.createBase("库", null)
+        val itemId = repository.createItem(item("item-1", baseId))
+        repository.insertChunks(listOf(chunk("c-old", itemId, baseId, generation = 0)))
+
+        val result = runCatching { repository.commitItemGeneration(baseId, itemId, generation = 1) }
+
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+        assertEquals(itemId, repository.getItem(itemId)?.id)
+        assertEquals(listOf("c-old"), repository.listChunksForItem(itemId, generation = 0).map { it.id })
+    }
+
+    @Test
     fun `commitGeneration 在新代次为空时清空全部 chunk`() = runBlocking {
         val baseId = repository.createBase("库", null)
         val itemId = repository.createItem(item("item-1", baseId))
@@ -835,6 +848,21 @@ private class FakeKnowledgeBaseDao : KnowledgeBaseDao {
     override suspend fun upsert(base: KnowledgeBaseEntity) {
         rows.value = rows.value.filterNot { it.id == base.id } + base
     }
+
+    override suspend fun rename(id: String, name: String, updatedAt: Long) = Unit
+
+    override suspend fun move(id: String, groupId: String?, updatedAt: Long) = Unit
+
+    override suspend fun updateRagSettings(
+        id: String, chunkSize: Int, chunkOverlap: Int, chunkStrategy: String,
+        chunkSeparator: String, topK: Int, threshold: Float, hybridSearch: Boolean, updatedAt: Long,
+    ): Int = 1
+
+    override suspend fun updateEmbeddingBinding(id: String, modelId: String, providerId: String, dimensions: Int) = Unit
+
+    override suspend fun hasIncompatibleStagedEmbeddings(baseId: String, generation: Int, modelId: String, dimensions: Int) = false
+
+    override suspend fun writeIndexRun(run: KnowledgeIndexRunEntity) = Unit
 
     override suspend fun updateStatus(id: String, status: String, updatedAt: Long) {
         rows.value = rows.value.map { if (it.id == id) it.copy(status = status, updatedAt = updatedAt) else it }

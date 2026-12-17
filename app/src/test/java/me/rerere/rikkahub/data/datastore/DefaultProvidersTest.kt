@@ -10,41 +10,23 @@ import org.junit.Test
 
 class DefaultProvidersTest {
     @Test
-    fun `default provider includes enabled local llama cpp without credentials`() {
-        val local = DEFAULT_PROVIDERS.single { it.id == LOCAL_MODEL_PROVIDER_ID } as ProviderSetting.OpenAI
-        assertEquals("本地模型 (llama.cpp)", local.name)
-        assertEquals(ProviderBackend.LOCAL_LLAMA_CPP, local.backend)
-        assertEquals("", local.apiKey)
-        assertEquals("", local.baseUrl)
-        assertTrue(local.enabled)
-        assertTrue(local.builtIn)
-    }
-
-    @Test
-    fun `older settings gain local provider exactly once without replacing existing providers`() {
-        val remote = ProviderSetting.OpenAI(name = "My remote", apiKey = "secret", models = listOf(Model(modelId = "remote")))
-        val first = Settings(providers = listOf(remote)).withBuiltInDefaults(phoneUseSupported = false)
-        val second = first.withBuiltInDefaults(phoneUseSupported = false)
-        assertEquals(1, second.providers.count { it.id == LOCAL_MODEL_PROVIDER_ID })
-        assertEquals(remote, second.providers.first { it.id == remote.id })
-        assertEquals(first.providers, second.providers)
-    }
-
-    @Test
-    fun `normalization preserves existing local provider user choices`() {
-        val local = (DEFAULT_PROVIDERS.single { it.id == LOCAL_MODEL_PROVIDER_ID } as ProviderSetting.OpenAI).copy(
-            name = "我的离线模型",
-            enabled = false,
-            models = listOf(Model(modelId = "local", displayName = "Custom name")),
+    fun legacyLocalProvidersAreRemovedWithoutReplacingRemoteProviders() {
+        val remote = ProviderSetting.OpenAI(name = "Remote", apiKey = "example", models = listOf(Model(modelId = "remote")))
+        val oldBuiltIn = ProviderSetting.OpenAI(id = LEGACY_LOCAL_MODEL_PROVIDER_ID)
+        val oldLocal = ProviderSetting.OpenAI(
+            backend = ProviderBackend.LOCAL_LLAMA_CPP,
+            models = listOf(Model(modelId = "local")),
         )
-        val settings = Settings(providers = listOf(local)).normalized(phoneUseSupported = false)
-        val normalized = settings.normalized(phoneUseSupported = false)
-        val actual = normalized.providers.single { it.id == local.id } as ProviderSetting.OpenAI
-        assertEquals(local.name, actual.name)
-        assertFalse(actual.enabled)
-        assertEquals(local.models, actual.models)
-        assertEquals(ProviderBackend.LOCAL_LLAMA_CPP, actual.backend)
-        assertEquals(settings.providers, normalized.providers)
+        val settings = Settings(
+            providers = listOf(remote, oldBuiltIn, oldLocal),
+            chatModelId = oldLocal.models.single().id,
+        )
+        val first = settings.normalized(phoneUseSupported = false)
+        val second = first.normalized(phoneUseSupported = false)
+        assertFalse(first.providers.any { it.id == oldBuiltIn.id || it.id == oldLocal.id })
+        assertEquals(remote, first.providers.first { it.id == remote.id })
+        assertEquals(remote.models.single(), first.getGlobalChatModel())
+        assertEquals(first.providers, second.providers)
     }
 
     @Test

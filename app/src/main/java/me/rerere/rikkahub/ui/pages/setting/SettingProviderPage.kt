@@ -27,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -57,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -68,11 +66,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ui.toast.ToastType
 import kotlin.uuid.Uuid
 import me.rerere.ai.provider.ProviderSetting
-import me.rerere.ai.provider.ProviderBackend
-import me.rerere.ai.provider.ProviderManager
-import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.refreshLocalProviderModels
-import org.koin.compose.koinInject
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -82,12 +75,9 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.Search01
-import me.rerere.hugeicons.stroke.Sparkles
-import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ui.QRCodeScannerDialog
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.datastore.RECOMMENDED_PROVIDERS
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
@@ -109,11 +99,6 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @Composable
 fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
-    val settingsStore = koinInject<SettingsStore>()
-    val providerManager = koinInject<ProviderManager>()
-    LaunchedEffect(settingsStore, providerManager) {
-        settingsStore.refreshLocalProviderModels(providerManager)
-    }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -131,8 +116,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
 
     val filteredProviders = remember(settings.providers, searchQuery) {
         settings.providers.filter { provider ->
-            (provider as? ProviderSetting.OpenAI)?.backend != ProviderBackend.LOCAL_LLAMA_CPP &&
-                (searchQuery.isBlank() || provider.name.contains(searchQuery, ignoreCase = true))
+            searchQuery.isBlank() || provider.name.contains(searchQuery, ignoreCase = true)
         }
     }
 
@@ -148,7 +132,6 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun addProvider(provider: ProviderSetting) {
-        if ((provider as? ProviderSetting.OpenAI)?.backend == ProviderBackend.LOCAL_LLAMA_CPP) return
         // 搜索词可能把新提供商过滤掉
         searchQuery = ""
         pendingScrollId = provider.id.toString()
@@ -169,12 +152,6 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     BackButton()
                 },
                 actions = {
-                    // 推荐提供商保留固定 id，读盘后才能按 id 补回不落盘的描述
-                    RecommendProviderButton(
-                        addedIds = settings.providers.map { it.id }.toSet(),
-                    ) { provider ->
-                        addProvider(provider.copyProvider())
-                    }
                     ImportProviderButton {
                         addProvider(it.copyProvider(Uuid.random()))
                     }
@@ -274,119 +251,6 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
         onDismiss = { deleteTarget = null },
     ) {
         Text(stringResource(R.string.setting_provider_page_delete_dialog_text))
-    }
-}
-
-@Composable
-private fun RecommendProviderButton(
-    addedIds: Set<Uuid>,
-    onAdd: (ProviderSetting) -> Unit
-) {
-    val toaster = LocalToaster.current
-    var showSheet by remember { mutableStateOf(false) }
-    val importSuccessMessage = stringResource(R.string.setting_provider_page_import_success)
-
-    IconButton(
-        onClick = { showSheet = true }
-    ) {
-        Icon(HugeIcons.Sparkles, contentDescription = stringResource(R.string.setting_provider_page_recommend))
-    }
-
-    if (showSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSheet = false },
-            sheetState = rememberBottomSheetState(
-                initialValue = SheetValue.Hidden,
-                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
-            )
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (RECOMMENDED_PROVIDERS.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.setting_provider_page_recommend),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                        RECOMMENDED_PROVIDERS.filter { (it as? ProviderSetting.OpenAI)?.backend != ProviderBackend.LOCAL_LLAMA_CPP }.fastForEachIndexed { index, provider ->
-                            RecommendProviderItem(
-                                provider = provider,
-                                added = provider.id in addedIds,
-                                shape = cardGroupItemShape(index, RECOMMENDED_PROVIDERS.size),
-                                onAdd = {
-                                    onAdd(provider)
-                                    toaster.show(
-                                        importSuccessMessage,
-                                        type = ToastType.Success
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecommendProviderItem(
-    provider: ProviderSetting,
-    added: Boolean,
-    shape: Shape,
-    onAdd: () -> Unit
-) {
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AutoAIIcon(
-                        name = provider.name,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Text(
-                        text = provider.name,
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                ProvideTextStyle(MaterialTheme.typography.labelSmall) {
-                    CompositionLocalProvider(LocalContentColor provides LocalContentColor.current.copy(alpha = 0.7f)) {
-                        provider.shortDescription()
-                    }
-                }
-            }
-            FilledTonalIconButton(onClick = onAdd, enabled = !added) {
-                if (added) {
-                    Icon(HugeIcons.Tick02, contentDescription = "已添加")
-                } else {
-                    Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.setting_provider_page_add))
-                }
-            }
-        }
     }
 }
 
@@ -596,7 +460,6 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             ProviderSetting.Google(),
             ProviderSetting.Claude(),
             ProviderSetting.ChatGPT(),
-            ProviderSetting.Grok(),
         )
     }
 
@@ -666,9 +529,9 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
 // 类型的显示名，和用户可改的 ProviderSetting.name 分开
 @Composable
 private fun ProviderSetting.typeName(): String = when (this) {
-    is ProviderSetting.OpenAI -> "OpenAI"
-    is ProviderSetting.Google -> "Google"
-    is ProviderSetting.Claude -> "Claude"
+    is ProviderSetting.OpenAI -> stringResource(R.string.setting_provider_page_type_compatible, "OpenAI")
+    is ProviderSetting.Google -> stringResource(R.string.setting_provider_page_type_compatible, "Google")
+    is ProviderSetting.Claude -> stringResource(R.string.setting_provider_page_type_compatible, "Anthropic")
     is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
     is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
 }

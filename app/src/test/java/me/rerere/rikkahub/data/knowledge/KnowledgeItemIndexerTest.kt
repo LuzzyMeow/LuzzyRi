@@ -153,6 +153,42 @@ class KnowledgeItemIndexerTest {
     // ------------------------------------------------------------------ 成功路径
 
     @Test
+    fun `media slices all belong to one item and are committed together`() = runTest {
+        val target = item(type = KnowledgeItemEntity.TYPE_FILE, relativePath = "poster.png").copy(title = "poster.png")
+        itemDao.rows.value = listOf(target)
+        val model = ResolvedEmbeddingModel(ProviderSetting.Google(), Model(modelId = "gemini-embedding-2", type = ModelType.EMBEDDING))
+        val indexer = KnowledgeItemIndexer(repository, KnowledgeParser(), chunker = KnowledgeChunker(),
+            embedder = KnowledgeEmbedder(okRequester()), mediaEmbedder = KnowledgeMediaEmbedder { _, _, _, emit ->
+                repeat(3) { emit("Tile $it", unitVector(it)) }
+            })
+
+        assertEquals(KnowledgeItemIndexer.Outcome.Completed, indexer.indexItem(base(), model, GENERATION, target, DIMENSIONS))
+        assertEquals(listOf(0, 1, 2), chunkDao.rows.value.map { it.ordinal })
+        assertTrue(chunkDao.rows.value.all { it.itemId == target.id && it.generation == GENERATION })
+        assertEquals(chunkDao.rows.value.map { it.id }, embeddingDao.rows.value.map { it.chunkId })
+        assertEquals(3, itemDao.rows.value.single().chunkCount)
+    }
+
+    @Test
+    fun `a failed media slice discards staging and preserves the previous generation`() = runTest {
+        val target = item(type = KnowledgeItemEntity.TYPE_FILE, relativePath = "poster.png", indexedGeneration = GENERATION - 1)
+            .copy(title = "poster.png", chunkCount = 1)
+        itemDao.rows.value = listOf(target)
+        val model = ResolvedEmbeddingModel(ProviderSetting.Google(), Model(modelId = "gemini-embedding-2", type = ModelType.EMBEDDING))
+        val indexer = KnowledgeItemIndexer(repository, KnowledgeParser(), chunker = KnowledgeChunker(),
+            embedder = KnowledgeEmbedder(okRequester()), mediaEmbedder = KnowledgeMediaEmbedder { _, _, _, emit ->
+                emit("Tile 1", unitVector(1))
+                emit("Tile 2", listOf(1f))
+            })
+
+        assertEquals(KnowledgeItemIndexer.Outcome.Failed(KnowledgeErrorCode.EMBEDDING_DIMENSION_MISMATCH),
+            indexer.indexItem(base(), model, GENERATION, target, DIMENSIONS))
+        assertTrue(chunkDao.rows.value.isEmpty())
+        assertEquals(GENERATION - 1, itemDao.rows.value.single().indexedGeneration)
+        assertEquals(1, itemDao.rows.value.single().chunkCount)
+    }
+
+    @Test
     fun `note item walks parsing chunking embedding completed`() = runTest {
         noteDao.rows.value = mapOf(ITEM_ID to KnowledgeNoteEntity(ITEM_ID, NOTE_TEXT, 1L))
         val target = item()
@@ -526,6 +562,21 @@ private class FakeIndexerBaseDao : KnowledgeBaseDao {
     override suspend fun upsert(base: KnowledgeBaseEntity) {
         rows.value = rows.value.filterNot { it.id == base.id } + base
     }
+
+    override suspend fun rename(id: String, name: String, updatedAt: Long) = Unit
+
+    override suspend fun move(id: String, groupId: String?, updatedAt: Long) = Unit
+
+    override suspend fun updateRagSettings(
+        id: String, chunkSize: Int, chunkOverlap: Int, chunkStrategy: String,
+        chunkSeparator: String, topK: Int, threshold: Float, hybridSearch: Boolean, updatedAt: Long,
+    ): Int = 1
+
+    override suspend fun updateEmbeddingBinding(id: String, modelId: String, providerId: String, dimensions: Int) = Unit
+
+    override suspend fun hasIncompatibleStagedEmbeddings(baseId: String, generation: Int, modelId: String, dimensions: Int) = false
+
+    override suspend fun writeIndexRun(run: KnowledgeIndexRunEntity) = Unit
 
     override suspend fun updateStatus(id: String, status: String, updatedAt: Long) {
         rows.value = rows.value.map { if (it.id == id) it.copy(status = status, updatedAt = updatedAt) else it }

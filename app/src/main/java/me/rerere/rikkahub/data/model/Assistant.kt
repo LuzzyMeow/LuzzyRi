@@ -10,6 +10,7 @@ import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
 import me.rerere.rikkahub.utils.SimpleCache
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -75,7 +76,7 @@ data class Assistant(
 /** 固定工具也在运行入口应用，覆盖导入与资源尚未初始化时的设置。 */
 val Assistant.effectiveLocalTools: List<LocalToolOption>
     get() = if (id == DefaultAssistant.id) {
-        (localTools + LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase).distinct()
+        (localTools + LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase + FIXED_SYSTEM_TOOLS).distinct()
     } else {
         localTools
     }

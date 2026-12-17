@@ -9,7 +9,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import me.rerere.ai.provider.ProviderSetting
-import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.QuotaQuery
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
@@ -24,7 +23,7 @@ val STA1N_PROVIDER_ID = Uuid.parse("3de58b04-7ac6-4f25-8880-2e2638aeb1d6")
 
 val SSLL_PROVIDER_ID = Uuid.parse("90f5c64e-8dbf-468b-90c6-61434a55f7be")
 
-val LOCAL_MODEL_PROVIDER_ID = Uuid.parse("a8366958-ce0d-4dc5-9a10-e1b889752f67")
+internal val LEGACY_LOCAL_MODEL_PROVIDER_ID = Uuid.parse("a8366958-ce0d-4dc5-9a10-e1b889752f67")
 
 /** 内置聚合站，使用多密钥顺序轮换与逐密钥协议。 */
 val MULTI_KEY_PROVIDER_IDS: Set<Uuid> = setOf(
@@ -307,15 +306,6 @@ private val LEGACY_DEFAULT_PROVIDERS = listOf(
 )
 
 val DEFAULT_PROVIDERS: List<ProviderSetting> = listOf(
-    ProviderSetting.OpenAI(
-        id = LOCAL_MODEL_PROVIDER_ID,
-        name = "本地模型 (llama.cpp)",
-        backend = ProviderBackend.LOCAL_LLAMA_CPP,
-        baseUrl = "",
-        apiKey = "",
-        enabled = true,
-        builtIn = true,
-    ),
     ProviderSetting.OpenAI(
         id = STA1N_PROVIDER_ID,
         name = "STA1N API🍪",

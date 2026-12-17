@@ -63,12 +63,12 @@ class KnowledgeBaseListVM(
     fun renameBase(base: KnowledgeBaseEntity, name: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || trimmed == base.name) return
-        scope.launch { repository.updateBase(base.copy(name = trimmed)) }
+        scope.launch { repository.renameBase(base.id, trimmed) }
     }
 
     fun moveBase(base: KnowledgeBaseEntity, groupId: String?) {
         if (base.groupId == groupId) return
-        scope.launch { repository.updateBase(base.copy(groupId = groupId)) }
+        scope.launch { repository.moveBase(base.id, groupId) }
     }
 
     fun deleteBase(id: String) {

@@ -678,8 +678,6 @@
   <string name="setting_asr_page_add_provider">添加ASR提供商</string>
   <string name="setting_asr_page_default_name">ASR</string>
   <string name="setting_asr_page_edit_provider">编辑ASR提供商</string>
-  <string name="setting_display_page_amoled_dark_mode_desc">在暗色主题中使用纯黑背景，适合 AMOLED 屏幕</string>
-  <string name="setting_display_page_amoled_dark_mode_title">AMOLED 暗色模式</string>
   <string name="setting_display_page_auto_collapse_thinking_desc">思考完成自动折叠思考内容</string>
   <string name="setting_display_page_auto_collapse_thinking_title">自动折叠思考</string>
   <string name="setting_display_page_auto_play_tts_desc">角色消息生成完成后自动播放TTS</string>
@@ -855,8 +853,6 @@
   <string name="setting_page_documentation_desc">查看应用使用说明和帮助文档</string>
   <string name="setting_page_donate">赞助</string>
   <string name="setting_page_donate_desc">如果你喜欢这个应用，请赞助作者的工作</string>
-  <string name="setting_page_dynamic_color">动态颜色</string>
-  <string name="setting_page_dynamic_color_desc">是否基于壁纸动态生成 app 主题配色</string>
   <string name="setting_page_extensions">扩展管理</string>
   <string name="setting_page_extensions_desc">管理提示词注入、技能等扩展</string>
   <string name="setting_page_general_settings">通用设置</string>
@@ -889,7 +885,7 @@
   <string name="setting_page_sponsor_alert_dismiss">暂不</string>
   <string name="setting_page_sponsor_alert_title">支持开发者</string>
   <string name="setting_page_theme_setting">主题</string>
-  <string name="setting_page_theme_setting_desc">自定义应用配色方案</string>
+  <string name="setting_page_theme_setting_desc">暖灰 · 浅色、深色或跟随系统</string>
   <string name="setting_theme_page_preset_themes">预设主题</string>
   <string name="setting_theme_page_custom_themes">自定义主题</string>
   <string name="setting_theme_page_add_theme">新建</string>
@@ -902,7 +898,6 @@
   <string name="setting_theme_page_tertiary_color">第三色</string>
   <string name="setting_theme_page_preview">预览</string>
   <string name="setting_theme_page_save">保存</string>
-  <string name="setting_theme_page_dynamic_color_hint">动态颜色已开启，请在偏好设置 &gt; 主题中关闭以使用自定义主题。</string>
   <string name="setting_page_tts_service">语音服务</string>
   <string name="setting_page_tts_service_desc">配置语音合成与语音识别服务提供商</string>
   <string name="setting_page_tts_settings">TTS设置</string>
@@ -1153,9 +1148,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_theme_page_delete_theme_title">删除主题</string>
   <string name="setting_theme_page_delete_theme_message">确定要删除此主题吗？</string>
   <string name="setting_page_preferences">偏好设置</string>
-  <string name="setting_page_preferences_desc">主题、通知、界面和常规设置</string>
-  <string name="setting_page_preferences_theme">主题</string>
-  <string name="setting_page_preferences_theme_desc">动态配色、主题、AMOLED深色模式</string>
+  <string name="setting_page_preferences_desc">通知、界面和常规设置</string>
   <string name="setting_page_preferences_notification">通知</string>
   <string name="setting_page_preferences_notification_desc">更新提醒、消息生成通知、后台悬浮窗</string>
   <string name="setting_page_preferences_general">常规</string>
@@ -1628,8 +1621,6 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="translator_page_clear_history">清除</string>
   <string name="translator_page_clear_history_title">清除翻译历史记录</string>
   <string name="translator_page_clear_history_message">所有翻译记录都将被删除，此操作无法撤销。</string>
-  <string name="setting_display_page_enable_quote_highlight_title">引号内文字高亮</string>
-  <string name="setting_display_page_enable_quote_highlight_desc">使用主题色为引号内的文本着色，让角色对话更加醒目</string>
   <string name="workspace_detail_copy_path">复制路径</string>
   <string name="workspace_detail_path_copied">路径已复制</string>
   <string name="media_creation_page_selected_count">已选择 %1$d 项</string>
@@ -2051,4 +2042,5 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_page_search_settings_placeholder">搜索设置项</string>
   <string name="setting_page_search_settings_empty">没有匹配的设置项</string>
   <string name="setting_page_search_settings_clear">清除搜索</string>
+  <string name="setting_provider_page_type_compatible">%1$s 兼容</string>
 </resources>

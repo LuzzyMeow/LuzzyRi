@@ -2,6 +2,12 @@ package me.rerere.rikkahub.data.knowledge
 
 import java.util.Locale
 
+internal fun knowledgeImageMime(fileName: String): String? = when (extensionOf(fileName)) {
+    "jpg", "jpeg" -> "image/jpeg"
+    "png" -> "image/png"
+    else -> null
+}
+
 /**
  * 知识库条目的源文件类型，对齐 `docs/knowledge-base-design.md` §5.1 的格式矩阵。
  *
