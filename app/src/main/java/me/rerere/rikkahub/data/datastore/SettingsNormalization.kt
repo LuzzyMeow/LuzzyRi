@@ -15,6 +15,7 @@ import me.rerere.rikkahub.data.model.NarrativePerspective
 import me.rerere.rikkahub.data.model.normalized
 import me.rerere.rikkahub.data.model.synchronizeTimeInfoSettings
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import me.rerere.rikkahub.ui.theme.normalizeThemeRevisions
 import me.rerere.search.SearchServiceOptions
 
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
@@ -248,6 +249,9 @@ internal fun Settings.withoutInvalidReferences(): Settings {
         quickMessages = settings.quickMessages.distinctBy { it.id },
         uiScripts = settings.uiScripts.distinctBy { it.id },
         uiScriptSettings = settings.uiScriptSettings.normalized(),
+        archivedAssistants = settings.archivedAssistants.distinctBy { it.id }.takeLast(50),
+        assistantRevisions = settings.assistantRevisions.distinctBy { it.id }.takeLast(200),
+        themeRevisions = normalizeThemeRevisions(settings.themeRevisions),
     )
 }
 

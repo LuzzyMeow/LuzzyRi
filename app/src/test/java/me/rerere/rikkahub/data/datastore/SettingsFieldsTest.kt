@@ -11,6 +11,8 @@ import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AssistantArchive
+import me.rerere.rikkahub.data.model.AssistantRevision
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -25,6 +27,7 @@ import me.rerere.rikkahub.data.model.UiScriptVariableMode
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
+import me.rerere.rikkahub.ui.theme.ThemeRevision
 import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchServiceOptions
 import org.junit.Assert.assertEquals
@@ -168,6 +171,9 @@ private val SAMPLE = Settings(
     dynamicColor = true,
     themeId = "custom",
     customThemes = listOf(CustomTheme(id = "theme", name = "Theme")),
+    themeRevisions = listOf(
+        ThemeRevision(id = "theme-revision", themeId = "theme", theme = CustomTheme(id = "theme", name = "Theme"))
+    ),
     developerMode = true,
     displaySetting = DisplaySetting(userNickname = "me", swipeToConversationMap = false),
     networkSetting = NetworkSetting(userAgent = "agent"),
@@ -201,6 +207,22 @@ private val SAMPLE = Settings(
     providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider")),
     assistants = listOf(Assistant(id = id(20), name = "Assistant")),
     assistantTags = listOf(Tag(id = id(7), name = "tag")),
+    archivedAssistants = listOf(
+        AssistantArchive(
+            id = "archive",
+            kind = "disabled",
+            archivedAt = 1L,
+            assistant = Assistant(id = id(23), name = "Archived"),
+        )
+    ),
+    assistantRevisions = listOf(
+        AssistantRevision(
+            id = "revision",
+            assistantId = id(20),
+            createdAt = 1L,
+            assistant = Assistant(id = id(20), name = "Assistant"),
+        )
+    ),
     searchServices = listOf(
         SearchServiceOptions.BingLocalOptions(id = id(21)),
         SearchServiceOptions.BingLocalOptions(id = id(22)),
@@ -256,6 +278,7 @@ private val STORED_KEYS = setOf(
     "dynamic_color",
     "theme_id",
     "custom_themes",
+    "theme_revisions",
     "display_setting",
     "network_setting",
     "developer_mode",
@@ -283,6 +306,8 @@ private val STORED_KEYS = setOf(
     "select_assistant",
     "assistants",
     "assistant_tags",
+    "archived_assistants",
+    "assistant_revisions",
     "search_services",
     "search_common",
     "search_selected",

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -45,11 +46,54 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
+import me.rerere.rikkahub.ui.theme.LocalThemeComponentOptions
+import me.rerere.rikkahub.ui.theme.LocalThemeShapeOptions
+import me.rerere.rikkahub.ui.theme.ThemeButtonPalette
+import me.rerere.rikkahub.ui.theme.ThemeComponentOptions
+import me.rerere.rikkahub.ui.theme.ThemeShapeOptions
+import me.rerere.rikkahub.ui.theme.buttonPalette
+import me.rerere.rikkahub.ui.theme.cardBorderColor
+import me.rerere.rikkahub.ui.theme.cardContainerColor
+import me.rerere.rikkahub.ui.theme.resolveShadowElevationDp
 
 private val CardGroupCorner = 18.dp
 private val CardGroupInnerCorner = 0.dp
+
+internal data class CardGroupThemeTokens(
+    val cardColor: Color,
+    val cardBorder: BorderStroke?,
+    val shadowElevation: Dp,
+    val spacingScale: Float,
+    val corner: Dp,
+    val buttonPalette: ThemeButtonPalette,
+)
+
+internal fun resolveCardGroupThemeTokens(
+    components: ThemeComponentOptions,
+    shapes: ThemeShapeOptions,
+    scheme: androidx.compose.material3.ColorScheme,
+): CardGroupThemeTokens {
+    val spacingScale = components.spacingScale
+        .takeIf { it.isFinite() }
+        ?.coerceIn(0.5f, 2f)
+        ?: 1f
+    val corner = shapes.largeDp
+        .takeIf { it.isFinite() }
+        ?.coerceIn(0f, 64f)
+        ?.dp
+        ?: CardGroupCorner
+    return CardGroupThemeTokens(
+        cardColor = components.cardContainerColor(scheme),
+        cardBorder = components.cardBorderColor(scheme)?.let { BorderStroke(1.dp, it) },
+        shadowElevation = components.resolveShadowElevationDp().dp,
+        spacingScale = spacingScale,
+        corner = corner,
+        buttonPalette = components.buttonPalette(scheme),
+    )
+}
 
 private data class CardGroupItem(
     val onClick: (() -> Unit)?,
@@ -165,9 +209,9 @@ fun CardGroupScope.switchItem(
 )
 
 // 分组里第 index 项的形状，给不方便走 CardGroup 的列表（比如可拖拽排序的）用
-fun cardGroupItemShape(index: Int, count: Int): Shape {
-    val top = if (index == 0) CardGroupCorner else CardGroupInnerCorner
-    val bottom = if (index == count - 1) CardGroupCorner else CardGroupInnerCorner
+fun cardGroupItemShape(index: Int, count: Int, corner: Dp = CardGroupCorner): Shape {
+    val top = if (index == 0) corner else CardGroupInnerCorner
+    val bottom = if (index == count - 1) corner else CardGroupInnerCorner
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
@@ -208,11 +252,13 @@ fun CardGroupValue(
     text: String,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalThemeComponentOptions.current.buttonPalette(MaterialTheme.colorScheme)
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        color = palette.container,
+        contentColor = palette.content,
+        border = palette.border?.let { BorderStroke(1.dp, it) },
     ) {
         Text(
             text = text,
@@ -230,26 +276,30 @@ private fun CardGroupFormItem(
     formContent: @Composable ColumnScope.() -> Unit,
     count: Int,
     index: Int,
+    tokens: CardGroupThemeTokens,
 ) {
     Surface(
         modifier = item.modifier.fillMaxWidth(),
-        shape = cardGroupItemShape(index, count),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = cardGroupItemShape(index, count, tokens.corner),
+        color = tokens.cardColor,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(
+                horizontal = 16.dp * tokens.spacingScale,
+                vertical = 12.dp * tokens.spacingScale,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp * tokens.spacingScale),
         ) {
             if (item.headlineContent != null || item.leadingContent != null || item.trailingContent != null) {
                 Row(
                     // 和 ListItem 一致：带说明文字时，两侧内容靠上对齐
                     verticalAlignment = if (item.supportingContent != null) Alignment.Top else Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp * tokens.spacingScale),
                 ) {
                     item.leadingContent?.invoke()
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp * tokens.spacingScale),
                     ) {
                         item.headlineContent?.let { headline ->
                             ProvideTextStyle(MaterialTheme.typography.bodyLarge, headline)
@@ -275,6 +325,7 @@ private fun CardGroupListItem(
     item: CardGroupItem,
     count: Int,
     index: Int,
+    tokens: CardGroupThemeTokens,
 ) {
     val isFirst = index == 0
     val isLast = index == count - 1
@@ -283,11 +334,11 @@ private fun CardGroupListItem(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val topCorner by animateDpAsState(
-        targetValue = if (isPressed || count == 1 || isFirst) CardGroupCorner else CardGroupInnerCorner,
+        targetValue = if (isPressed || count == 1 || isFirst) tokens.corner else CardGroupInnerCorner,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
     )
     val bottomCorner by animateDpAsState(
-        targetValue = if (isPressed || count == 1 || isLast) CardGroupCorner else CardGroupInnerCorner,
+        targetValue = if (isPressed || count == 1 || isLast) tokens.corner else CardGroupInnerCorner,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
     )
     // 弹性动画回到 0 时会短暂越过零点，负圆角会让 clip 生成轮廓时抛异常
@@ -319,7 +370,7 @@ private fun CardGroupListItem(
         supportingContent = item.supportingContent,
         leadingContent = item.leadingContent,
         trailingContent = item.trailingContent,
-        colors = item.colors ?: ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        colors = item.colors ?: ListItemDefaults.colors(containerColor = tokens.cardColor),
     )
 }
 
@@ -331,27 +382,65 @@ fun CardGroup(
 ) {
     val scope = CardGroupScopeImpl()
     scope.content()
+    val tokens = resolveCardGroupThemeTokens(
+        components = LocalThemeComponentOptions.current,
+        shapes = LocalThemeShapeOptions.current,
+        scheme = MaterialTheme.colorScheme,
+    )
 
     Column(modifier = modifier) {
         if (title != null) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
                 ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-                    Box(modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 8.dp).semantics { heading() }) {
+                    Box(
+                        modifier = Modifier
+                            .padding(
+                                start = 4.dp * tokens.spacingScale,
+                                top = 8.dp * tokens.spacingScale,
+                                bottom = 8.dp * tokens.spacingScale,
+                            )
+                            .semantics { heading() }
+                    ) {
                         title()
                     }
                 }
             }
         }
         val count = scope.items.size
-        scope.items.fastForEachIndexed { index, item ->
-            val formContent = item.formContent
-            if (formContent != null) {
-                CardGroupFormItem(item = item, formContent = formContent, count = count, index = index)
-            } else {
-                CardGroupListItem(item = item, count = count, index = index)
-            }
-            if (index != count - 1) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        if (count > 0) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = tokens.cardColor,
+                shadowElevation = tokens.shadowElevation,
+                border = tokens.cardBorder,
+            ) {
+                Column {
+                    scope.items.fastForEachIndexed { index, item ->
+                        val formContent = item.formContent
+                        if (formContent != null) {
+                            CardGroupFormItem(
+                                item = item,
+                                formContent = formContent,
+                                count = count,
+                                index = index,
+                                tokens = tokens,
+                            )
+                        } else {
+                            CardGroupListItem(
+                                item = item,
+                                count = count,
+                                index = index,
+                                tokens = tokens,
+                            )
+                        }
+                        if (index != count - 1) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

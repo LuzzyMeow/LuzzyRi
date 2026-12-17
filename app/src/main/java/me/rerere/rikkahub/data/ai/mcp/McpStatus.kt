@@ -14,11 +14,17 @@ sealed class McpStatus {
      */
     data class Error(val message: String, val detail: String? = null) : McpStatus() {
         companion object {
-            fun from(throwable: Throwable, fallbackMessage: String? = null): Error {
-                val summary = throwable.message?.takeIf { it.isNotBlank() }
+            fun from(
+                throwable: Throwable,
+                fallbackMessage: String? = null,
+                redact: (String) -> String = { it },
+            ): Error {
+                val rawSummary = throwable.message?.takeIf { it.isNotBlank() }
                     ?: fallbackMessage
                     ?: throwable.javaClass.simpleName
-                return Error(message = summary, detail = throwable.stackTraceToString())
+                val summary = McpSecretPolicy.redactLooseSecrets(redact(rawSummary))
+                val detail = McpSecretPolicy.redactLooseSecrets(redact(throwable.stackTraceToString()))
+                return Error(message = summary, detail = detail)
             }
         }
     }

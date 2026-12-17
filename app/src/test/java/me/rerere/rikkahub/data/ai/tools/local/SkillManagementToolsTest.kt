@@ -1,0 +1,703 @@
+package me.rerere.rikkahub.data.ai.tools.local
+
+import java.io.File
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.skills.SkillArchiveRecord
+import me.rerere.rikkahub.data.skills.SkillArchiveStore
+import me.rerere.rikkahub.data.skills.SkillDocumentEditor
+import me.rerere.rikkahub.data.skills.SkillDocumentValidator
+import me.rerere.rikkahub.data.skills.SkillHistoryStore
+import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.skills.SkillPackageFiles
+import me.rerere.rikkahub.data.skills.SkillPackageSaveResult
+import me.rerere.rikkahub.data.skills.SkillRevisionRecord
+import me.rerere.rikkahub.data.skills.sha256Hex
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import kotlin.uuid.Uuid
+
+class SkillManagementToolsTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun `skill_delete archives attachments and returns an importable recoverable snapshot`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("delete"))
+        val binary = byteArrayOf(1, 2, 3, -4, 127)
+        fixture.backend.install(
+            "alpha",
+            mapOf(
+                "SKILL.md" to skillMarkdown("alpha", "v1", "first").toByteArray(),
+                "assets/data.bin" to binary,
+                "notes.txt" to "attached".toByteArray(),
+            ),
+        )
+        fixture.bind("alpha")
+
+        val result = fixture.invoke(
+            "skill_delete",
+            buildJsonObject { put("name", "alpha") },
+        )
+
+        assertTrue(result.boolean("ok"))
+        assertTrue(result.boolean("deleted"))
+        assertTrue(result.boolean("recoverable"))
+        val archiveId = result.string("archive_id")
+        assertNotNull(archiveId)
+        assertNotNull(fixture.backend.archiveStore.readFiles(archiveId!!))
+        assertFalse(File(fixture.backend.skillsRoot, "alpha").exists())
+        assertTrue("alpha" !in fixture.store.settings.assistants.single().enabledSkills)
+
+        val snapshot = result["snapshot"]!!.jsonObject
+        assertEquals("alpha", snapshot["name"]!!.jsonPrimitive.content)
+        assertTrue(snapshot.containsKey("skill_md"))
+        val attachment = snapshot["files"]!!.jsonArray.first {
+            it.jsonObject["path"]!!.jsonPrimitive.content == "assets/data.bin"
+        }.jsonObject
+        assertEquals("base64", attachment["encoding"]!!.jsonPrimitive.content)
+        assertTrue(attachment.containsKey("content"))
+
+        val restored = fixture.invoke(
+            "skill_restore_archive",
+            buildJsonObject { put("archive_id", archiveId) },
+        )
+        assertTrue(restored.boolean("ok"))
+        assertTrue(restored.boolean("restored"))
+        assertTrue(restored.boolean("bound"))
+        val restoredSkill = fixture.backend.findSkill("alpha")
+        assertNotNull(restoredSkill)
+        assertArrayEquals(binary, fixture.backend.readFiles(restoredSkill!!)["assets/data.bin"])
+        assertTrue("alpha" in fixture.store.settings.assistants.single().enabledSkills)
+    }
+
+    @Test
+    fun `shared skills reject delete and archive without mutating active package`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("shared"))
+        fixture.backend.install(
+            "shared",
+            mapOf("SKILL.md" to skillMarkdown("shared", "v1", "shared").toByteArray()),
+        )
+        fixture.bind("shared")
+        val otherId = Uuid.random()
+        fixture.store.settings = fixture.store.settings.copy(
+            assistants = fixture.store.settings.assistants + Assistant(
+                id = otherId,
+                name = "Other",
+                enabledSkills = setOf("shared"),
+            ),
+        )
+
+        val delete = fixture.invoke(
+            "skill_delete",
+            buildJsonObject { put("name", "shared") },
+        )
+        assertFalse(delete.boolean("ok"))
+        assertEquals("resource_in_use", delete.string("code"))
+        assertTrue(delete["referenced_by"]!!.jsonArray.any {
+            it.jsonObject["assistant_id"]!!.jsonPrimitive.content == otherId.toString()
+        })
+        assertNotNull(fixture.backend.findSkill("shared"))
+        assertTrue(fixture.backend.archiveStore.list().isEmpty())
+
+        val archive = fixture.invoke(
+            "skill_archive",
+            buildJsonObject {
+                put("name", "shared")
+                put("reason", "test")
+            },
+        )
+        assertFalse(archive.boolean("ok"))
+        assertEquals("resource_in_use", archive.string("code"))
+        assertNotNull(fixture.backend.findSkill("shared"))
+        assertTrue(fixture.backend.archiveStore.list().isEmpty())
+        assertTrue("shared" in fixture.store.settings.assistants.first { it.id == otherId }.enabledSkills)
+    }
+
+    @Test
+    fun `skill_update checks expected revision and rolls back files when settings sync fails`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("update"))
+        val original = fixture.backend.install(
+            "alpha",
+            mapOf("SKILL.md" to skillMarkdown("alpha", "v1", "old").toByteArray()),
+        )
+        fixture.bind("alpha")
+        val revision = original.revision
+
+        val wrongRevision = fixture.invoke(
+            "skill_update",
+            buildJsonObject {
+                put("name", "alpha")
+                put("expected_revision", "not-the-current-revision")
+                put("body", "should not write")
+            },
+        )
+        assertFalse(wrongRevision.boolean("ok"))
+        assertEquals("conflict", wrongRevision.string("code"))
+        assertEquals("v1", fixture.backend.readFiles(fixture.backend.findSkill("alpha")!!).getValue("SKILL.md").toString(Charsets.UTF_8).substringAfter("version: ").substringBefore('\n'))
+
+        fixture.store.failNextUpdate = true
+        val failed = fixture.invoke(
+            "skill_update",
+            buildJsonObject {
+                put("name", "alpha")
+                put("new_name", "beta")
+                put("description", "new description")
+                put("body", "new body")
+                put("expected_revision", revision)
+            },
+        )
+        assertFalse(failed.boolean("ok"))
+        assertEquals("operation_failed", failed.string("code"))
+        assertNotNull(fixture.backend.findSkill("alpha"))
+        assertNull(fixture.backend.findSkill("beta"))
+        val afterRollback = fixture.backend.readFiles(fixture.backend.findSkill("alpha")!!)
+            .getValue("SKILL.md").toString(Charsets.UTF_8)
+        assertTrue(afterRollback.contains("name: alpha"))
+        assertTrue(afterRollback.contains("v1"))
+        assertTrue("alpha" in fixture.store.settings.assistants.single().enabledSkills)
+
+        val saved = fixture.invoke(
+            "skill_update",
+            buildJsonObject {
+                put("name", "alpha")
+                put("expected_revision", revision)
+                put("description", "updated")
+                put("body", "updated body")
+            },
+        )
+        assertTrue(saved.boolean("ok"))
+        assertTrue(saved.boolean("updated"))
+        assertTrue(saved["changed_fields"]!!.jsonArray.any { it.jsonPrimitive.content == "description" })
+        assertNotNull(saved["before"])
+        assertNotNull(saved["after"])
+        assertTrue(
+            fixture.backend.readFiles(fixture.backend.findSkill("alpha")!!)
+                .getValue("SKILL.md").toString(Charsets.UTF_8)
+                .contains("updated"),
+        )
+
+        val saveConflict = fixture.invoke(
+            "skill_save",
+            buildJsonObject {
+                put("name", "alpha")
+                put("content", skillMarkdown("alpha", "v3", "save"))
+                put("expected_revision", revision)
+            },
+        )
+        assertFalse(saveConflict.boolean("ok"))
+        assertEquals("conflict", saveConflict.string("code"))
+    }
+
+    @Test
+    fun `skill_list and skill_get calculate shared deletable and referenced_by from actual bindings`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("inventory"))
+        fixture.backend.install(
+            "alpha",
+            mapOf("SKILL.md" to skillMarkdown("alpha", "v1", "desc").toByteArray()),
+        )
+        fixture.bind("alpha")
+        val otherId = Uuid.random()
+        fixture.store.settings = fixture.store.settings.copy(
+            assistants = fixture.store.settings.assistants + Assistant(
+                id = otherId,
+                name = "Other",
+                enabledSkills = setOf("alpha"),
+            ),
+        )
+
+        val listed = fixture.invoke("skill_list", buildJsonObject {})
+        val inventory = listed["skills"]!!.jsonArray.single().jsonObject
+        assertTrue(inventory.boolean("shared"))
+        assertFalse(inventory.boolean("deletable"))
+        assertTrue(inventory["referenced_by"]!!.jsonArray.any {
+            it.jsonObject["assistant_id"]!!.jsonPrimitive.content == otherId.toString()
+        })
+
+        val detail = fixture.invoke(
+            "skill_get",
+            buildJsonObject { put("name", "alpha") },
+        )["skill"]!!.jsonObject
+        assertTrue(detail.boolean("shared"))
+        assertFalse(detail.boolean("deletable"))
+        assertTrue(detail["referenced_by"]!!.jsonArray.any {
+            it.jsonObject["assistant_id"]!!.jsonPrimitive.content == otherId.toString()
+        })
+
+        fixture.store.settings = fixture.store.settings.copy(
+            assistants = fixture.store.settings.assistants.filterNot { it.id == otherId },
+        )
+        val solo = fixture.invoke("skill_list", buildJsonObject {})["skills"]!!.jsonArray.single().jsonObject
+        assertFalse(solo.boolean("shared"))
+        assertTrue(solo.boolean("deletable"))
+        assertTrue(solo["referenced_by"]!!.jsonArray.isEmpty())
+    }
+
+    @Test
+    fun `skill_create dry run matches name rule and skill_import rejects duplicate attachment paths`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("create-import"))
+        val mismatch = fixture.invoke(
+            "skill_create",
+            buildJsonObject {
+                put("name", "target")
+                put("content", skillMarkdown("other", "v1", "desc"))
+                put("dry_run", true)
+            },
+        )
+        assertTrue(mismatch.boolean("ok"))
+        assertFalse(mismatch.boolean("valid"))
+        assertFalse(mismatch.boolean("would_create"))
+        assertFalse(mismatch.boolean("name_matches_target"))
+
+        val mismatchActual = fixture.invoke(
+            "skill_create",
+            buildJsonObject {
+                put("name", "target")
+                put("content", skillMarkdown("other", "v1", "desc"))
+            },
+        )
+        assertFalse(mismatchActual.boolean("ok"))
+        assertEquals("validation_failed", mismatchActual.string("code"))
+        assertNull(fixture.backend.findSkill("target"))
+
+        val duplicateImport = fixture.invoke(
+            "skill_import",
+            buildJsonObject {
+                put(
+                    "package",
+                    buildJsonObject {
+                        put("skill_md", skillMarkdown("dup", "v1", "desc"))
+                        put(
+                            "files",
+                            JsonArray(
+                                listOf(
+                                    buildJsonObject {
+                                        put("path", "a.txt")
+                                        put("content", "one")
+                                    },
+                                    buildJsonObject {
+                                        put("path", "./a.txt")
+                                        put("content", "two")
+                                    },
+                                ),
+                            ),
+                        )
+                    },
+                )
+            },
+        )
+        assertFalse(duplicateImport.boolean("ok"))
+        assertEquals("invalid_argument", duplicateImport.string("code"))
+        assertEquals("package.files[1].path", duplicateImport.string("field"))
+        assertNull(fixture.backend.findSkill("dup"))
+    }
+
+    @Test
+    fun `skill_import overwrite with bind false reports actual binding and snapshots`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("import-bind"))
+        fixture.backend.install(
+            "alpha",
+            mapOf("SKILL.md" to skillMarkdown("alpha", "v1", "before").toByteArray()),
+        )
+        fixture.bind("alpha")
+
+        val result = fixture.invoke(
+            "skill_import",
+            buildJsonObject {
+                put(
+                    "package",
+                    buildJsonObject {
+                        put("skill_md", skillMarkdown("alpha", "v2", "after"))
+                        put(
+                            "files",
+                            JsonArray(
+                                listOf(
+                                    buildJsonObject {
+                                        put("path", "attachment.txt")
+                                        put("encoding", "utf8")
+                                        put("content", "new attachment")
+                                    },
+                                ),
+                            ),
+                        )
+                    },
+                )
+                put("overwrite", true)
+                put("bind", false)
+            },
+        )
+
+        assertTrue(result.boolean("ok"))
+        assertTrue(result.boolean("imported"))
+        assertTrue(result.boolean("overwrote"))
+        assertFalse(result.boolean("requested_bind"))
+        assertTrue(result.boolean("bound"))
+        assertTrue(result["skill"]!!.jsonObject.boolean("bound"))
+        assertTrue("alpha" in fixture.store.settings.assistants.single().enabledSkills)
+        assertTrue(result["changed_fields"]!!.jsonArray.any { it.jsonPrimitive.content == "content" })
+        assertTrue(result["changed_fields"]!!.jsonArray.any { it.jsonPrimitive.content == "files" })
+        assertNotNull(result["before"])
+        assertNotNull(result["after"])
+        assertNotNull(fixture.backend.readFiles(fixture.backend.findSkill("alpha")!!)["attachment.txt"])
+    }
+
+    @Test
+    fun `skill_restore preserves attachments and renamed identity from moved history`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("restore"))
+        val binary = byteArrayOf(9, 8, 7, -1)
+        fixture.backend.install(
+            "alpha",
+            mapOf(
+                "SKILL.md" to skillMarkdown("alpha", "v1", "old").toByteArray(),
+                "assets/old.bin" to binary,
+            ),
+        )
+        fixture.bind("alpha")
+
+        val secondVersion = fixture.invoke(
+            "skill_update",
+            buildJsonObject {
+                put("name", "alpha")
+                put("content", skillMarkdown("alpha", "v2", "second"))
+            },
+        )
+        assertTrue(secondVersion.boolean("ok"))
+
+        val renamed = fixture.invoke(
+            "skill_update",
+            buildJsonObject {
+                put("name", "alpha")
+                put("new_name", "beta")
+                put("body", "renamed body")
+            },
+        )
+        assertTrue(renamed.boolean("ok"))
+        assertTrue(renamed.boolean("renamed"))
+        assertNull(fixture.backend.findSkill("alpha"))
+        assertNotNull(fixture.backend.findSkill("beta"))
+        assertTrue(fixture.backend.listHistory("alpha", 20).isEmpty())
+        val historyAfterRename = fixture.backend.listHistory("beta", 20)
+        assertTrue(historyAfterRename.any { it.version == "v1" })
+        assertTrue(historyAfterRename.any { it.version == "v2" })
+
+        val imported = fixture.invoke(
+            "skill_import",
+            buildJsonObject {
+                put(
+                    "package",
+                    buildJsonObject {
+                        put("skill_md", skillMarkdown("beta", "v4", "fourth"))
+                        put(
+                            "files",
+                            JsonArray(
+                                listOf(
+                                    buildJsonObject {
+                                        put("path", "assets/new.bin")
+                                        put("encoding", "base64")
+                                        put("content", "AQID")
+                                    },
+                                ),
+                            ),
+                        )
+                    },
+                )
+                put("overwrite", true)
+            },
+        )
+        assertTrue(imported.boolean("ok"))
+        assertNull(fixture.backend.findSkill("beta")!!.let { fixture.backend.readFiles(it)["assets/old.bin"] })
+        val v1Revision = fixture.backend.listHistory("beta", 20).first { it.version == "v1" }
+
+        val restored = fixture.invoke(
+            "skill_restore",
+            buildJsonObject {
+                put("name", "beta")
+                put("revision", v1Revision.revision)
+            },
+        )
+        assertTrue(restored.boolean("ok"))
+        assertTrue(restored.boolean("restored"))
+        assertTrue(restored["changed_fields"]!!.jsonArray.any { it.jsonPrimitive.content == "files" })
+        assertFalse(restored.boolean("renamed"))
+        val restoredFiles = fixture.backend.readFiles(fixture.backend.findSkill("beta")!!)
+        assertArrayEquals(binary, restoredFiles["assets/old.bin"])
+        assertNull(restoredFiles["assets/new.bin"])
+        val restoredMd = restoredFiles.getValue("SKILL.md").toString(Charsets.UTF_8)
+        assertTrue(restoredMd.contains("name: beta"))
+        assertTrue(restoredMd.contains("old"))
+        assertTrue(restoredMd.contains("v1"))
+    }
+
+    @Test
+    fun `concurrent skill_update with the same expected revision has one conflict`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("concurrent"))
+        val original = fixture.backend.install(
+            "race",
+            mapOf("SKILL.md" to skillMarkdown("race", "v1", "old").toByteArray()),
+        )
+        fixture.bind("race")
+
+        val responses = listOf("one", "two").map { value ->
+            async {
+                fixture.invoke(
+                    "skill_update",
+                    buildJsonObject {
+                        put("name", "race")
+                        put("expected_revision", original.revision)
+                        put("body", value)
+                    },
+                )
+            }
+        }.awaitAll()
+        assertEquals(1, responses.count { it.boolean("ok") })
+        assertEquals(1, responses.count { !it.boolean("ok") && it.string("code") == "conflict" })
+        val saved = fixture.backend.readFiles(fixture.backend.findSkill("race")!!)
+            .getValue("SKILL.md").toString(Charsets.UTF_8)
+        assertTrue(saved.contains("one") || saved.contains("two"))
+    }
+
+    private class Fixture(root: File) {
+        val backend = FakeSkillBackend(root)
+        val ownerId: Uuid = Uuid.random()
+        val store = MemorySkillStore(
+            ownerId = ownerId,
+            settings = Settings(
+                assistants = listOf(Assistant(id = ownerId, name = "Owner")),
+            ),
+        )
+        val tools: List<Tool> = skillTools(store, backend)
+
+        fun bind(name: String) {
+            store.settings = store.settings.copy(
+                assistants = store.settings.assistants.map {
+                    if (it.id == ownerId) it.copy(enabledSkills = it.enabledSkills + name) else it
+                },
+            )
+        }
+
+        suspend fun invoke(name: String, args: JsonObject): JsonObject =
+            invokeTool(tools, name, args)
+    }
+
+    private fun skillMarkdown(name: String, version: String, description: String): String =
+        "---\nname: $name\ndescription: $description\nversion: $version\n---\n\nbody"
+}
+
+private class MemorySkillStore(
+    override val ownerId: Uuid,
+    var settings: Settings,
+) : SelfResourceStore {
+    var failNextUpdate = false
+
+    override suspend fun readSettings(): Settings = settings
+
+    override suspend fun update(transform: (Settings, Assistant) -> Settings): Settings {
+        if (failNextUpdate) {
+            failNextUpdate = false
+            error("settings update failed")
+        }
+        val owner = settings.assistants.first { it.id == ownerId }
+        settings = transform(settings, owner)
+        return settings
+    }
+}
+
+private class FakeSkillBackend(root: File) : SkillToolBackend {
+    val skillsRoot: File = File(root, "skills").apply { mkdirs() }
+    val archiveStore = SkillArchiveStore(File(root, "archives"))
+    private val historyStore = SkillHistoryStore(File(root, "history"))
+    private val metadata = linkedMapOf<String, SkillMetadata>()
+
+    fun install(name: String, files: Map<String, ByteArray>): SkillMetadata {
+        val dir = File(skillsRoot, name)
+        dir.mkdirs()
+        files.forEach { (path, bytes) ->
+            val target = File(dir, path)
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+        }
+        val skill = metadataFor(name, dir, files)
+        metadata[name] = skill
+        return skill
+    }
+
+    override fun listInstalled(): List<SkillMetadata> = metadata.values.toList()
+
+    override fun findSkill(name: String): SkillMetadata? = metadata[name]
+
+    override fun userDirectoryExists(name: String): Boolean =
+        runCatching { File(skillsRoot, name).exists() }.getOrDefault(false)
+
+    override fun readFiles(skill: SkillMetadata): Map<String, ByteArray> =
+        runCatching { SkillPackageFiles.collect(skill.skillDir) }.getOrDefault(emptyMap())
+
+    override fun savePackage(
+        targetName: String,
+        files: Map<String, ByteArray>,
+        replacing: SkillMetadata?,
+        reason: String,
+        recordHistory: Boolean,
+    ): SkillPackageSaveResult? {
+        val normalized = SkillPackageFiles.normalizeAndValidate(files)
+        val content = normalized.getValue("SKILL.md").toString(Charsets.UTF_8)
+        val validation = SkillDocumentValidator.inspect(content)
+        if (!validation.valid || validation.name != targetName) return null
+        val targetDir = File(skillsRoot, targetName)
+        if (replacing == null && targetDir.exists()) return null
+        if (replacing != null && replacing.builtin) return null
+        if (replacing == null) {
+            historyStore.clear(targetName)
+        }
+        val oldFiles = replacing?.let { readFiles(it) }.orEmpty()
+        val beforeRevision = if (recordHistory && replacing != null) {
+            historyStore.record(replacing, oldFiles, reason)
+        } else {
+            null
+        }
+        val previousDir = replacing?.skillDir
+        if (previousDir != null && previousDir != targetDir && previousDir.exists()) {
+            previousDir.deleteRecursively()
+        }
+        targetDir.deleteRecursively()
+        targetDir.mkdirs()
+        normalized.forEach { (path, bytes) ->
+            val target = File(targetDir, path)
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+        }
+        if (replacing != null) metadata.remove(replacing.name)
+        if (replacing != null && replacing.name != targetName) {
+            historyStore.move(replacing.name, targetName)
+        }
+        val saved = metadataFor(targetName, targetDir, normalized)
+        metadata[targetName] = saved
+        return SkillPackageSaveResult(
+            skill = saved,
+            beforeRevision = beforeRevision,
+            changedFiles = normalized.keys.filter { path ->
+                oldFiles[path]?.contentEquals(normalized[path]) != true
+            }.sorted(),
+        )
+    }
+
+    override suspend fun deleteSkill(skill: SkillMetadata): Boolean {
+        if (skill.builtin) return false
+        val dir = skill.skillDir
+        if (!dir.exists() || !dir.deleteRecursively()) return false
+        metadata.remove(skill.name)
+        historyStore.clear(skill.name)
+        return true
+    }
+
+    override fun listHistory(name: String, limit: Int): List<SkillRevisionRecord> =
+        historyStore.list(name, limit)
+
+    override fun readRevision(name: String, revision: String): Map<String, ByteArray>? =
+        historyStore.readPackage(name, revision)
+
+    override fun restoreRevision(
+        skill: SkillMetadata,
+        revision: String,
+        reason: String,
+    ): SkillPackageSaveResult? {
+        val archived = historyStore.readPackage(skill.name, revision) ?: return null
+        val skillMd = archived["SKILL.md"]?.toString(Charsets.UTF_8) ?: return null
+        val validation = SkillDocumentValidator.inspect(skillMd)
+        val restoredMd = if (validation.name != skill.name && validation.frontmatter.isNotEmpty()) {
+            SkillDocumentEditor.patch(skillMd, name = skill.name)
+        } else {
+            skillMd
+        }
+        return savePackage(
+            targetName = skill.name,
+            files = archived.toMutableMap().apply { put("SKILL.md", restoredMd.toByteArray()) },
+            replacing = skill,
+            reason = reason,
+            recordHistory = true,
+        )
+    }
+
+    override fun archivePackage(
+        skill: SkillMetadata,
+        reason: String,
+        boundAssistantIds: List<String>,
+    ): SkillArchiveRecord? {
+        val record = createArchivePackage(skill, reason, boundAssistantIds) ?: return null
+        if (!skill.skillDir.deleteRecursively()) {
+            archiveStore.delete(record.id)
+            return null
+        }
+        metadata.remove(skill.name)
+        historyStore.clear(skill.name)
+        return record
+    }
+
+    override fun createArchivePackage(
+        skill: SkillMetadata,
+        reason: String,
+        boundAssistantIds: List<String>,
+    ): SkillArchiveRecord? =
+        archiveStore.archive(skill, readFiles(skill), reason, boundAssistantIds)
+
+    override fun discardArchive(archiveId: String): Boolean = archiveStore.delete(archiveId)
+
+    override fun listArchives(): List<SkillArchiveRecord> = archiveStore.list()
+
+    override fun readArchiveFiles(archiveId: String): Map<String, ByteArray>? =
+        archiveStore.readFiles(archiveId)
+
+    private fun metadataFor(
+        name: String,
+        dir: File,
+        files: Map<String, ByteArray>,
+    ): SkillMetadata {
+        val content = files.getValue("SKILL.md").toString(Charsets.UTF_8)
+        val validation = SkillDocumentValidator.inspect(content)
+        return SkillMetadata(
+            name = name,
+            description = validation.description.orEmpty(),
+            skillDir = dir,
+            version = validation.version,
+            updatedAt = System.currentTimeMillis(),
+            revision = sha256Hex(content.toByteArray()).take(12),
+        )
+    }
+}
+
+private suspend fun invokeTool(
+    tools: List<Tool>,
+    name: String,
+    args: JsonObject,
+): JsonObject {
+    val tool = tools.first { it.name == name }
+    val text = (tool.execute(args).single() as UIMessagePart.Text).text
+    return Json.parseToJsonElement(text).jsonObject
+}
+
+private fun JsonObject.boolean(key: String): Boolean = getValue(key).jsonPrimitive.boolean
+
+private fun JsonObject.string(key: String): String? =
+    get(key)?.jsonPrimitive?.contentOrNull

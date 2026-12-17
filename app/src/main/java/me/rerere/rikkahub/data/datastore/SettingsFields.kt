@@ -4,6 +4,8 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.rikkahub.data.ai.mcp.McpSecretCodec
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.reflect.KProperty1
 import kotlin.uuid.Uuid
@@ -97,6 +99,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(DYNAMIC_COLOR, Settings::dynamicColor) { copy(dynamicColor = it) },
         plain(THEME_ID, Settings::themeId) { copy(themeId = it) },
         json(CUSTOM_THEMES, Settings::customThemes) { copy(customThemes = it) },
+        json(THEME_REVISIONS, Settings::themeRevisions) { copy(themeRevisions = it) },
         json(DISPLAY_SETTING, Settings::displaySetting) { copy(displaySetting = it) },
         json(NETWORK_SETTING, Settings::networkSetting) { copy(networkSetting = it) },
         plain(DEVELOPER_MODE, Settings::developerMode) { copy(developerMode = it) },
@@ -143,6 +146,8 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         uuid(SELECT_ASSISTANT, Settings::assistantId) { copy(assistantId = it) },
         json(ASSISTANTS, Settings::assistants) { copy(assistants = it) },
         json(ASSISTANT_TAGS, Settings::assistantTags) { copy(assistantTags = it) },
+        json(ARCHIVED_ASSISTANTS, Settings::archivedAssistants) { copy(archivedAssistants = it) },
+        json(ASSISTANT_REVISIONS, Settings::assistantRevisions) { copy(assistantRevisions = it) },
 
         // 搜索
         json(SEARCH_SERVICES, Settings::searchServices) { copy(searchServices = it) },
@@ -150,7 +155,17 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(SEARCH_SELECTED, Settings::searchServiceSelected) { copy(searchServiceSelected = it) },
 
         // MCP
-        json(MCP_SERVERS, Settings::mcpServers) { copy(mcpServers = it) },
+        SettingsField(
+            MCP_SERVERS,
+            Settings::mcpServers,
+            { copy(mcpServers = it) },
+            encode = { JsonInstant.encodeToString(McpSecretCodec.encodeForStorage(it)) },
+            decode = {
+                McpSecretCodec.decodeForStorage(
+                    JsonInstant.decodeFromString<List<McpServerConfig>>(it)
+                )
+            },
+        ),
 
         // WebDAV
         json(WEBDAV_CONFIG, Settings::webDavConfig) { copy(webDavConfig = it) },

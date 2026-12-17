@@ -244,7 +244,10 @@ class RouteActivity : ComponentActivity() {
                         }
                         .build()
                 }
-                LuzzyLaunchExperience(enabled = launchFromHome) {
+                LuzzyLaunchExperience(
+                    enabled = launchFromHome,
+                    restoredActivity = savedInstanceState != null,
+                ) {
                     AppRoutes()
                 }
             }

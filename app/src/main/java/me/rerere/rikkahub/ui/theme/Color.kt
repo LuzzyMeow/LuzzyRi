@@ -63,6 +63,9 @@ data class ExtendColors(
     val gray8: Color,
     val gray9: Color,
     val gray10: Color,
+    val success: Color = Color(0xFF5E9760),
+    val warning: Color = Color(0xFFBB7940),
+    val info: Color = Color(0xFF348BFA),
 )
 
 fun lightExtendColors(): ExtendColors = ExtendColors(

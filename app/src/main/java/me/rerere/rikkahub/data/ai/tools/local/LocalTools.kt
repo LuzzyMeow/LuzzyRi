@@ -68,8 +68,8 @@ class LocalTools(
 
     val rpRandomTool by lazy { buildRpRandomTool() }
 
-    val bilibiliVideoTool by lazy {
-        buildBilibiliVideoTool(bilibiliDataSource) { displayName, mimeType, text ->
+    val bilibiliTools by lazy {
+        buildBilibiliTools(bilibiliDataSource) { displayName, mimeType, text ->
             filesManager.createChatFilesByByteArrays(
                 byteArrays = listOf(text.toByteArray(Charsets.UTF_8)),
                 displayName = displayName,
@@ -183,7 +183,7 @@ class LocalTools(
             tools.add(rpRandomTool)
         }
         if (options.contains(LocalToolOption.BilibiliVideo)) {
-            tools.add(bilibiliVideoTool)
+            tools.addAll(bilibiliTools)
         }
         if (LocalToolOption.KnowledgeBase in options && assistantId.isNotBlank() &&
             knowledgeRepository.accessibleBaseIds(assistantId).isNotEmpty()

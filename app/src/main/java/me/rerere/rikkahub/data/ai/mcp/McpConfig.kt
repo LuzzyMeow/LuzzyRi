@@ -2,8 +2,24 @@ package me.rerere.rikkahub.data.ai.mcp
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.core.InputSchema
 import kotlin.uuid.Uuid
+
+internal const val MCP_ARCHIVE_FORMAT = "luzzyri-mcp-archive-v1"
+
+/**
+ * 解密失败的敏感值只保留原始密文，不回填为可用的运行时凭据。
+ *
+ * 这样普通读取不会崩溃，重新保存时也不会覆盖原密文；如果密钥恢复可用，
+ * 下次解码仍有机会重新解密。
+ */
+@Serializable
+data class McpSecretFailure(
+    val kind: String,
+    val key: String,
+    val encryptedValue: String,
+)
 
 @Serializable
 data class McpCommonOptions(
@@ -12,6 +28,15 @@ data class McpCommonOptions(
     val headers: List<Pair<String, String>> = emptyList(),
     val tools: List<McpTool> = emptyList(),
     val oauth: McpOAuthState? = null,
+    val connectTimeoutSeconds: Int? = null,
+    val readTimeoutSeconds: Int? = null,
+    val writeTimeoutSeconds: Int? = null,
+    val callTimeoutSeconds: Int? = null,
+    val maxReconnectAttempts: Int? = null,
+    val reconnectBaseDelayMs: Long? = null,
+    val reconnectMaxDelayMs: Long? = null,
+    val followRedirects: Boolean? = null,
+    val secretFailures: List<McpSecretFailure> = emptyList(),
 )
 
 /**
@@ -56,7 +81,21 @@ data class McpTool(
     val name: String = "",
     val description: String? = null,
     val inputSchema: InputSchema? = null,
-    val needsApproval: Boolean = false
+    val needsApproval: Boolean = false,
+    val rawInputSchema: JsonObject? = null,
+    val outputSchema: JsonObject? = null,
+)
+
+/**
+ * 可恢复删除的私有归档。落盘前由 [McpSecretCodec] 加密敏感字段。
+ */
+@Serializable
+data class McpServerArchive(
+    val format: String = MCP_ARCHIVE_FORMAT,
+    val archiveId: String,
+    val createdAt: Long,
+    val server: McpServerConfig,
+    val boundAssistantIds: List<Uuid> = emptyList(),
 )
 
 @Serializable

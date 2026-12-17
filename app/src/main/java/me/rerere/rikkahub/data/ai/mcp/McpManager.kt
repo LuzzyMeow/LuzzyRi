@@ -11,11 +11,15 @@ import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import me.rerere.ai.ui.UIMessagePart
@@ -29,6 +33,7 @@ import me.rerere.rikkahub.data.files.saveUploadFromBytes
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.utils.JsonInstant
 import okhttp3.OkHttpClient
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.io.encoding.Base64
 import kotlin.uuid.Uuid
@@ -44,6 +49,11 @@ class McpManager(
     private val appScope: AppScope,
     private val filesManager: FilesManager,
 ) {
+    private companion object {
+        const val ARCHIVE_FOLDER = "mcp_archives"
+    }
+
+    private val archiveMutex = Mutex()
     private val okHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.MINUTES)
@@ -52,9 +62,9 @@ class McpManager(
         .followRedirects(true)
         .build()
 
-    private val httpClient = HttpClient(OkHttp) {
+    private fun buildHttpClient(client: OkHttpClient): HttpClient = HttpClient(OkHttp) {
         engine {
-            preconfigured = okHttpClient
+            preconfigured = client
         }
         install(ContentNegotiation) {
             json(Json {
@@ -65,7 +75,35 @@ class McpManager(
         install(SSE)
     }
 
-    private val statusStore = McpStatusStore()
+    private val httpClient = buildHttpClient(okHttpClient)
+    private val policyHttpClients = ConcurrentHashMap<McpHttpPolicy, HttpClient>()
+
+    private fun httpClientFor(config: McpServerConfig): HttpClient {
+        val policy = config.httpPolicy()
+        if (policy.connectTimeoutSeconds == null &&
+            policy.readTimeoutSeconds == null &&
+            policy.writeTimeoutSeconds == null &&
+            policy.followRedirects == null
+        ) {
+            return httpClient
+        }
+        return policyHttpClients.computeIfAbsent(policy) { key ->
+            val customClient = okHttpClient.newBuilder().apply {
+                key.connectTimeoutSeconds?.let { connectTimeout(it.coerceIn(1, 3600).toLong(), TimeUnit.SECONDS) }
+                key.readTimeoutSeconds?.let { readTimeout(it.coerceIn(1, 3600).toLong(), TimeUnit.SECONDS) }
+                key.writeTimeoutSeconds?.let { writeTimeout(it.coerceIn(1, 3600).toLong(), TimeUnit.SECONDS) }
+                key.followRedirects?.let {
+                    followRedirects(it)
+                    followSslRedirects(it)
+                }
+            }.build()
+            buildHttpClient(customClient)
+        }
+    }
+
+    private val statusStore = McpStatusStore { configId ->
+        settingsStore.settingsFlow.value.mcpServers.firstOrNull { it.id == configId }
+    }
     private val oauthCallbackServer = OAuthLoopbackCallbackServer(
         port = MCP_OAUTH_CALLBACK_PORT,
         callbackPath = MCP_OAUTH_CALLBACK_PATH,
@@ -82,7 +120,7 @@ class McpManager(
     private val sessionRegistry = McpSessionRegistry(
         settingsStore = settingsStore,
         appScope = appScope,
-        httpClient = httpClient,
+        httpClientFor = ::httpClientFor,
         oauthCoordinator = oauthCoordinator,
         statusStore = statusStore,
     )
@@ -98,6 +136,10 @@ class McpManager(
 
     val syncingStatus: StateFlow<Map<Uuid, McpStatus>>
         get() = statusStore.status
+
+    fun statusOf(configId: Uuid): McpStatus = statusStore.status.value[configId] ?: McpStatus.Idle
+
+    fun statusUpdatedAt(configId: Uuid): Long? = statusStore.lastUpdated.value[configId]
 
     fun getClient(config: McpServerConfig): Client? = sessionRegistry.getClient(config.id)
 
@@ -119,8 +161,13 @@ class McpManager(
             sessionRegistry.callTool(serverId, toolName, args)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: McpClientUnavailableException) {
-            return listOf(UIMessagePart.Text("Failed to execute MCP tool: ${e.message ?: e.javaClass.name}"))
+        } catch (e: Throwable) {
+            val config = settingsStore.settingsFlow.value.mcpServers.firstOrNull { it.id == serverId }
+            val message = McpSecretPolicy.redactConfigSecrets(
+                config = config,
+                message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.name,
+            )
+            return listOf(UIMessagePart.Text("Failed to execute MCP tool: $message"))
         }
         return result.content.map { content ->
             when (content) {
@@ -136,6 +183,77 @@ class McpManager(
     suspend fun removeClient(config: McpServerConfig) = sessionRegistry.removeClient(config)
 
     suspend fun syncAll() = sessionRegistry.syncAll()
+
+    suspend fun refreshServer(configId: Uuid) = sessionRegistry.refreshServer(configId)
+
+    internal suspend fun testConnection(config: McpServerConfig): McpConnectionTestResult =
+        sessionRegistry.testConnection(config)
+
+    internal suspend fun archiveServer(
+        server: McpServerConfig,
+        boundAssistantIds: List<Uuid>,
+    ): String = archiveMutex.withLock {
+        val archiveId = "mcp-${Uuid.random()}"
+        val protectedServer = McpSecretCodec.encodeForStorage(listOf(server)).single()
+        val record = McpServerArchive(
+            archiveId = archiveId,
+            createdAt = System.currentTimeMillis(),
+            server = protectedServer,
+            boundAssistantIds = boundAssistantIds.distinct(),
+        )
+        filesManager.saveManagedText(
+            folder = ARCHIVE_FOLDER,
+            text = JsonInstant.encodeToString(record),
+            displayName = "$archiveId.json",
+            mimeType = "application/json",
+        )
+        archiveId
+    }
+
+    internal suspend fun listServerArchives(): List<McpServerArchive> = archiveMutex.withLock {
+        readArchiveRecords().map { record ->
+            record.copy(
+                server = McpSecretCodec.decodeForStorage(listOf(record.server)).single(),
+            )
+        }
+    }
+
+    internal suspend fun loadServerArchive(archiveId: String): McpServerArchive? =
+        archiveMutex.withLock {
+            readArchiveRecords()
+                .firstOrNull { it.archiveId == archiveId }
+                ?.let { record ->
+                    record.copy(
+                        server = McpSecretCodec.decodeForStorage(listOf(record.server)).single(),
+                    )
+                }
+        }
+
+    internal suspend fun removeServerArchive(archiveId: String): Boolean = archiveMutex.withLock {
+        val entity = filesManager.list(ARCHIVE_FOLDER).firstOrNull { candidate ->
+            runCatching {
+                val record = JsonInstant.decodeFromString<McpServerArchive>(
+                    filesManager.getFile(candidate).readText(),
+                )
+                record.archiveId == archiveId
+            }.getOrDefault(false)
+        } ?: return@withLock false
+        filesManager.delete(entity.id, deleteFromDisk = true)
+    }
+
+    private suspend fun readArchiveRecords(): List<McpServerArchive> {
+        val entities = filesManager.list(ARCHIVE_FOLDER)
+        return withContext(Dispatchers.IO) {
+            entities.mapNotNull { entity ->
+                runCatching {
+                    JsonInstant.decodeFromString<McpServerArchive>(
+                        filesManager.getFile(entity).readText(),
+                    )
+                }.getOrNull()
+                    ?.takeIf { it.format == MCP_ARCHIVE_FORMAT }
+            }
+        }
+    }
 
     fun startAuthorization(config: McpServerConfig, context: Context) {
         oauthCoordinator.startAuthorization(config, context)

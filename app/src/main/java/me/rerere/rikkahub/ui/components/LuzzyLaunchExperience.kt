@@ -24,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -68,6 +67,10 @@ private const val REVEAL_DURATION_MS = 420
  */
 private const val MAX_FRAME_STEP_NANOS = 32_000_000L
 
+private object LuzzyLaunchProcessState {
+    var startedInProcess: Boolean = false
+}
+
 private val introEasing = CubicBezierEasing(0.22f, 0f, 0f, 1f)
 private val revealEasing = CubicBezierEasing(0.3f, 0f, 0f, 1f)
 
@@ -106,6 +109,7 @@ private suspend fun driveProgress(
 @Composable
 fun LuzzyLaunchExperience(
     enabled: Boolean = true,
+    restoredActivity: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     if (!enabled) {
@@ -113,28 +117,35 @@ fun LuzzyLaunchExperience(
         return
     }
 
-    var introFinished by rememberSaveable { mutableStateOf(false) }
-    var contentVisible by rememberSaveable { mutableStateOf(false) }
-    var overlayVisible by rememberSaveable { mutableStateOf(true) }
+    // 同一进程内旋转/重建走内容直入。进程死亡后恢复的最近任务没有品牌层兜底时，
+    // 完整聊天路由（WebView/播放器等）会在首帧组合期间阻塞主线程，只剩系统启动窗空白。
+    val processContinuation = restoredActivity && LuzzyLaunchProcessState.startedInProcess
+    val restoredProcessFirstFrame = restoredActivity && !processContinuation
+    var introFinished by remember { mutableStateOf(processContinuation || restoredProcessFirstFrame) }
+    var contentVisible by remember { mutableStateOf(processContinuation) }
+    var overlayVisible by remember { mutableStateOf(!processContinuation) }
     var introProgress by remember { mutableFloatStateOf(if (introFinished) 1f else 0f) }
-    var revealProgress by remember { mutableFloatStateOf(if (introFinished) 1f else 0f) }
+    var revealProgress by remember { mutableFloatStateOf(0f) }
 
     // 用 Unit 作 key：进度是每帧变化的状态，若拿它当 key 会每帧重启协程。
     LaunchedEffect(Unit) {
+        LuzzyLaunchProcessState.startedInProcess = true
         if (!introFinished) {
-            // 只等首帧真正绘制，不再插入固定停顿：品牌动画从第一帧就开始推进。
-            // 首帧本身不画任何 logo（见 LuzzyLaunchScene 中 arrival 驱动的 alpha/scale），
-            // 所以「等一帧」不会留下静止的单 logo 画面。
+            // 品牌场景本身是首个轻量帧；它先画出低透明度品牌图标，再开始完整动画。
             driveProgress(
                 durationMs = INTRO_DURATION_MS,
                 easing = LinearEasing,
             ) { value -> introProgress = value }
             introFinished = true
-            contentVisible = true
+        } else if (restoredProcessFirstFrame) {
+            // 等轻量品牌帧真正绘制后再组合完整路由，避免重路由组合阻塞站在空白启动窗上。
+            withFrameNanos { }
+            withFrameNanos { }
         }
+        contentVisible = true
     }
 
-    LaunchedEffect(contentVisible) {
+    LaunchedEffect(contentVisible, overlayVisible) {
         if (contentVisible && overlayVisible) {
             withFrameNanos { }
             delay(60)
@@ -167,12 +178,14 @@ private fun LuzzyLaunchScene(
     revealProgress: Float,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val arrival = phase(introProgress, start = 0f, end = 0.2f)
+    // 主线程可能在首帧前被数据库初始化阻塞。保留低透明度的品牌图标，
+    // 避免阻塞解除后的第一帧显示空白底色，再由动画推进到完整图标。
+    val arrival = 0.14f + 0.86f * phase(introProgress, start = 0f, end = 0.2f)
     val titleReveal = phase(introProgress, start = 0.24f, end = 0.52f)
     val accentReveal = phase(introProgress, start = 0.18f, end = 0.56f)
     val finalFade = 1f - phase(revealProgress, start = 0f, end = 0.82f)
-    // 起始帧（introProgress = 0）必须不是「完整 logo」：图标透明度与尺寸都由 arrival 相位从 0 起驱动，
-    // 因此第一帧就是动画的第一帧（无图标、无标题），而不是一张静止的单 logo 画面。
+    // 起始帧（introProgress = 0）保持低透明度图标和无标题状态，既能让阻塞后的首帧有品牌
+    // 反馈，也不会变成一张静止的完整 logo 画面。
     val imageScale = (0.86f + 0.14f * arrival) * (1f + 0.025f * revealProgress)
     val cardShape = RoundedCornerShape(40.dp)
 

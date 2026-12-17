@@ -1,18 +1,22 @@
 package me.rerere.rikkahub.ui.theme
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -27,15 +31,12 @@ val LocalExtendColors = compositionLocalOf { ExtendLightColors }
 
 val LocalDarkMode = compositionLocalOf { false }
 
+val LocalThemeComponentOptions = compositionLocalOf { ThemeComponentOptions() }
+
+val LocalThemeShapeOptions = compositionLocalOf { ThemeShapeOptions() }
+
 internal val StudioComposerShape = RoundedCornerShape(17.dp)
 internal val StudioControlShape = RoundedCornerShape(13.dp)
-private val StudioShapes = Shapes(
-    extraSmall = RoundedCornerShape(5.dp),
-    small = RoundedCornerShape(9.dp),
-    medium = StudioControlShape,
-    large = StudioComposerShape,
-    extraLarge = RoundedCornerShape(23.dp),
-)
 
 @Serializable
 enum class ColorMode {
@@ -44,20 +45,36 @@ enum class ColorMode {
     DARK
 }
 
+internal fun resolveThemeDarkMode(
+    systemOptions: ThemeSystemOptions?,
+    colorMode: ColorMode,
+    systemInDark: Boolean,
+): Boolean = when (systemOptions?.colorMode) {
+    "light" -> false
+    "dark" -> true
+    else -> when (colorMode) {
+        ColorMode.SYSTEM -> systemInDark
+        ColorMode.LIGHT -> false
+        ColorMode.DARK -> true
+    }
+}
+
 @Composable
 fun RikkahubTheme(
     colorMode: ColorMode = rememberCurrentColorMode(),
     content: @Composable () -> Unit
 ) {
-    val darkTheme = when (colorMode) {
-        ColorMode.SYSTEM -> isSystemInDarkTheme()
-        ColorMode.LIGHT -> false
-        ColorMode.DARK -> true
-    }
     val settings by rememberUserSettingsState()
     val theme = rememberSelectedTheme(settings.themeId, settings.customThemes)
+    val systemOptions = theme.effectiveSystemOptions()
+    val darkTheme = resolveThemeDarkMode(systemOptions, colorMode, isSystemInDarkTheme())
     val colorScheme = theme.getColorScheme(darkTheme)
-    val extendColors = if (darkTheme) ExtendDarkColors else ExtendLightColors
+    val extendColors = theme.getExtendColors(darkTheme)
+    val typographyOptions = theme.effectiveTypographyOptions()
+    val shapeOptions = theme.effectiveShapeOptions()
+    val componentOptions = theme.effectiveComponentOptions()
+    val typography = buildThemeTypography(typographyOptions)
+    val shapes = shapeOptions.toShapes()
 
     // 更新状态栏图标颜色
     val view = LocalView.current
@@ -84,12 +101,14 @@ fun RikkahubTheme(
     CompositionLocalProvider(
         LocalDarkMode provides darkTheme,
         LocalExtendColors provides extendColors,
+        LocalThemeComponentOptions provides componentOptions,
+        LocalThemeShapeOptions provides shapeOptions,
         LocalOverscrollFactory provides null,
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
-            typography = Typography,
-            shapes = StudioShapes,
+            typography = typography,
+            shapes = shapes,
             content = content,
             motionScheme = MotionScheme.standard()
         )
@@ -100,3 +119,30 @@ val MaterialTheme.extendColors
     @Composable
     @ReadOnlyComposable
     get() = LocalExtendColors.current
+
+val MaterialTheme.themeComponents
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalThemeComponentOptions.current
+
+@Composable
+fun ThemeButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val palette = LocalThemeComponentOptions.current.buttonPalette(MaterialTheme.colorScheme)
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = palette.container,
+            contentColor = palette.content,
+        ),
+        border = palette.border?.let { BorderStroke(1.dp, it) },
+        content = content,
+    )
+}

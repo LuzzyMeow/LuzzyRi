@@ -71,6 +71,7 @@ data class Assistant(
     val isBuiltIn: Boolean = false, // 内置默认助手，固定项只读
     val defaultEmbeddingPicked: Boolean = false, // 默认助手是否已经自动选过向量模型
     val builtInSkillsSeen: Set<String> = emptySet(), // 默认助手已经自动启用过的内置 Skill
+    val description: String = "", // 角色简介/展示说明
 )
 
 /** 固定工具也在运行入口应用，覆盖导入与资源尚未初始化时的设置。 */

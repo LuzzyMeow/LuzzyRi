@@ -24,6 +24,7 @@ import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.shouldInheritAssistantBinding
 import me.rerere.rikkahub.utils.JsonInstant
@@ -353,6 +354,32 @@ class ConversationRepository(
                 lorebookIds = JsonInstant.encodeToString(
                     if (inheritsLorebook) newLorebookIds else lorebookIds
                 ),
+            )
+        }
+    }
+
+    /**
+     * Skill 在应用内改名后同步该角色会话快照里的 enabledSkills。
+     * 只替换仍包含旧名称的会话；未落盘会话配置或无法解析的旧数据保持不动。
+     */
+    suspend fun syncAssistantSkillRename(
+        assistantId: Uuid,
+        previousName: String,
+        newName: String,
+    ) {
+        if (previousName == newName) return
+        conversationDAO.getAllOfAssistant(assistantId.toString()).forEach { row ->
+            if (row.config.isBlank()) return@forEach
+            val config = runCatching {
+                JsonInstant.decodeFromString<ConversationConfig>(row.config)
+            }.getOrNull() ?: return@forEach
+            if (previousName !in config.enabledSkills) return@forEach
+            val updated = config.copy(
+                enabledSkills = (config.enabledSkills - previousName) + newName,
+            )
+            conversationDAO.updateConversationConfig(
+                id = row.id,
+                config = JsonInstant.encodeToString(updated),
             )
         }
     }

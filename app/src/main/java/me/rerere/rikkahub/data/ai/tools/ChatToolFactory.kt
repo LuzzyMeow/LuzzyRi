@@ -57,7 +57,15 @@ internal fun availableCraftAppIds(
 }
 
 // 搜索和 B站结果的列表 UI、引用与 JSON 消费都依赖完整结构，不参与文本截断
-private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = setOf("search_web", "bilibili_video")
+private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = setOf(
+    "search_web",
+    "bilibili_video",
+    "bilibili_search",
+    "bilibili_video_get",
+    "bilibili_subtitle_get",
+    "bilibili_comments_get",
+    "bilibili_danmaku_get",
+)
 
 internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boolean {
     return assistant.enableWebSearch && BuiltInTools.Search !in model.tools
@@ -121,7 +129,15 @@ class ChatToolFactory(
             )
             val ownerId = assistant.id.toString()
             if (LocalToolOption.AssistantManagement in assistant.effectiveLocalTools) {
-                addAll(buildAssistantManagementTools(settingsStore, conversationRepository, ownerId, skillManager))
+                addAll(
+                    buildAssistantManagementTools(
+                        settingsStore = settingsStore,
+                        conversationRepository = conversationRepository,
+                        ownerId = ownerId,
+                        skillManager = skillManager,
+                        workspaceRepository = workspaceRepository,
+                    )
+                )
             }
             if (LocalToolOption.PresetToolManagement in assistant.effectiveLocalTools) {
                 addAll(buildSelfBindingTools(settingsStore, conversationRepository, ownerId))

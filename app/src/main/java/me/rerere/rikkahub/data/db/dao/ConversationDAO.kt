@@ -151,6 +151,9 @@ interface ConversationDAO {
         lorebookIds: String,
     )
 
+    @Query("UPDATE conversationentity SET config = :config WHERE id = :id")
+    suspend fun updateConversationConfig(id: String, config: String)
+
     @Query("SELECT COUNT(*) FROM conversationentity")
     suspend fun countAll(): Int
 

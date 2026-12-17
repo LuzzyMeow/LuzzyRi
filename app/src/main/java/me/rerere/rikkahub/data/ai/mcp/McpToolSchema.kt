@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.mcp
 
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
+import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,6 +28,31 @@ internal fun ToolSchema.toSchema(): InputSchema {
         required = required,
     )
 }
+
+/**
+ * 保留服务端原始 JSON Schema。
+ *
+ * SDK 的 [ToolSchema] 把 `properties`/`required`/`$defs`/`type` 提升为独立字段，
+ * 其余根级关键字（例如 `additionalProperties`、`minProperties`、`title`）
+ * 放进 `additionalKeywords`。落盘与校验都必须使用这份完整对象，不能只保存
+ * 被压平成 [InputSchema.Obj] 的 properties/required。
+ */
+internal fun ToolSchema.toRawSchema(): JsonObject {
+    val result = LinkedHashMap<String, JsonElement>()
+    additionalKeywords?.forEach { (key, value) -> result[key] = value }
+    schema?.let { result["\$schema"] = JsonPrimitive(it) }
+    properties?.let { result["properties"] = it }
+    required?.let { values ->
+        result["required"] = JsonArray(values.map(::JsonPrimitive))
+    }
+    defs?.let { result["\$defs"] = it }
+    type?.let { result["type"] = it }
+    return JsonObject(result)
+}
+
+internal fun Tool.toRawInputSchema(): JsonObject = inputSchema.toRawSchema()
+
+internal fun Tool.toRawOutputSchema(): JsonObject? = outputSchema?.toRawSchema()
 
 // 值为子 Schema（或子 Schema 数组）的关键字
 private val SCHEMA_KEYWORDS = setOf(

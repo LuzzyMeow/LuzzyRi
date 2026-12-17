@@ -4,28 +4,21 @@ import org.yaml.snakeyaml.DumperOptions
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
+import org.yaml.snakeyaml.error.MarkedYAMLException
 import org.yaml.snakeyaml.nodes.Node
 import org.yaml.snakeyaml.nodes.Tag
 import org.yaml.snakeyaml.representer.Representer
 
 object SkillFrontmatterParser {
     private val frontmatterEndRegex = Regex("""\r?\n---(?:\r?\n|$)""")
+    private val topLevelKeyRegex = Regex("""^(["']?)([A-Za-z0-9_.-]+)\1\s*:(?:\s|$)""")
 
     fun parse(content: String): SkillFrontmatter {
-        if (!content.startsWith("---")) return SkillFrontmatter.Empty
-        val endRange = findFrontmatterEndRange(content) ?: return SkillFrontmatter.Empty
-        val yamlContent = content.substring(3, endRange.first).trim()
-        if (yamlContent.isEmpty()) return SkillFrontmatter.Empty
-
-        return runCatching {
-            val values = createYaml().load<Any?>(yamlContent) as? Map<*, *>
-                ?: return SkillFrontmatter.Empty
-            SkillFrontmatter(
-                values.entries.mapNotNull { (key, value) ->
-                    (key as? String)?.let { it to value }
-                }.toMap()
-            )
-        }.getOrDefault(SkillFrontmatter.Empty)
+        val inspection = inspect(content)
+        if (!inspection.present || !inspection.closed || inspection.errorMessage != null) {
+            return SkillFrontmatter.Empty
+        }
+        return SkillFrontmatter(inspection.values)
     }
 
     fun extractBody(content: String): String {
@@ -44,6 +37,74 @@ object SkillFrontmatterParser {
             append('\n')
             append(text)
             append('\n')
+        }
+    }
+
+    /**
+     * 详细检查 frontmatter 的结构与解析结果，保留每个顶层字段所在行号，供工具校验和字段级编辑使用。
+     * 行号均为 1-based。
+     */
+    internal fun inspect(content: String): FrontmatterInspection {
+        val lines = content.split('\n').map { it.removeSuffix("\r") }
+        if (lines.isEmpty() || lines.first() != "---") {
+            return FrontmatterInspection(present = false, closed = false)
+        }
+        var closingIndex = -1
+        for (index in 1 until lines.size) {
+            if (lines[index] == "---") {
+                closingIndex = index
+                break
+            }
+        }
+        if (closingIndex < 0) {
+            return FrontmatterInspection(present = true, closed = false)
+        }
+        val keyLines = mutableMapOf<String, Int>()
+        for (index in 1 until closingIndex) {
+            val match = topLevelKeyRegex.matchEntire(lines[index])
+            if (match != null) {
+                keyLines.putIfAbsent(match.groupValues[2], index + 1)
+            }
+        }
+        val yamlContent = lines.subList(1, closingIndex).joinToString("\n")
+        if (yamlContent.isBlank()) {
+            return FrontmatterInspection(
+                present = true,
+                closed = true,
+                closingLine = closingIndex + 1,
+                keyLines = keyLines,
+            )
+        }
+        return runCatching {
+            val loaded = createYaml().load<Any?>(yamlContent)
+            val map = when (loaded) {
+                null -> emptyMap()
+                is Map<*, *> -> loaded.entries.mapNotNull { (key, value) ->
+                    (key as? String)?.let { it to value }
+                }.toMap()
+                else -> error("frontmatter 必须是 YAML 映射")
+            }
+            FrontmatterInspection(
+                present = true,
+                closed = true,
+                closingLine = closingIndex + 1,
+                values = map,
+                keyLines = keyLines,
+            )
+        }.getOrElse { error ->
+            val marked = generateSequence(error as Throwable) { it.cause }
+                .filterIsInstance<MarkedYAMLException>()
+                .firstOrNull()
+            val yamlLine = marked?.problemMark?.line
+            FrontmatterInspection(
+                present = true,
+                closed = true,
+                closingLine = closingIndex + 1,
+                keyLines = keyLines,
+                errorLine = yamlLine?.let { it + 2 } ?: (closingIndex + 1),
+                errorColumn = marked?.problemMark?.column?.plus(1),
+                errorMessage = marked?.problem ?: error.message ?: "frontmatter YAML 无法解析",
+            )
         }
     }
 
@@ -79,6 +140,17 @@ object SkillFrontmatterParser {
         return Yaml(representer, options)
     }
 }
+
+internal data class FrontmatterInspection(
+    val present: Boolean,
+    val closed: Boolean,
+    val closingLine: Int? = null,
+    val values: Map<String, Any?> = emptyMap(),
+    val keyLines: Map<String, Int> = emptyMap(),
+    val errorLine: Int? = null,
+    val errorColumn: Int? = null,
+    val errorMessage: String? = null,
+)
 
 class SkillFrontmatter internal constructor(
     private val values: Map<String, Any?>,

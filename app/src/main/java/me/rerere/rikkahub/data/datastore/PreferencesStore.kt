@@ -104,6 +104,7 @@ class SettingsStore internal constructor(
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val THEME_ID = stringPreferencesKey("theme_id")
         val CUSTOM_THEMES = stringPreferencesKey("custom_themes")
+        val THEME_REVISIONS = stringPreferencesKey("theme_revisions")
         val DISPLAY_SETTING = stringPreferencesKey("display_setting")
         val NETWORK_SETTING = stringPreferencesKey("network_setting")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
@@ -139,6 +140,8 @@ class SettingsStore internal constructor(
         val SELECT_ASSISTANT = stringPreferencesKey("select_assistant")
         val ASSISTANTS = stringPreferencesKey("assistants")
         val ASSISTANT_TAGS = stringPreferencesKey("assistant_tags")
+        val ARCHIVED_ASSISTANTS = stringPreferencesKey("archived_assistants")
+        val ASSISTANT_REVISIONS = stringPreferencesKey("assistant_revisions")
 
         // 搜索
         val SEARCH_SERVICES = stringPreferencesKey("search_services")

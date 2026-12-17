@@ -21,6 +21,14 @@ class SkillManager(
     @Volatile
     private var builtinExtracted = false
 
+    private val historyStore by lazy {
+        SkillHistoryStore(context.filesDir.resolve("skill_history"))
+    }
+
+    private val archiveStore by lazy {
+        SkillArchiveStore(context.filesDir.resolve("skill_archive"))
+    }
+
     fun getSkillsDir(): File {
         val dir = context.filesDir.resolve(FileFolders.SKILLS)
         if (!dir.exists()) dir.mkdirs()
@@ -97,11 +105,156 @@ class SkillManager(
     fun saveSkill(name: String, content: String): SkillMetadata? {
         // 通过原子写入(staging + rename)落盘，避免直接 mkdirs 失败时
         // writeText 抛出 FileNotFoundException 导致崩溃
-        if (!saveSkillFileBytesAtomically(name, mapOf("SKILL.md" to content.toByteArray()))) {
+        val existing = findSkill(name)?.takeUnless { it.builtin }
+        val files = linkedMapOf<String, ByteArray>()
+        if (existing != null) {
+            runCatching { SkillPackageFiles.collect(existing.skillDir) }.getOrNull()?.let(files::putAll)
+        }
+        files["SKILL.md"] = content.toByteArray()
+        if (!saveSkillFileBytesAtomically(name, files)) {
             return null
         }
         val skillDir = resolveSkillDir(name) ?: return null
         return parseSkillDir(skillDir, builtin = false).getOrNull()
+    }
+
+    fun readSkillFiles(skill: SkillMetadata): Map<String, ByteArray> =
+        SkillPackageFiles.collect(skill.skillDir)
+
+    fun listSkillHistory(name: String, limit: Int = 20): List<SkillRevisionRecord> =
+        historyStore.list(name, limit)
+
+    fun readSkillRevision(name: String, revision: String): Map<String, ByteArray>? =
+        historyStore.readPackage(name, revision)
+
+    /**
+     * 仅把完整 Skill 包写入归档，不移除活动目录。调用方完成权限与绑定更新后，
+     * 再通过 [removeSkillDirectory] 删除活动包；失败时可丢弃归档或补偿恢复绑定。
+     */
+    fun createSkillArchive(
+        skill: SkillMetadata,
+        reason: String,
+        boundAssistantIds: List<String>,
+    ): SkillArchiveRecord? {
+        if (skill.builtin) return null
+        val files = runCatching { readSkillFiles(skill) }.getOrNull() ?: return null
+        return archiveStore.archive(skill, files, reason, boundAssistantIds)
+    }
+
+    fun discardSkillArchive(archiveId: String): Boolean = archiveStore.delete(archiveId)
+
+    fun archiveSkill(
+        skill: SkillMetadata,
+        reason: String,
+        boundAssistantIds: List<String>,
+    ): SkillArchiveRecord? {
+        if (skill.builtin) return null
+        val record = createSkillArchive(skill, reason, boundAssistantIds) ?: return null
+        val dir = SkillPaths.resolveSkillDir(getSkillsDir(), skill.skillDir.name)
+        if (dir == null || !dir.exists() || !dir.deleteRecursively()) {
+            archiveStore.delete(record.id)
+            return null
+        }
+        historyStore.clear(skill.name)
+        return record
+    }
+
+    fun listSkillArchives(): List<SkillArchiveRecord> = archiveStore.list()
+
+    fun readSkillArchiveFiles(archiveId: String): Map<String, ByteArray>? =
+        archiveStore.readFiles(archiveId)
+
+    /**
+     * 保存完整 Skill 包并保留全部附属文件；replacing 不为空时会先归档旧版本。
+     * 校验失败抛 [IllegalArgumentException]，I/O 失败返回 null。
+     */
+    fun saveSkillPackage(
+        targetName: String,
+        files: Map<String, ByteArray>,
+        replacing: SkillMetadata? = null,
+        reason: String = "update",
+        recordHistory: Boolean = true,
+    ): SkillPackageSaveResult? {
+        val normalized = SkillPackageFiles.normalizeAndValidate(files)
+        val skillMd = normalized.getValue("SKILL.md").toString(Charsets.UTF_8)
+        val validation = SkillDocumentValidator.inspect(skillMd)
+        require(validation.valid) {
+            validation.issues.firstOrNull { it.severity == SkillValidationSeverity.ERROR }?.message
+                ?: "SKILL.md 校验失败"
+        }
+        require(validation.name == targetName) {
+            "SKILL.md 的 name（${validation.name}）与目标名称（$targetName）不一致"
+        }
+        if (replacing?.builtin == true) {
+            throw IllegalArgumentException("内置 Skill 只读")
+        }
+        val targetDir = resolveSkillDir(targetName)
+        if (targetDir == null) {
+            throw IllegalArgumentException("Skill 名称不能作为目录名")
+        }
+        val targetCanonical = targetDir.canonicalFile
+        val previousCanonical = replacing?.skillDir?.canonicalFile
+        if (replacing == null && targetDir.exists()) {
+            throw IllegalArgumentException("同名 Skill 已存在")
+        }
+        if (replacing != null && targetDir.exists() && targetCanonical != previousCanonical) {
+            throw IllegalArgumentException("目标名称已被其他 Skill 占用")
+        }
+        // 新建同名 Skill 时清理旧对象残留；改名的目标历史先保留，成功写入后再迁移旧对象历史。
+        if (replacing == null) {
+            historyStore.clear(targetName)
+        }
+        val beforeRevision = if (recordHistory && replacing != null) {
+            val oldFiles = runCatching { skillFileBytes(replacing) }.getOrNull().orEmpty()
+            historyStore.record(replacing, oldFiles, reason)
+        } else {
+            null
+        }
+        val changedFiles = if (replacing == null) {
+            normalized.keys.sorted()
+        } else {
+            val oldFiles = runCatching { skillFileBytes(replacing) }.getOrDefault(emptyMap())
+            (oldFiles.keys + normalized.keys)
+                .filter { oldFiles[it]?.contentEquals(normalized[it]) != true }
+                .sorted()
+        }
+        if (!writeSkillPackageAtomic(targetName, normalized, replacing?.skillDir)) return null
+        if (replacing != null && replacing.name != targetName) {
+            historyStore.move(replacing.name, targetName)
+        }
+        val metadata = parseSkillDir(checkNotNull(resolveSkillDir(targetName)), builtin = false).getOrNull()
+            ?: return null
+        return SkillPackageSaveResult(
+            skill = metadata,
+            beforeRevision = beforeRevision,
+            changedFiles = changedFiles,
+        )
+    }
+
+    fun restoreSkillRevision(
+        skill: SkillMetadata,
+        revision: String,
+        reason: String = "restore:$revision",
+    ): SkillPackageSaveResult? {
+        if (skill.builtin) return null
+        val archived = historyStore.readPackage(skill.name, revision) ?: return null
+        val skillMd = archived["SKILL.md"]?.toString(Charsets.UTF_8) ?: return null
+        val validation = SkillDocumentValidator.inspect(skillMd)
+        val restoredMd = if (validation.name != skill.name && validation.frontmatter.isNotEmpty()) {
+            SkillDocumentEditor.patch(skillMd, name = skill.name)
+        } else {
+            skillMd
+        }
+        val files = archived.toMutableMap().apply {
+            put("SKILL.md", restoredMd.toByteArray())
+        }
+        return saveSkillPackage(
+            targetName = skill.name,
+            files = files,
+            replacing = skill,
+            reason = reason,
+            recordHistory = true,
+        )
     }
 
     suspend fun deleteSkill(skill: SkillMetadata): Boolean = withContext(Dispatchers.IO) {
@@ -113,6 +266,10 @@ class SkillManager(
         // 目录不存在时 deleteRecursively 也返回 true，需提前拦截，避免误清理启用状态
         if (!skillDir.exists()) return@withContext false
         val deleted = skillDir.deleteRecursively()
+        if (deleted) {
+            // 历史按名称索引；旧对象删除后必须切断名称复用时的历史继承。
+            historyStore.clear(name)
+        }
         // 还有同名技能（被覆盖的内置技能或另一个同名用户技能）会继续生效，保留启用状态
         if (deleted && listSkills().none { it.name == name }) {
             settingsStore.update { settings ->
@@ -127,6 +284,20 @@ class SkillManager(
                 )
             }
         }
+        deleted
+    }
+
+    /**
+     * 只移除用户 Skill 目录并清理该名称的历史，不修改任何角色绑定。
+     * 供工具在锁内完成权限检查与绑定更新后执行单次删除。
+     */
+    suspend fun removeSkillDirectory(skill: SkillMetadata): Boolean = withContext(Dispatchers.IO) {
+        if (skill.builtin) return@withContext false
+        val skillDir = SkillPaths.resolveSkillDir(getSkillsDir(), skill.skillDir.name)
+            ?: return@withContext false
+        if (!skillDir.exists()) return@withContext false
+        val deleted = skillDir.deleteRecursively()
+        if (deleted) historyStore.clear(skill.name)
         deleted
     }
 
@@ -181,10 +352,27 @@ class SkillManager(
             Log.w(TAG, "saveSkillFilesAtomically: Invalid SKILL.md for $skillName")
             return false
         }
+        val normalized = runCatching { SkillPackageFiles.normalizeAndValidate(files) }.getOrElse {
+            Log.w(TAG, "saveSkillFilesAtomically: Invalid package for $skillName", it)
+            return false
+        }
+        return writeSkillPackageAtomic(skillName, normalized, previousDir = null)
+    }
+
+    private fun writeSkillPackageAtomic(
+        directoryName: String,
+        files: Map<String, ByteArray>,
+        previousDir: File?,
+    ): Boolean {
         val skillsDir = getSkillsDir()
-        val targetDir = resolveSkillDir(skillName) ?: return false
-        val stagingDir = createTempSkillDir(skillsDir, skillName, "staging") ?: return false
-        var backupDir: File? = null
+        val targetDir = resolveSkillDir(directoryName) ?: return false
+        val previousCanonical = previousDir?.canonicalFile
+        val targetCanonical = targetDir.canonicalFile
+        val previousIsTarget = previousCanonical != null && previousCanonical == targetCanonical
+        val stagingDir = createTempSkillDir(skillsDir, directoryName, "staging") ?: return false
+        var targetBackup: File? = null
+        var previousBackup: File? = null
+        var committed = false
 
         try {
             for ((relativePath, content) in files) {
@@ -196,34 +384,43 @@ class SkillManager(
             if (!stagingDir.resolve("SKILL.md").exists()) return false
 
             if (targetDir.exists()) {
-                backupDir = createTempSkillDir(skillsDir, skillName, "backup") ?: return false
-                if (!targetDir.renameTo(backupDir)) return false
+                targetBackup = createTempSkillDir(skillsDir, directoryName, "backup") ?: return false
+                check(targetDir.renameTo(targetBackup)) { "无法备份原 Skill 目录" }
             }
 
-            if (!stagingDir.renameTo(targetDir)) {
-                if (backupDir != null && !targetDir.exists()) {
-                    backupDir.renameTo(targetDir)
-                }
-                return false
+            if (!previousIsTarget && previousDir != null && previousDir.exists()) {
+                previousBackup = createTempSkillDir(skillsDir, previousDir.name, "backup")
+                    ?: error("无法创建重命名备份目录")
+                check(previousDir.renameTo(previousBackup)) { "无法备份待重命名的 Skill 目录" }
             }
 
-            backupDir?.deleteRecursively()
+            check(stagingDir.renameTo(targetDir)) { "无法写入新的 Skill 目录" }
+            committed = true
             return true
         } catch (e: Exception) {
-            Log.w(TAG, "saveSkillFilesAtomically: Failed to save $skillName", e)
-            if (backupDir != null && !targetDir.exists()) {
-                backupDir.renameTo(targetDir)
+            Log.w(TAG, "saveSkillFilesAtomically: Failed to save $directoryName", e)
+            if (previousBackup?.exists() == true && previousDir != null && !previousDir.exists()) {
+                previousBackup.renameTo(previousDir)
+            }
+            if (targetBackup?.exists() == true && !targetDir.exists()) {
+                targetBackup.renameTo(targetDir)
             }
             return false
         } finally {
             if (stagingDir.exists()) {
                 stagingDir.deleteRecursively()
             }
-            if (backupDir?.exists() == true && targetDir.exists()) {
-                backupDir.deleteRecursively()
+            if (committed && targetBackup?.exists() == true && targetDir.exists()) {
+                targetBackup.deleteRecursively()
+            }
+            if (committed && previousBackup?.exists() == true && previousDir?.exists() == true) {
+                previousBackup.deleteRecursively()
             }
         }
     }
+
+    private fun skillFileBytes(skill: SkillMetadata): Map<String, ByteArray> =
+        SkillPackageFiles.collect(skill.skillDir)
 
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
         val skillDir = resolveSkillDir(skillName) ?: return false
@@ -249,7 +446,8 @@ class SkillManager(
     private fun parseSkillDir(skillDir: File, builtin: Boolean): Result<SkillMetadata> = runCatching {
         val skillFile = skillDir.resolve("SKILL.md")
         if (!skillFile.isFile) throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
-        val frontmatter = SkillFrontmatterParser.parse(skillFile.readText())
+        val bytes = skillFile.readBytes()
+        val frontmatter = SkillFrontmatterParser.parse(bytes.toString(Charsets.UTF_8))
         val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
             ?: throw InvalidSkillException(InvalidSkillReason.MissingName)
         val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
@@ -260,9 +458,18 @@ class SkillManager(
             compatibility = frontmatter["compatibility"],
             skillDir = skillDir,
             builtin = builtin,
+            version = frontmatter["version"],
+            updatedAt = skillFile.lastModified(),
+            revision = sha256Hex(bytes).take(12),
         )
     }
 }
+
+data class SkillPackageSaveResult(
+    val skill: SkillMetadata,
+    val beforeRevision: SkillRevisionRecord? = null,
+    val changedFiles: List<String> = emptyList(),
+)
 
 /** 用户技能目录下无法识别为技能的目录 */
 data class InvalidSkillDir(
@@ -286,6 +493,9 @@ data class SkillMetadata(
     val skillDir: File,
     /** 内置技能，来自 assets 解压，只读 */
     val builtin: Boolean = false,
+    val version: String? = null,
+    val updatedAt: Long = 0L,
+    val revision: String = "",
 ) {
     val skillFile: File get() = skillDir.resolve("SKILL.md")
 }
