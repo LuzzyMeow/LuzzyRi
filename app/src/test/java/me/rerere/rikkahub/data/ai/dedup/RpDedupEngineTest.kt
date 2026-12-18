@@ -293,6 +293,34 @@ class RpDedupEngineTest {
     }
 
     @Test
+    fun sceneShiftStillFlagsLiteralCompleteCopy() = runBlocking {
+        val previous = "林墨抬头看向门口，走近两步后停顿下来，手指轻轻敲着桌沿。"
+        val report = analyzeChinese(
+            previous,
+            history(previous),
+            userText = "进入新章节，场景切换到城外战场。",
+        )
+
+        assertTrue(report.sceneShifted)
+        assertTrue(report.shouldRewrite)
+        assertTrue(report.hardTriggers.any { it.code == "complete_reply_copy" })
+    }
+
+    @Test
+    fun formatOutputRequestSkipsHardTriggers() = runBlocking {
+        val previous = "夜色压在窗棂上，风从走廊尽头缓缓吹来。林墨站在门边，手指扣住冰冷的金属把手。"
+        val report = analyzeChinese(
+            previous,
+            history(previous),
+            userText = "请按指定格式重新输出上一轮内容。",
+        )
+
+        assertEquals("format_output", report.intent)
+        assertFalse(report.shouldRewrite)
+        assertEquals("accept", report.action)
+    }
+
+    @Test
     fun memoryDisabledForcesBasicDetectionWithoutEmbedding() = runBlocking {
         var calls = 0
         val embedding = RpDedupEmbeddingAvailability(
@@ -666,6 +694,7 @@ class RpDedupEngineTest {
             UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("第一轮"))),
             UIMessage(
                 role = MessageRole.ASSISTANT,
+                finishedAt = kotlinx.datetime.LocalDateTime(2026, 12, 18, 1, 0),
                 parts = listOf(
                     UIMessagePart.Reasoning("隐藏推理"),
                     UIMessagePart.Text("第一轮已接受正文。"),
@@ -695,7 +724,11 @@ class RpDedupEngineTest {
     @Test
     fun branchAndContentChangesProduceDifferentCacheKeysAndBranchIds() {
         val user1 = UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("第一轮")))
-        val reply1 = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("回复。")))
+        val reply1 = UIMessage(
+            role = MessageRole.ASSISTANT,
+            finishedAt = kotlinx.datetime.LocalDateTime(2026, 12, 18, 1, 0),
+            parts = listOf(UIMessagePart.Text("回复。")),
+        )
         val user2 = UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("第二轮")))
         val snapshotA = extractRpDedupHistory(listOf(user1, reply1, user2))
         val editedReply = reply1.copy(parts = listOf(UIMessagePart.Text("被编辑后的回复。")))

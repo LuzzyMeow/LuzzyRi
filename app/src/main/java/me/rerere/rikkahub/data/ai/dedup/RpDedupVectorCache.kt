@@ -37,7 +37,12 @@ internal class RpDedupVectorCache(
     @Synchronized
     fun get(key: RpDedupVectorKey): RpDedupCachedVector? {
         val value = entries[key] ?: return null
-        if (clock() - value.createdAtMs > ttlMs) {
+        if (
+            clock() - value.createdAtMs > ttlMs ||
+            value.dimensions <= 0 ||
+            value.vector.size != value.dimensions ||
+            value.vector.any { !it.isFinite() }
+        ) {
             entries.remove(key)
             return null
         }

@@ -26,6 +26,7 @@ data class RpDedupSettings(
     val maxRetries: Int = 1,
     val historyWindow: Int = 4,
     val embeddingCallLimit: Int = 2,
+    // 历史字段名保留兼容；当前表示启用生成后检测与重写，正文始终实时流式显示。
     val streamBuffering: Boolean = true,
 ) {
     fun normalized(): RpDedupSettings = copy(
@@ -35,3 +36,12 @@ data class RpDedupSettings(
         embeddingCallLimit = embeddingCallLimit.coerceIn(0, 4),
     )
 }
+
+/** 折叠状态下的单行摘要，只取“结果：…”首行，不暴露正文或细节。 */
+internal fun rpDedupNoticeSummary(text: String): String = text
+    .lineSequence()
+    .map { it.trim() }
+    .firstOrNull { it.isNotBlank() }
+    .orEmpty()
+    .removePrefix("结果：")
+    .trim()

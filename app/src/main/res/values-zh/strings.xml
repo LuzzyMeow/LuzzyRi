@@ -133,9 +133,11 @@
   <string name="assistant_page_tool_rp_dedup_title">RP回复去重</string>
   <string name="assistant_page_tool_rp_dedup_desc">降低与近期已接受回复在字词、句式、动作链、段落结构和语义上的重复；仅在 RP增强开启时可用</string>
   <string name="assistant_page_tool_rp_dedup_requires_parent">需先开启“RP增强”；父级关闭时不会运行</string>
+  <string name="assistant_page_tool_rp_dedup_requires_rp_mode">当前角色使用普通记忆模式，RP回复去重仅在 RP 模式角色中生效</string>
   <string name="assistant_page_tool_rp_dedup_embedding_memory_off">已启用基础检测；记忆未启用，不会调用向量模型</string>
   <string name="assistant_page_tool_rp_dedup_embedding_model_missing">已启用基础检测；当前 RP 记忆没有有效的向量嵌入模型</string>
   <string name="assistant_page_tool_rp_dedup_embedding_ready">向量确认将复用 RP 记忆的嵌入模型：%1$s</string>
+  <string name="assistant_page_tool_rp_dedup_embedding_auto">未单独选择记忆嵌入模型，将自动使用首个可用嵌入模型：%1$s</string>
   <string name="assistant_page_tool_rp_dedup_mode_title">运行模式</string>
   <string name="assistant_page_tool_rp_dedup_mode_smart">智能</string>
   <string name="assistant_page_tool_rp_dedup_mode_light">轻量</string>
@@ -151,9 +153,9 @@
   <string name="assistant_page_tool_rp_dedup_history_value">最近 %1$d 条已接受助手回复</string>
   <string name="assistant_page_tool_rp_dedup_embedding_limit_title">单次回复向量调用上限</string>
   <string name="assistant_page_tool_rp_dedup_embedding_limit_value">最多 %1$d 次</string>
-  <string name="assistant_page_tool_rp_dedup_stream_title">流式回复缓冲</string>
-  <string name="assistant_page_tool_rp_dedup_stream_desc">在检测完成前暂存整段回复，避免初稿闪现或被替换；关闭时只应用生成前约束</string>
-  <string name="assistant_page_tool_rp_dedup_stream_off_hint">当前关闭流式缓冲：只应用生成前约束，不执行生成后检测与重写</string>
+  <string name="assistant_page_tool_rp_dedup_stream_title">生成后检测与重写</string>
+  <string name="assistant_page_tool_rp_dedup_stream_desc">正文保持实时流式显示；生成完成后检测重复并自动重写。关闭后仅应用生成前约束，不执行生成后检测与重写</string>
+  <string name="assistant_page_tool_rp_dedup_stream_off_hint">当前关闭生成后检测与重写：只应用生成前约束，不执行检测与重写</string>
   <string name="assistant_page_tool_rp_dedup_settings_expand">展开去重设置</string>
   <string name="assistant_page_tool_rp_dedup_settings_collapse">收起去重设置</string>
   <string name="assistant_page_tool_rp_grep_desc">按关键词检索当前对话原文，返回命中轮次、说话方和对话片段</string>

@@ -487,10 +487,11 @@ internal object RpDedupTextAnalysis {
         val explicitLiterary = literaryExplicitMarkers.firstOrNull { normalized.contains(it.lowercase()) }
         val contextLiterary = literaryContextCues.firstOrNull { normalized.contains(it.lowercase()) }
         return when (intent) {
-            RpDedupIntent.RECAP, RpDedupIntent.QUOTE, RpDedupIntent.REWRITE ->
+            RpDedupIntent.RECAP, RpDedupIntent.QUOTE, RpDedupIntent.REWRITE,
+            RpDedupIntent.FORMAT_OUTPUT ->
                 RpDedupExemption(intent = intent, skip = true)
 
-            RpDedupIntent.IMITATE, RpDedupIntent.FORMAT_OUTPUT ->
+            RpDedupIntent.IMITATE ->
                 RpDedupExemption(
                     intent = intent,
                     thresholdDelta = 0.20f,

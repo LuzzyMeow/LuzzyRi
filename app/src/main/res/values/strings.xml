@@ -133,9 +133,11 @@
   <string name="assistant_page_tool_rp_dedup_title">RP Reply Deduplication</string>
   <string name="assistant_page_tool_rp_dedup_desc">Reduce repeated phrasing, action chains, paragraph structure and semantics against recent accepted replies; available only while RP Enhanced is on</string>
   <string name="assistant_page_tool_rp_dedup_requires_parent">Turn on “RP Enhanced” first; the child capability never runs while its parent is off</string>
+  <string name="assistant_page_tool_rp_dedup_requires_rp_mode">This role uses Normal memory mode; RP Reply Deduplication only runs for roles in RP mode</string>
   <string name="assistant_page_tool_rp_dedup_embedding_memory_off">Basic detection enabled; memory is off, so no embedding model will be called</string>
   <string name="assistant_page_tool_rp_dedup_embedding_model_missing">Basic detection enabled; current RP memory has no valid embedding model</string>
   <string name="assistant_page_tool_rp_dedup_embedding_ready">Semantic checks reuse the RP memory embedding model: %1$s</string>
+  <string name="assistant_page_tool_rp_dedup_embedding_auto">No RP memory embedding model is selected; using the first available embedding model: %1$s</string>
   <string name="assistant_page_tool_rp_dedup_mode_title">Detection mode</string>
   <string name="assistant_page_tool_rp_dedup_mode_smart">Smart</string>
   <string name="assistant_page_tool_rp_dedup_mode_light">Light</string>
@@ -151,9 +153,9 @@
   <string name="assistant_page_tool_rp_dedup_history_value">Last %1$d accepted assistant replies</string>
   <string name="assistant_page_tool_rp_dedup_embedding_limit_title">Embedding call limit per reply</string>
   <string name="assistant_page_tool_rp_dedup_embedding_limit_value">Up to %1$d calls</string>
-  <string name="assistant_page_tool_rp_dedup_stream_title">Buffer streaming replies</string>
-  <string name="assistant_page_tool_rp_dedup_stream_desc">Hold the whole reply until detection finishes so drafts never flash or get replaced; when off, only the pre-generation hint is applied</string>
-  <string name="assistant_page_tool_rp_dedup_stream_off_hint">Streaming buffer is off: only the pre-generation hint applies; post-generation detection and rewrites are skipped</string>
+  <string name="assistant_page_tool_rp_dedup_stream_title">Post-generation check &amp; rewrite</string>
+  <string name="assistant_page_tool_rp_dedup_stream_desc">Keep the reply streaming live, then check for repetition and rewrite after generation finishes; when off, only the pre-generation hint is applied</string>
+  <string name="assistant_page_tool_rp_dedup_stream_off_hint">Post-generation check and rewrite is off: only the pre-generation hint applies; detection and rewrites are skipped</string>
   <string name="assistant_page_tool_rp_dedup_settings_expand">Show dedup settings</string>
   <string name="assistant_page_tool_rp_dedup_settings_collapse">Hide dedup settings</string>
   <string name="assistant_page_tool_rp_grep_desc">Search the current conversation transcript by keyword and return matched turns, speakers, and snippets</string>

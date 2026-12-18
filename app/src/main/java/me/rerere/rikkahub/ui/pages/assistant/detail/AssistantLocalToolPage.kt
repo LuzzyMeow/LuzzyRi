@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -29,6 +30,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +95,7 @@ import me.rerere.rikkahub.data.bilibili.BilibiliLoginState
 import me.rerere.rikkahub.data.craft.compareCraftVersions
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
@@ -890,7 +894,15 @@ private fun AssistantLocalToolContent(
             val rpDedup = assistant.rpDedup.normalized()
             val rpDedupEmbedding = resolveRpDedupEmbedding(settings)
             val showRpDedupRow = rpDedupMatch || searchFilter.isBlank()
-            var rpDedupSettingsExpanded by remember(assistant.id) { mutableStateOf(false) }
+            val rpModeActive = assistant.memoryMode == AssistantMemoryMode.RP
+            var rpDedupSettingsExpanded by rememberSaveable(assistant.id) { mutableStateOf(false) }
+            val onDedupEnabledChange: (Boolean) -> Unit = { checked ->
+                onUpdate(
+                    assistant.copy(
+                        rpDedup = assistant.rpDedup.copy(enabled = checked).normalized(),
+                    )
+                )
+            }
             val rpDedupModeLabels = mapOf(
                 RpDedupMode.SMART to stringResource(R.string.assistant_page_tool_rp_dedup_mode_smart),
                 RpDedupMode.LIGHT to stringResource(R.string.assistant_page_tool_rp_dedup_mode_light),
@@ -919,24 +931,56 @@ private fun AssistantLocalToolContent(
                     title = rpDedupTitle,
                     checked = rpDedup.enabled,
                     enabled = !assistant.isBuiltIn && rpEnhancedOn,
-                    onCheckedChange = { checked ->
-                        onUpdate(
-                            assistant.copy(
-                                rpDedup = assistant.rpDedup.copy(enabled = checked).normalized(),
-                            )
-                        )
-                    },
+                    onCheckedChange = onDedupEnabledChange,
                     dividerBefore = true,
                     visible = showRpDedupRow,
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (rpEnhancedOn) {
+                                IconButton(
+                                    onClick = { rpDedupSettingsExpanded = !rpDedupSettingsExpanded },
+                                ) {
+                                    Icon(
+                                        imageVector = HugeIcons.ArrowDown01,
+                                        contentDescription = stringResource(
+                                            if (rpDedupSettingsExpanded) {
+                                                R.string.assistant_page_tool_rp_dedup_settings_collapse
+                                            } else {
+                                                R.string.assistant_page_tool_rp_dedup_settings_expand
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(if (rpDedupSettingsExpanded) 180f else 0f),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = rpDedup.enabled,
+                                enabled = !assistant.isBuiltIn && rpEnhancedOn,
+                                onCheckedChange = onDedupEnabledChange,
+                            )
+                        }
+                    },
                     description = {
                         val descriptionText = when {
                             !rpEnhancedOn -> stringResource(R.string.assistant_page_tool_rp_dedup_requires_parent)
+                            !rpModeActive -> stringResource(R.string.assistant_page_tool_rp_dedup_requires_rp_mode)
                             !rpDedup.enabled -> rpDedupDescription
                             !settings.rpMemory.enabled ->
                                 stringResource(R.string.assistant_page_tool_rp_dedup_embedding_memory_off)
 
                             !rpDedupEmbedding.available ->
                                 stringResource(R.string.assistant_page_tool_rp_dedup_embedding_model_missing)
+
+                            rpDedupEmbedding.autoSelected -> stringResource(
+                                R.string.assistant_page_tool_rp_dedup_embedding_auto,
+                                rpDedupEmbedding.modelName.orEmpty(),
+                            )
 
                             else -> stringResource(
                                 R.string.assistant_page_tool_rp_dedup_embedding_ready,
@@ -951,46 +995,11 @@ private fun AssistantLocalToolContent(
                     },
                 )
                 AnimatedVisibility(
-                    visible = rpEnhancedOn && rpDedup.enabled && showRpDedupRow,
+                    visible = rpEnhancedOn && rpDedupSettingsExpanded && showRpDedupRow,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut(),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { rpDedupSettingsExpanded = !rpDedupSettingsExpanded }
-                                .padding(start = 50.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (rpDedupSettingsExpanded) {
-                                        R.string.assistant_page_tool_rp_dedup_settings_collapse
-                                    } else {
-                                        R.string.assistant_page_tool_rp_dedup_settings_expand
-                                    }
-                                ),
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = HugeIcons.ArrowDown01,
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .rotate(if (rpDedupSettingsExpanded) 180f else 0f),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = rpDedupSettingsExpanded,
-                            enter = expandVertically() + fadeIn(),
-                            exit = shrinkVertically() + fadeOut(),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         ToolFormRow(
                             icon = HugeIcons.Sparkles,
                             title = stringResource(R.string.assistant_page_tool_rp_dedup_mode_title),
@@ -1176,8 +1185,6 @@ private fun AssistantLocalToolContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                            }
                         }
                     }
                 }

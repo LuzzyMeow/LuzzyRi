@@ -1655,6 +1655,7 @@ class ChatService(
             previous?.let { filesManager.deleteChatFiles(it.files) }
         }
         sessionManager.removeIfIdle(session)
+        requestFactory.invalidateRpDedupCache(conversationId)
         context.writeChatDraft(conversationId, null)
         _conversationDeletedFlow.emit(conversationId)
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除

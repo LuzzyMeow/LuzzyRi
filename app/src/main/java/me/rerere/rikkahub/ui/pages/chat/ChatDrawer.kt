@@ -84,6 +84,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
+import me.rerere.rikkahub.data.model.getStoredAssistantOf
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.ui.components.ai.AssistantPicker
 import me.rerere.rikkahub.ui.components.ui.BackupReminderCard
@@ -320,7 +321,8 @@ fun ChatDrawerContent(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 onClickSetting = {
-                    val currentAssistantId = settings.assistantId
+                    // 打开当前会话实际绑定的角色设置，避免旧会话与全局选中角色不一致时改错角色。
+                    val currentAssistantId = settings.getStoredAssistantOf(current).id
                     navController.navigate(Screen.AssistantDetail(id = currentAssistantId.toString()))
                 }
             )

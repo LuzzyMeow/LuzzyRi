@@ -14,6 +14,7 @@ internal data class RpDedupHistoryPair(
     val message: RpDedupHistoryMessage,
     val analyzed: RpAnalyzedText,
     val weight: Float,
+    val baseWeight: Float,
     val metrics: RpDedupPairMetrics,
 )
 
@@ -40,6 +41,7 @@ private data class RpDedupLocalMatch(
 internal class RpDedupEngine(
     private val cache: RpDedupVectorCache = RpDedupVectorCache(),
     private val embedTimeoutMs: Long = 20_000L,
+    private val onInternalError: (Throwable) -> Unit = {},
 ) {
     fun clearConversation(conversationId: String) {
         cache.clearConversation(conversationId)
@@ -119,13 +121,14 @@ internal class RpDedupEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (error: Throwable) {
+            onInternalError(error)
             fallbackReport(
                 settings = normalizedSettings,
                 embedding = embedding,
                 historyMessageCount = history.size,
                 retryCount = retryCount,
                 failureStage = "detection",
-                failureReason = error.message?.take(160) ?: error.javaClass.simpleName,
+                failureReason = "exception",
             )
         }
     }
@@ -212,21 +215,22 @@ internal class RpDedupEngine(
             userText = context.userText,
             candidateText = candidateText,
         )
-        val weights = window.indices.map { index ->
+        val baseWeights = window.indices.map { index ->
             val distance = window.lastIndex - index
-            val base = when {
+            when {
                 distance == 0 -> 1f
                 distance <= 2 -> 0.70f
                 distance <= 4 -> 0.35f
                 else -> 0.20f
             }
-            if (sceneShifted) base * 0.50f else base
         }
+        val weights = baseWeights.map { base -> if (sceneShifted) base * 0.50f else base }
         val pairs = window.mapIndexed { index, message ->
             RpDedupHistoryPair(
                 message = message,
                 analyzed = analyzedHistory[index],
                 weight = weights[index],
+                baseWeight = baseWeights[index],
                 metrics = RpDedupScoring.scorePair(candidate, analyzedHistory[index]),
             )
         }
@@ -410,18 +414,20 @@ internal class RpDedupEngine(
     ): List<RpDedupHardTrigger> {
         val triggers = mutableListOf<RpDedupHardTrigger>()
         for (pair in pairs) {
-            if (pair.weight < 0.70f) continue
             val metrics = pair.metrics
-            if (candidate.units >= 3 && candidate.comparison.isNotBlank() &&
-                candidate.comparison == pair.analyzed.comparison
-            ) {
-                triggers += RpDedupHardTrigger(
-                    code = "complete_reply_copy",
-                    detail = "整条回复与近期已接受回复完全复制",
-                )
-            }
-            if (!exemption.disableStructureHardTriggers) {
-                if (metrics.consecutiveSentenceRun >= 2 &&
+            val copyWeight = pair.baseWeight
+            val structureWeight = pair.weight
+            if (copyWeight >= 0.70f) {
+                if (candidate.units >= 3 && candidate.comparison.isNotBlank() &&
+                    candidate.comparison == pair.analyzed.comparison
+                ) {
+                    triggers += RpDedupHardTrigger(
+                        code = "complete_reply_copy",
+                        detail = "整条回复与近期已接受回复完全复制",
+                    )
+                }
+                if (!exemption.disableStructureHardTriggers &&
+                    metrics.consecutiveSentenceRun >= 2 &&
                     (metrics.consecutiveSentenceChars >= 20 || metrics.consecutiveSentenceRun >= 3)
                 ) {
                     triggers += RpDedupHardTrigger(
@@ -430,6 +436,24 @@ internal class RpDedupEngine(
                             metrics.repeatedSentenceSnippet?.let { "：${it.take(60)}" }.orEmpty(),
                     )
                 }
+                val candidateLength = candidate.comparison.length.coerceAtLeast(1)
+                val fragmentThreshold = if (candidate.isShort) {
+                    max(12, (candidateLength * 0.80f).roundToInt())
+                } else {
+                    max(RP_DEDUP_LONG_FRAGMENT_CHARS, (candidateLength * 0.55f).roundToInt())
+                }
+                if (candidate.units >= 6 && candidateLength >= 10 &&
+                    metrics.longestFragment >= fragmentThreshold &&
+                    (candidate.isShort || candidate.units >= 30)
+                ) {
+                    triggers += RpDedupHardTrigger(
+                        code = "long_fragment_copy",
+                        detail = "连续重复片段约 ${metrics.longestFragment} 字" +
+                            metrics.repeatedSentenceSnippet?.let { "：${it.take(60)}" }.orEmpty(),
+                    )
+                }
+            }
+            if (structureWeight >= 0.70f && !exemption.disableStructureHardTriggers) {
                 if (metrics.exactParagraphStructure) {
                     triggers += RpDedupHardTrigger(
                         code = "paragraph_structure_repeat",
@@ -454,22 +478,6 @@ internal class RpDedupEngine(
                         detail = "重复了相同动作链：${RpDedupTextAnalysis.actionDisplayChain(metrics.repeatedActionChain)}",
                     )
                 }
-            }
-            val candidateLength = candidate.comparison.length.coerceAtLeast(1)
-            val fragmentThreshold = if (candidate.isShort) {
-                max(12, (candidateLength * 0.80f).roundToInt())
-            } else {
-                max(RP_DEDUP_LONG_FRAGMENT_CHARS, (candidateLength * 0.55f).roundToInt())
-            }
-            if (candidate.units >= 6 && candidateLength >= 10 &&
-                metrics.longestFragment >= fragmentThreshold &&
-                (candidate.isShort || candidate.units >= 30)
-            ) {
-                triggers += RpDedupHardTrigger(
-                    code = "long_fragment_copy",
-                    detail = "连续重复片段约 ${metrics.longestFragment} 字" +
-                        metrics.repeatedSentenceSnippet?.let { "：${it.take(60)}" }.orEmpty(),
-                )
             }
         }
         if (sceneShifted && !exemption.disableStructureHardTriggers) {
@@ -689,6 +697,7 @@ internal class RpDedupEngine(
                         val dimensions = vectors.first().size
                         if (vectors.any { it.size != dimensions }) {
                             unavailableReason = "dimension_mismatch"
+                            (listOf(candidateKey) + historyKeys).forEach(cache::remove)
                         } else {
                             val byText = inputs.indices.associate { inputs[it] to vectors[it] }
                             if (candidateVector == null) {
@@ -711,6 +720,7 @@ internal class RpDedupEngine(
         }
         val candidateVec = candidateVector ?: return SemanticResult(null, false, "embedding_incomplete", maxInputChars)
         if (historyVectors.any { it == null || it.size != candidateVec.size }) {
+            (listOf(candidateKey) + historyKeys).forEach(cache::remove)
             return SemanticResult(null, false, "dimension_mismatch", maxInputChars)
         }
         var best = 0f

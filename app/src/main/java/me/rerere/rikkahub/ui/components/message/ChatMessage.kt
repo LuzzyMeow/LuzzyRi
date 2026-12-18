@@ -96,6 +96,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.RP_DEDUP_TITLE
 import me.rerere.rikkahub.data.model.RpMemoryEntry
 import me.rerere.rikkahub.data.model.isUiOnlyMemoryEmbedding
 import me.rerere.rikkahub.data.model.replaceRegexes
@@ -758,10 +759,18 @@ private fun MessagePartsBlock(
                     val isReasoningOnlyBlock = visibleSteps.fastAll { it is ThinkingStep.ReasoningStep }
                     // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
                     val firstPendingIndex = visibleSteps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
-                    val collapsedVisibleCount = if (firstPendingIndex == -1) {
+                    // RP去重节点始终保留在折叠视图中，否则旧会话长思考链会把它藏起来，用户无法确认是否启用。
+                    val rpDedupIndex = visibleSteps.indexOfFirst {
+                        it is ThinkingStep.NoticeStep && it.notice.title == RP_DEDUP_TITLE
+                    }
+                    val anchorIndex = listOf(firstPendingIndex, rpDedupIndex)
+                        .filter { it >= 0 }
+                        .minOrNull()
+                        ?: -1
+                    val collapsedVisibleCount = if (anchorIndex == -1) {
                         COLLAPSED_VISIBLE_STEPS
                     } else {
-                        maxOf(COLLAPSED_VISIBLE_STEPS, visibleSteps.size - firstPendingIndex)
+                        maxOf(COLLAPSED_VISIBLE_STEPS, visibleSteps.size - anchorIndex)
                     }
                     ChainOfThought(
                         modifier = Modifier.animateContentSize(),

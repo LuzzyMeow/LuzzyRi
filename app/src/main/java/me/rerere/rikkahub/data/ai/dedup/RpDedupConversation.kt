@@ -75,6 +75,8 @@ internal fun candidateRpDedupBranchHash(
 
 internal fun collectAcceptedAssistantBody(message: UIMessage): String {
     if (message.role != MessageRole.ASSISTANT || message.isContextCheckpoint) return ""
+    // 只有完成并已提交的助手消息才进入去重历史；流式中断、失败或取消留下的草稿 finishedAt 为空。
+    if (message.finishedAt == null) return ""
     return message.parts.filterIsInstance<UIMessagePart.Text>()
         .map { it.text.stripRpMemoryCitations().trim() }
         .filter { it.isNotBlank() }
