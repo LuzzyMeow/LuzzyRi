@@ -421,6 +421,42 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `buffered preview is withheld until finishStep commits the final reply`() = runTest {
+        provider.stream {
+            emit(StreamChunk.TextStart("text"))
+            emit(StreamChunk.TextDelta("text", "draft "))
+            emit(StreamChunk.TextDelta("text", "reply"))
+            emit(StreamChunk.TextEnd("text"))
+            finish()
+        }
+        val bufferedHooks = object : AgentHooks by hooks {
+            override suspend fun prepareStep(messages: List<UIMessage>): StepRequest =
+                hooks.prepareStep(messages).copy(bufferPreview = true)
+
+            override suspend fun previewStep(message: UIMessage, newPartsFrom: Int): UIMessage =
+                error("buffered step must not emit intermediate previews")
+
+            override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage =
+                message.copy(
+                    parts = message.parts.mapIndexed { index, part ->
+                        if (index >= newPartsFrom && part is UIMessagePart.Text) {
+                            part.copy(text = "final reply")
+                        } else {
+                            part
+                        }
+                    },
+                )
+        }
+
+        val events = runToEnd(hooks = bufferedHooks)
+        val updates = events.filterIsInstance<AgentEvent.MessageUpdated>()
+
+        assertEquals(1, updates.size)
+        assertEquals(listOf("final reply"), updates.single().message.texts())
+        assertEquals(listOf("final reply"), events.finished().message.texts())
+    }
+
+    @Test
     fun `usage accumulates across steps while context tokens follow the last request`() = runTest {
         provider.stream {
             toolCall("call-1", "search")

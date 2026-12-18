@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.craft.CraftApp
 import me.rerere.rikkahub.data.craft.CraftManifest
+import me.rerere.rikkahub.data.model.RP_DEDUP_CAPABILITY_ID
 import me.rerere.rikkahub.utils.JsonInstant
 import org.koin.core.context.GlobalContext
 
@@ -45,12 +46,33 @@ data class LocalToolDisplayInfo(
 }
 
 /**
+ * 现有工具内部的能力条目，不注册为新的 [LocalToolOption]，也不进入顶层工具绑定列表。
+ */
+data class LocalToolCapability(
+    val id: String,
+    val parent: LocalToolOption,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descriptionRes: Int,
+)
+
+/**
  * 本地工具的展示名称/副标题/分组的唯一数据源。
  *
  * 前端设置页通过 [spec] 的 `titleRes` / `descriptionRes` 渲染 switch 行，
  * 助手管理工具通过 [displayInfo] 解析同一组资源，因此两边不会出现名称漂移。
  */
 object LocalToolCatalog {
+    val capabilities: List<LocalToolCapability> = listOf(
+        LocalToolCapability(
+            id = RP_DEDUP_CAPABILITY_ID,
+            parent = LocalToolOption.RpEnhanced,
+            titleRes = R.string.assistant_page_tool_rp_dedup_title,
+            descriptionRes = R.string.assistant_page_tool_rp_dedup_desc,
+        ),
+    )
+
+    fun capability(id: String): LocalToolCapability? = capabilities.firstOrNull { it.id == id }
+
     val specs: List<LocalToolSpec> = listOf(
         LocalToolSpec(
             LocalToolOption.AssistantManagement,

@@ -189,6 +189,7 @@ val appModule = module {
             templateTransformer = get(),
             workspaceRepository = get(),
             compactionStats = get(),
+            settingsStore = get(),
         )
     }
 

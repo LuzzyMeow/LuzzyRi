@@ -107,4 +107,35 @@ class LocalToolCatalogTest {
         assertFalse(disabled.jsonObject["enabled"]!!.jsonPrimitive.content.toBoolean())
         assertEquals("显示-phone_use", disabled.jsonObject["display_name"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun rpDedupIsACapabilityUnderRpEnhancedNotANewTopLevelTool() {
+        val capability = LocalToolCatalog.capability("rp_dedup")
+        assertNotNull(capability)
+        assertEquals(LocalToolOption.RpEnhanced, capability!!.parent)
+        assertEquals(R.string.assistant_page_tool_rp_dedup_title, capability.titleRes)
+        assertEquals(R.string.assistant_page_tool_rp_dedup_desc, capability.descriptionRes)
+        assertTrue(LocalToolCatalog.specs.none { it.option.assistantToolKey().contains("dedup", ignoreCase = true) })
+        assertTrue(assistantAllToolOptions.none { it.assistantToolKey().contains("dedup", ignoreCase = true) })
+
+        val json = Assistant(localTools = listOf(LocalToolOption.RpEnhanced)).toFullJson(
+            settings = Settings(),
+            includeFieldMetadata = false,
+            localToolDisplay = { option ->
+                LocalToolDisplayInfo(
+                    id = option.assistantToolKey(),
+                    displayName = "显示-${option.assistantToolKey()}",
+                    subtitle = null,
+                    category = "分组",
+                    option = option,
+                )
+            },
+        )
+        val dedup = json["rp_dedup"]!!.jsonObject
+        assertEquals("rp_dedup", dedup["id"]!!.jsonPrimitive.content)
+        assertEquals("rp_enhanced", dedup["parent"]!!.jsonPrimitive.content)
+        assertTrue(dedup["parent_enabled"]!!.jsonPrimitive.content.toBoolean())
+        assertFalse(dedup["enabled"]!!.jsonPrimitive.content.toBoolean())
+        assertFalse(dedup["effective_enabled"]!!.jsonPrimitive.content.toBoolean())
+    }
 }

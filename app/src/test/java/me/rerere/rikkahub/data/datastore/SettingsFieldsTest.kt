@@ -116,6 +116,60 @@ class SettingsFieldsTest {
     }
 
     @Test
+    fun `rp dedup settings are normalized without enabling existing roles`() {
+        val settings = Settings(
+            assistants = listOf(
+                Assistant(
+                    id = id(23),
+                    name = "Existing role",
+                    rpDedup = me.rerere.rikkahub.data.model.RpDedupSettings(
+                        enabled = false,
+                        threshold = 5f,
+                        maxRetries = 9,
+                        historyWindow = 99,
+                        embeddingCallLimit = -1,
+                    ),
+                )
+            )
+        )
+
+        val dedup = settings.normalized().assistants.single().rpDedup
+
+        assertFalse(dedup.enabled)
+        assertEquals(0.95f, dedup.threshold, 0.0001f)
+        assertEquals(2, dedup.maxRetries)
+        assertEquals(8, dedup.historyWindow)
+        assertEquals(0, dedup.embeddingCallLimit)
+    }
+
+    @Test
+    fun `missing rp embedding model stays empty instead of silently picking another model`() {
+        val embedding = me.rerere.ai.provider.Model(
+            modelId = "embedding-available",
+            type = me.rerere.ai.provider.ModelType.EMBEDDING,
+        )
+        val provider = ProviderSetting.OpenAI(models = listOf(embedding))
+
+        val untouched = Settings(
+            providers = listOf(provider),
+            rpMemory = RpMemorySettings(enabled = true, embeddingModelId = null),
+        ).normalized()
+        assertEquals(null, untouched.rpMemory.embeddingModelId)
+
+        val removed = Settings(
+            providers = listOf(provider),
+            rpMemory = RpMemorySettings(enabled = true, embeddingModelId = id(99)),
+        ).normalized()
+        assertEquals(null, removed.rpMemory.embeddingModelId)
+
+        val kept = Settings(
+            providers = listOf(provider),
+            rpMemory = RpMemorySettings(enabled = true, embeddingModelId = embedding.id),
+        ).normalized()
+        assertEquals(embedding.id, kept.rpMemory.embeddingModelId)
+    }
+
+    @Test
     fun `bilibili video option round trips through settings`() {
         val settings = Settings(
             assistants = listOf(

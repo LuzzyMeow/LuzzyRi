@@ -32,6 +32,7 @@ import me.rerere.rikkahub.data.model.AssistantRegex
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DefaultAssistant
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
+import me.rerere.rikkahub.data.model.RP_DEDUP_CAPABILITY_ID
 import me.rerere.rikkahub.data.model.effectiveLocalTools
 import me.rerere.rikkahub.data.model.withTimeInfoEnabled
 import me.rerere.rikkahub.data.skills.sha256Hex
@@ -418,6 +419,7 @@ internal fun assistantChangedFields(before: Assistant, after: Assistant): List<S
         add("time_reminder_interval_minutes")
     }
     if (before.rpGrepResultCount != after.rpGrepResultCount) add("rp_grep_result_count")
+    if (before.rpDedup != after.rpDedup) add("rp_dedup")
     if (before.regexes != after.regexes) add("regexes")
     if (before.customHeaders != after.customHeaders) add("custom_headers")
     if (before.customBodies != after.customBodies) add("custom_bodies")
@@ -506,6 +508,26 @@ internal fun Assistant.toFullJson(
         put("enable_time_reminder", enableTimeReminder || id == DefaultAssistant.id)
         put("time_reminder_interval_minutes", timeReminderIntervalMinutes)
         put("rp_grep_result_count", rpGrepResultCount)
+        put(
+            "rp_dedup",
+            buildJsonObject {
+                val rpEnhancedOn = LocalToolOption.RpEnhanced in effectiveLocalTools
+                put("id", RP_DEDUP_CAPABILITY_ID)
+                put("parent", LocalToolOption.RpEnhanced.assistantToolKey())
+                put("parent_enabled", rpEnhancedOn)
+                put("enabled", rpDedup.enabled)
+                put(
+                    "effective_enabled",
+                    rpDedup.enabled && rpEnhancedOn && memoryMode == AssistantMemoryMode.RP,
+                )
+                put("mode", rpDedup.mode.name.lowercase())
+                put("threshold", rpDedup.threshold)
+                put("max_retries", rpDedup.maxRetries)
+                put("history_window", rpDedup.historyWindow)
+                put("embedding_call_limit", rpDedup.embeddingCallLimit)
+                put("stream_buffering", rpDedup.streamBuffering)
+            },
+        )
         put("regex_count", regexes.size)
         put("custom_header_count", customHeaders.size)
         put("custom_body_count", customBodies.size)

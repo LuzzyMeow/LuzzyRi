@@ -77,6 +77,11 @@ data class StepRequest(
     val retryEmptyStreamWithoutStreaming: Boolean = false,
     val allowTools: Boolean = true,
     val requireVisibleReply: Boolean = false,
+    /**
+     * 为 true 时，本步生成过程中不发送 [AgentEvent.MessageUpdated] 预览；
+     * 调用方可在 [AgentHooks.finishStep] 完成检测、缓冲或重写后，再由循环一次性提交最终消息。
+     */
+    val bufferPreview: Boolean = false,
 )
 
 sealed interface AgentEvent {

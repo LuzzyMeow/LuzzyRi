@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/banner.png" alt="LuzzyRi 2.0.0 首次发布" width="100%">
+  <img src="docs/readme/luzzyri-2.1.0-banner.png" alt="LuzzyRi 2.1.0 · RP回复去重" width="100%">
 </p>
 
 <h1 align="center">LuzzyRi</h1>
@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.0.0-566b76?style=for-the-badge" alt="版本 2.0.0">
-  <img src="https://img.shields.io/badge/build-200-788d85?style=for-the-badge" alt="构建 200">
+  <img src="https://img.shields.io/badge/version-2.1.0-566b76?style=for-the-badge" alt="版本 2.1.0">
+  <img src="https://img.shields.io/badge/build-201-788d85?style=for-the-badge" alt="构建 201">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
@@ -30,29 +30,29 @@
 
 ---
 
-## LuzzyRi 2.0.0 · 首次发布
+## LuzzyRi 2.1.0 · RP回复去重
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，在独立知识库中整理和检索资料，用本地 Markdown 笔记记录想法，并通过工作区、Craft 离线创作工具、画图工具与 B 站只读工具完成更长链路的工作。
 
-**2.0.0 是 LuzzyRi 的首个正式发布版本（构建 200）**。完整的功能清单与本次修复见 [CHANGELOG.md](CHANGELOG.md)。
+**2.1.0（构建 201）在现有 RP 增强工具内部新增「RP回复去重」能力**：生成前读取近期回复结构并追加短约束，生成后先做低成本检测，灰区按需调用 RP 记忆嵌入模型确认，必要时给出具体问题有限重写；最终正文先缓冲再检测，不显示初稿替换。2.0.0 是 LuzzyRi 的首个正式发布版本，完整功能清单与版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 <p align="center">
-  <img src="docs/readme/luzzyri-2.0.0-hero.png" alt="LuzzyRi 2.0.0 产品示意图：角色与会话、模型与服务商、受限工具管线，以及记忆、知识库、笔记和工作区四条本地数据路径" width="100%">
+  <img src="docs/readme/luzzyri-2.1.0-hero.png" alt="LuzzyRi 2.1.0 产品示意图：RP 增强内的回复去重、两阶段检测、向量复用与流式缓冲" width="100%">
 </p>
 
-<p align="center"><sub>LuzzyRi 2.0.0 产品示意图（自制图示，非应用截图）</sub></p>
+<p align="center"><sub>LuzzyRi 2.1.0 产品示意图（自制图示，非应用截图）</sub></p>
 
 ## 功能一览
 
 <p align="center">
-  <img src="docs/readme/luzzyri-2.0.0-features.png" alt="LuzzyRi 2.0.0 首版本功能全景：聊天与角色卡、双模式记忆、独立知识库、本地 Markdown 笔记、工作区与 Craft、画图与 B 站、模型与工具管理、主题与隐私" width="100%">
+  <img src="docs/readme/luzzyri-2.1.0-features.png" alt="LuzzyRi 2.1.0 功能全景：RP回复去重检测项、成本控制、重写与降级策略，以及一次回复的完整流程" width="100%">
 </p>
 
-<p align="center"><sub>首版本功能全景（自制图示，非应用截图）</sub></p>
+<p align="center"><sub>2.1.0 功能全景（自制图示，非应用截图）</sub></p>
 
 | 区域 | 当前能力 |
 |---|---|
-| **聊天与角色** | 流式聊天、RP 分析、思考与工具调用时间线、Markdown/代码块/表格/HTML 面板、CharX 设定卡与条件宏、角色卡 v2 / CharX 导入、世界书、预设、对话分支、消息编辑/重试/朗读/翻译、快捷消息。 |
+| **聊天与角色** | 流式聊天、RP 分析、RP 增强内部的 RP 回复去重（两阶段检测、向量复用、有限重写与流式缓冲）、思考与工具调用时间线、Markdown/代码块/表格/HTML 面板、CharX 设定卡与条件宏、角色卡 v2 / CharX 导入、世界书、预设、对话分支、消息编辑/重试/朗读/翻译、快捷消息。 |
 | **模型与服务商** | 内置 STA1N API🍪、SSLL API、DeepSeek；支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini 等协议；多 API Key、每 Key 协议/并发/消费上限、拖拽轮换与本机消费估算；自定义供应商与默认模型跟随。 |
 | **双模式记忆** | RP 按会话保存逐轮总结与召回，NORMAL 按角色管理 Markdown 记忆与来源证据；整理、补录、召回测试、记忆引用角标与压缩记忆展开；RTK/Weave 上下文压缩。 |
 | **独立知识库** | 文档/PDF/图片 OCR 与多模态嵌入、后台代次索引、崩溃恢复、失败重试与库级诊断；`kb_import_file`、`kb_job_status`、`kb_item_chunks`、`kb_retry`、`kb_library_manage` 等 13 个知识库工具；嵌入模型校验/回退/自动预选。 |
@@ -69,6 +69,8 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 LuzzyRi 支持 OpenAI Chat Completions 与 Responses、Google Gemini、Anthropic Messages 等接口。STA1N 与 SSLL 的内置配置支持按 API Key 选择协议，并可设置并发和消费限制。可接入其他符合相应协议的服务商。
 
 导入角色卡后，可以使用角色描述、首条消息与角色卡资源。PNG 角色卡同时支持 `chara` v2 Base64 与 `ccv3` 原始 JSON，并按消息实际引用的 `<img="名称">` 按需解码角色卡资源；也可以导入 CharX 设定卡与 UI 脚本。选择 RP 记忆时，应用按角色卡导入规则提供预设与工具默认值：**RP 增强工具默认关闭**，副标题提示“仅推荐指令遵循强/参数量大的模型开启”，已有角色手动开启的状态会被保留。旧版 COT/思维链/学习模式预设统一删除并在归一化时清理。
+
+**RP 增强内部的「RP回复去重」**默认关闭，需先开启 RP 增强后再单独启用，不注册为新的顶层工具。启用后会在生成前读取当前分支近期已接受回复的结构模式并追加短临时约束，生成后先做低成本检测（字词、短语、完整句、句式、动作链、段落结构与已完成信息重释），仅在智能/完整模式的灰区或完整候选按需调用当前有效 RP 记忆嵌入模型确认；支持智能、轻量、完整三种模式，默认阈值 0.70、最多重写 1 次，并可配置历史条数、向量调用上限与流式缓冲。重写会给出具体问题和必须保留的剧情/角色事实，失败时放行原创或选择质量更高候选；最终回复先缓冲再检测，不显示初稿替换。向量缓存绑定会话、分支、消息、模型与文本 hash，只存在内存中，不写入长期记忆；记忆关闭或模型不可用时自动降级基础检测。
 
 RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析指令并锁定只输出分析；不足 14 项时清除本次尝试并自动重试一次；分析轮剥离正文输出模式注入并保留角色卡、世界书、记忆与自定义模式注入；校验通过后的正文阶段恢复完整预设与输出转换。
 
@@ -135,10 +137,10 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.0.0) 下载 **LuzzyRi-2.0.0.apk**。当前版本为 **2.0.0，versionCode 200**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。
+从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.1.0) 下载 **LuzzyRi-2.1.0.apk**。当前版本为 **2.1.0，versionCode 201**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。
 
-- APK 大小：109,377,054 字节（约 104.3 MB）
-- SHA-256：`c09006e0f5a366258e9392e0d57fbae9d5d29f93eded4b40b744c738cf8c1395`
+- APK 大小：110,340,112 字节（约 105.2 MB）
+- SHA-256：`db1a6a12e95a0734d9bd71d6f255c4014aad722ea1b8c977db71828bb560b7be`
 
 最低系统版本为 Android 8.0（API 26）。
 

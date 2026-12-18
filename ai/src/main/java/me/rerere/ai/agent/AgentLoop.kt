@@ -103,15 +103,15 @@ internal class AgentLoop(
             modelId = params.model.id,
         )
         var generated = if (request.stream) {
-            stream(step.messages, params, base)
+            stream(step.messages, params, base, bufferPreview = step.bufferPreview)
         } else {
-            generate(step.messages, params, base)
+            generate(step.messages, params, base, bufferPreview = step.bufferPreview)
         }
         val newPartsFrom = base.parts.size
         if (request.stream && step.retryEmptyStreamWithoutStreaming &&
             !generated.hasVisibleOrToolContent(newPartsFrom, includeReasoning = !step.requireVisibleReply)
         ) {
-            generated = generate(step.messages, params, base)
+            generated = generate(step.messages, params, base, bufferPreview = step.bufferPreview)
         }
         if (!step.allowTools) {
             generated = generated.copy(parts = generated.parts.take(newPartsFrom) +
@@ -138,6 +138,7 @@ internal class AgentLoop(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         base: UIMessage,
+        bufferPreview: Boolean,
     ): UIMessage {
         // 多轮工具调用共用同一条助手消息，消息上已有的 usage 和耗时来自之前的步骤。
         // 本步从清空的统计开始（merge 只适合同一次请求内的快照），再与之前的步骤累加。
@@ -154,7 +155,7 @@ internal class AgentLoop(
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
                         // 空响应的 Finish 不能先把空助手消息预览给会话（否则报错后仍留下空气泡）
-                        if (attempt.hasVisibleOrToolContent(base.parts.size)) {
+                        if (!bufferPreview && attempt.hasVisibleOrToolContent(base.parts.size)) {
                             preview(attempt.withStepStats(base, mark.elapsedNow()), newPartsFrom = base.parts.size)
                         }
                     } catch (e: CancellationException) {
@@ -175,6 +176,7 @@ internal class AgentLoop(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         base: UIMessage,
+        bufferPreview: Boolean,
     ): UIMessage {
         // 非流式拿不到首 token 时间，只能统计最后一次尝试的整个请求耗时
         var requestMark = TimeSource.Monotonic.markNow()
@@ -191,7 +193,7 @@ internal class AgentLoop(
             modelId = params.model.id,
             usage = result.usage,
         ).finishReasoning().withStepStats(base, requestTime)
-        if (generated.hasVisibleOrToolContent(base.parts.size)) {
+        if (!bufferPreview && generated.hasVisibleOrToolContent(base.parts.size)) {
             preview(generated, newPartsFrom = base.parts.size)
         }
         return generated

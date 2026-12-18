@@ -52,6 +52,7 @@ data class Assistant(
     ),
     val rpGrepResultCount: Int = 5,
     val rpToolsDefaultVersion: Int = 0,
+    val rpDedup: RpDedupSettings = RpDedupSettings(),
     val luzzyPresetVersion: Int = 0,
     val enableWebSearch: Boolean = false, // 网络搜索开关(每个助手独立)
     val toolCallStrategy: ToolChoiceMode = ToolChoiceMode.AUTO, // 自适应或强制调用工具

@@ -141,6 +141,7 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         assistant.copy(
             chatModelId = assistant.chatModelId?.takeUnless { it in retiredModelIds },
             memoryEmbeddingModelId = assistant.memoryEmbeddingModelId?.takeUnless { it in retiredModelIds },
+            rpDedup = assistant.rpDedup.normalized(),
         )
     }.sortedByDescending { it.isBuiltIn }
     val replaceLegacyBingDefault = this.searchServices.size == 1 &&
@@ -268,7 +269,6 @@ private fun Settings.withValuesInRange(): Settings {
     val embeddingModels = providers.flatMap { it.models }.filter { it.type == ModelType.EMBEDDING }
     val embeddingModelId = rpMemory.embeddingModelId
         ?.takeIf { id -> embeddingModels.any { it.id == id } }
-        ?: embeddingModels.firstOrNull()?.id
     return copy(
         searchServiceSelected = searchServiceSelected.coerceIn(0, (searchServices.size - 1).coerceAtLeast(0)),
         defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),

@@ -49,4 +49,17 @@ class AssistantDefaultsTest {
 
         assertFalse(assistant.enableWebSearch)
     }
+
+    @Test
+    fun rpDedupDefaultsOffAndNeverEnabledByCardDefaults() {
+        assertFalse(Assistant().rpDedup.enabled)
+
+        val imported = Assistant(localTools = listOf(LocalToolOption.RpEnhanced)).withRpCardDefaults()
+        assertTrue(LocalToolOption.RpEnhanced in imported.localTools)
+        assertFalse(imported.rpDedup.enabled)
+
+        val custom = imported.copy(rpDedup = imported.rpDedup.copy(enabled = true))
+            .withRpCardDefaults(clearUserFeatures = false)
+        assertTrue(custom.rpDedup.enabled)
+    }
 }
