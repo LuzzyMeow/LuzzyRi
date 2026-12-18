@@ -16,13 +16,14 @@ object EpubParser {
     fun parse(file: File): String {
         return try {
             ZipFile(file).use { zip ->
+                zip.validateOfficeArchive()
                 val opfPath = findOpfPath(zip)
                     ?: return "Unable to find OPF file in EPUB"
                 val opfDir = opfPath.substringBeforeLast('/', "")
 
                 val opfEntry = zip.getEntry(opfPath)
                     ?: return "Unable to read OPF file in EPUB"
-                val (manifest, spine) = zip.getInputStream(opfEntry).use { parseOpf(it) }
+                val (manifest, spine) = zip.officeInput(opfEntry).use { parseOpf(it) }
 
                 val result = StringBuilder()
                 for (itemId in spine) {
@@ -31,7 +32,7 @@ object EpubParser {
 
                     val itemPath = if (opfDir.isEmpty()) item.href else "$opfDir/${item.href}"
                     val entry = zip.getEntry(itemPath) ?: continue
-                    val content = zip.getInputStream(entry).use { parseXhtml(it) }
+                    val content = zip.officeInput(entry).use { parseXhtml(it) }
                     if (content.isNotBlank()) {
                         result.append(content)
                         result.append("\n\n")
@@ -47,7 +48,7 @@ object EpubParser {
 
     private fun findOpfPath(zip: ZipFile): String? {
         val containerEntry = zip.getEntry("META-INF/container.xml") ?: return null
-        return zip.getInputStream(containerEntry).use { stream ->
+        return zip.officeInput(containerEntry).use { stream ->
             val factory = XmlPullParserFactory.newInstance()
             factory.isNamespaceAware = true
             val parser = factory.newPullParser()

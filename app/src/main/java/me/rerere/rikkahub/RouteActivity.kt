@@ -79,7 +79,7 @@ import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
-import me.rerere.rikkahub.data.files.readChatDraft
+import me.rerere.rikkahub.data.files.hasChatDraft
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
@@ -171,7 +171,10 @@ private var updatePromptedInProcess = false
 
 private fun Intent.sharedUris(): List<Uri> = buildList {
     fun addUri(uri: Uri?) {
-        if (uri != null && uri.scheme != null && uri !in this) add(uri)
+        // 文件候选只接受 content/file；http(s) 链接属于分享文本，不是待复制文件。
+        if (uri != null && (uri.scheme == "content" || uri.scheme == "file") && uri !in this) {
+            add(uri)
+        }
     }
 
     fun addExtra(value: Any?) {
@@ -192,6 +195,22 @@ private fun Intent.sharedUris(): List<Uri> = buildList {
     addExtra(extras?.get(Intent.EXTRA_STREAM))
 }
 
+private fun Intent.sharedText(): String = buildList {
+    fun addText(value: CharSequence?) {
+        value?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let { add(it) }
+    }
+
+    addText(getCharSequenceExtra(Intent.EXTRA_TEXT))
+    clipData?.let { clip ->
+        for (index in 0 until clip.itemCount) {
+            val item = clip.getItemAt(index)
+            addText(item.text)
+            item.uri?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { add(it.toString()) }
+        }
+    }
+    data?.takeIf { it.scheme == "http" || it.scheme == "https" }?.let { add(it.toString()) }
+}.distinct().joinToString("\n")
+
 /** 打开指定会话的聊天页 */
 fun conversationIntent(context: Context, conversationId: String): Intent =
     Intent(context, RouteActivity::class.java).apply {
@@ -200,7 +219,6 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
     }
 
 class RouteActivity : ComponentActivity() {
-    private val externalShareFiles = mutableStateMapOf<String, List<String>>()
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private var explicitConversationId: String? = null
@@ -291,13 +309,11 @@ class RouteActivity : ComponentActivity() {
         val destination = when (intent.action) {
             ACTION_TRANSLATE -> Screen.Translator
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> Screen.ShareHandler(
-                text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
+                text = intent.sharedText(),
                 streamUris = intent.sharedUris().map(Uri::toString),
-                chatId = (backStack.lastOrNull() as? Screen.ShareHandler)?.chatId ?: Uuid.random().toString(),
             )
             Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
-                chatId = (backStack.lastOrNull() as? Screen.ShareHandler)?.chatId ?: Uuid.random().toString(),
             )
             else -> intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
         }
@@ -310,9 +326,6 @@ class RouteActivity : ComponentActivity() {
                         .joinToString("\n"),
                     streamUris = (current.streamUris + destination.streamUris).distinct(),
                 )
-            } else if (destination is Screen.ShareHandler && current is Screen.Chat && current.acceptsExternalShares) {
-                externalShareFiles[current.id] =
-                    (externalShareFiles[current.id].orEmpty() + destination.streamUris).distinct()
             } else {
                 backStack.add(destination)
             }
@@ -371,7 +384,7 @@ class RouteActivity : ComponentActivity() {
         }
         LaunchedEffect(Unit) {
             if (explicitConversationId != null) return@LaunchedEffect
-            if (backStack.lastOrNull() != startScreen || readChatDraft(Uuid.parse(startScreen.id)) != null) {
+            if (backStack.lastOrNull() != startScreen || hasChatDraft(Uuid.parse(startScreen.id))) {
                 return@LaunchedEffect
             }
             val assistantId = settingsStore.awaitLoaded().assistantId
@@ -441,9 +454,7 @@ class RouteActivity : ComponentActivity() {
                                 ChatPage(
                                     id = Uuid.parse(key.id),
                                     text = key.text,
-                                    files = (key.files + externalShareFiles[key.id].orEmpty())
-                                        .distinct()
-                                        .map { it.toUri() },
+                                    files = key.files.distinct().map { it.toUri() },
                                     nodeId = key.nodeId?.let { Uuid.parse(it) },
                                     fileNames = key.fileNames,
                                     fileMimes = key.fileMimes,
@@ -454,7 +465,6 @@ class RouteActivity : ComponentActivity() {
                                 ShareHandlerPage(
                                     text = key.text,
                                     files = key.streamUris,
-                                    chatId = key.chatId,
                                 )
                             }
 
@@ -814,7 +824,6 @@ sealed interface Screen : NavKey {
     data class ShareHandler(
         val text: String,
         val streamUris: List<String> = emptyList(),
-        val chatId: String = Uuid.random().toString(),
     ) : Screen
 
     @Serializable

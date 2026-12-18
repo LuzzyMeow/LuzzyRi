@@ -221,6 +221,9 @@ fun ChatPage(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         vm.flushDraft()
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.syncDraftFromStore()
+    }
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
     var consumedInitialUris by rememberSaveable(id.toString()) { mutableStateOf(emptyList<String>()) }
@@ -688,7 +691,8 @@ private fun ChatPageContent(
                             toaster.show("请先选择模型", type = ToastType.Error)
                             return@ChatInput
                         }
-                        if (inputState.isEditing()) {
+                        val wasEditing = inputState.isEditing()
+                        if (wasEditing) {
                             vm.handleMessageEdit(
                                 parts = inputState.getContents(),
                                 messageId = inputState.editingMessage!!,
@@ -698,9 +702,11 @@ private fun ChatPageContent(
                             vm.handleMessageSend(inputState.getContents())
                         }
                         inputState.clearInput()
+                        if (!wasEditing) vm.clearDraftAfterSend()
                     },
                     onLongSendClick = {
-                        if (inputState.isEditing()) {
+                        val wasEditing = inputState.isEditing()
+                        if (wasEditing) {
                             vm.handleMessageEdit(
                                 parts = inputState.getContents(),
                                 messageId = inputState.editingMessage!!,
@@ -710,6 +716,7 @@ private fun ChatPageContent(
                             vm.handleMessageSend(content = inputState.getContents(), answer = false)
                         }
                         inputState.clearInput()
+                        if (!wasEditing) vm.clearDraftAfterSend()
                     },
                     onUpdateChatModel = vm::setChatModel,
                     onUpdateAssistant = vm::updateAssistant,

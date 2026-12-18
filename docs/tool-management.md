@@ -1,6 +1,6 @@
 # 对话内工具管理协议
 
-状态：生效，对应 LuzzyRi 2.1.1 / 202。
+状态：生效，对应 LuzzyRi 2.2.0 / 203。
 
 本文是 `worldbook_*`、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
 

@@ -18,7 +18,8 @@ fun createSkillTools(
     enabledSkills: Set<String>,
     allSkills: List<SkillMetadata>,
 ): List<Tool> {
-    val available = allSkills.filter { it.name in enabledSkills }
+    // 固定技能顺序，避免目录枚举顺序变化导致系统提示词前缀抖动。
+    val available = allSkills.filter { it.name in enabledSkills }.sortedBy { it.name }
     if (available.isEmpty()) return emptyList()
 
     return listOf(

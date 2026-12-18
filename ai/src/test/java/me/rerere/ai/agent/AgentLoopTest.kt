@@ -11,8 +11,10 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.Tool
@@ -32,7 +34,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 
 class AgentLoopTest {
     private val model = Model(modelId = "test-model")
@@ -45,6 +49,10 @@ class AgentLoopTest {
         stream: Boolean = true,
         maxSteps: Int = 256,
         retry: RetryPolicy = RetryPolicy.NONE,
+        maxToolOutputChars: Int = DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+        maxToolBatchOutputChars: Int = DEFAULT_MAX_TOOL_BATCH_OUTPUT_CHARS,
+        maxToolOutputNonTextParts: Int = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_PARTS,
+        maxToolOutputNonTextBytes: Long = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_BYTES,
     ) = AgentRequest(
         provider = provider,
         providerSetting = ProviderSetting.OpenAI(),
@@ -53,6 +61,10 @@ class AgentLoopTest {
         stream = stream,
         maxSteps = maxSteps,
         retry = retry,
+        maxToolOutputChars = maxToolOutputChars,
+        maxToolBatchOutputChars = maxToolBatchOutputChars,
+        maxToolOutputNonTextParts = maxToolOutputNonTextParts,
+        maxToolOutputNonTextBytes = maxToolOutputNonTextBytes,
     )
 
     private suspend fun runToEnd(
@@ -687,6 +699,320 @@ class AgentLoopTest {
 
         assertTrue(error is IllegalStateException)
     }
+
+    @Test
+    fun `stream retry reuses the prepared step and commits only the successful reply`() = runTest {
+        provider.stream {
+            text("partial")
+            throw IOException("connection reset")
+        }
+        provider.stream {
+            text("final")
+            finish()
+        }
+
+        val events = runToEnd(request(retry = RetryPolicy.NETWORK))
+        val finished = events.finished()
+
+        assertEquals(listOf("final"), finished.message.texts())
+        assertEquals(1, hooks.prepared.size)
+        assertEquals(2, provider.requests.size)
+        assertEquals(provider.requests[0].messages, provider.requests[1].messages)
+    }
+
+    @Test
+    fun `retrying a later step does not duplicate earlier tool calls or results`() = runTest {
+        val search = tool("search") { listOf(UIMessagePart.Text("result")) }
+        provider.stream {
+            toolCall("call-1", "search")
+            finish()
+        }
+        provider.stream {
+            text("partial")
+            throw IOException("connection reset")
+        }
+        provider.stream {
+            text("answer")
+            finish()
+        }
+
+        val finished = runToEnd(request(tools = listOf(search), retry = RetryPolicy.NETWORK)).finished()
+
+        assertEquals(1, finished.message.getTools().size)
+        assertEquals("call-1", finished.message.tool("call-1").toolCallId)
+        assertEquals("result", finished.message.tool("call-1").outputText())
+        assertEquals(listOf("answer"), finished.message.texts())
+        assertEquals(2, hooks.prepared.size)
+        assertEquals(3, provider.requests.size)
+        assertEquals(1, provider.requests.last().messages.last().getTools().size)
+    }
+
+    @Test
+    fun `tool declarations keep the request order on every step`() = runTest {
+        val tools = listOf(tool("zeta"), tool("alpha"), tool("middle"))
+        provider.stream {
+            toolCall("call-1", "zeta")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        runToEnd(request(tools = tools)).finished()
+
+        assertEquals(2, provider.requests.size)
+        provider.requests.forEach { request ->
+            assertEquals(listOf("zeta", "alpha", "middle"), request.params.tools.map { it.name })
+        }
+    }
+
+    @Test
+    fun `oversized tool text is truncated with a notice while images are preserved`() = runTest {
+        val big = tool("big") {
+            listOf(
+                UIMessagePart.Text("a".repeat(200)),
+                UIMessagePart.Image("file:///image.png"),
+                UIMessagePart.Text("b".repeat(200)),
+            )
+        }
+        provider.stream {
+            toolCall("call-1", "big")
+            finish()
+        }
+        provider.stream {
+            text("ok")
+            finish()
+        }
+
+        val finished = runToEnd(
+            request(tools = listOf(big), maxToolOutputChars = 50, maxToolBatchOutputChars = 10_000)
+        ).finished()
+        val output = finished.message.tool("call-1").output
+
+        assertTrue(output.any { it is UIMessagePart.Image && it.url == "file:///image.png" })
+        val text = output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+        assertTrue(text.startsWith("a".repeat(50)))
+        assertFalse(text.contains("b".repeat(10)))
+        assertTrue(text.contains("Tool output truncated"))
+        assertTrue(text.contains("of 400 text characters"))
+    }
+
+    @Test
+    fun `tool batch budget carries across tool calls in model order`() = runTest {
+        val executed = mutableListOf<String>()
+        val tools = listOf(
+            tool("first") {
+                executed += "first"
+                listOf(UIMessagePart.Text("x".repeat(80)))
+            },
+            tool("second") {
+                executed += "second"
+                listOf(UIMessagePart.Text("y".repeat(80)))
+            },
+        )
+        provider.stream {
+            toolCall("call-1", "first")
+            toolCall("call-2", "second")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val message = runToEnd(
+            request(tools = tools, maxToolOutputChars = 100, maxToolBatchOutputChars = 100)
+        ).finished().message
+
+        assertEquals(listOf("first", "second"), executed)
+        assertTrue(message.tool("call-1").outputText().startsWith("x".repeat(80)))
+        assertFalse(message.tool("call-1").outputText().contains("Tool output truncated"))
+        val second = message.tool("call-2").outputText()
+        assertTrue(second.startsWith("y".repeat(20)))
+        assertFalse(second.contains("y".repeat(21)))
+        assertTrue(second.contains("limited by remaining per-step tool output budget"))
+        assertEquals(
+            listOf("call-1", "call-2"),
+            provider.requests.last().messages.last().getTools().map { it.toolCallId },
+        )
+    }
+
+    @Test
+    fun `non-text tool output count budget carries across the batch`() = runTest {
+        val first = tool("first") {
+            (0 until 3).map { UIMessagePart.Image("file:///first-$it.png") }
+        }
+        val second = tool("second") {
+            (0 until 3).map { UIMessagePart.Image("file:///second-$it.png") }
+        }
+        provider.stream {
+            toolCall("call-1", "first")
+            toolCall("call-2", "second")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val message = runToEnd(
+            request(
+                tools = listOf(first, second),
+                maxToolOutputNonTextParts = 4,
+                maxToolOutputNonTextBytes = 1024 * 1024,
+            )
+        ).finished().message
+
+        val firstImages = message.tool("call-1").output.filterIsInstance<UIMessagePart.Image>()
+        val secondImages = message.tool("call-2").output.filterIsInstance<UIMessagePart.Image>()
+        assertEquals(3, firstImages.size)
+        assertEquals(listOf("file:///second-0.png"), secondImages.map { it.url })
+        val notice = message.tool("call-2").outputText()
+        assertTrue(notice.contains("omitted 2 media/file attachment(s)"))
+        assertTrue(notice.contains("output budget"))
+    }
+
+    @Test
+    fun `non-text tool output byte budget omits oversized media`() = runTest {
+        val payload = "data:image/png;base64," + "A".repeat(80)
+        val images = tool("images") {
+            (0 until 4).map { UIMessagePart.Image(payload) }
+        }
+        provider.stream {
+            toolCall("call-1", "images")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val message = runToEnd(
+            request(
+                tools = listOf(images),
+                maxToolOutputNonTextParts = 10,
+                maxToolOutputNonTextBytes = payload.length.toLong() * 2L,
+            )
+        ).finished().message
+
+        val output = message.tool("call-1").output
+        assertEquals(2, output.count { it is UIMessagePart.Image })
+        val notice = output.filterIsInstance<UIMessagePart.Text>().single().text
+        assertTrue(notice.contains("omitted 2 media/file attachment(s)"))
+        assertTrue(notice.contains("estimated ${payload.length * 2} bytes"))
+    }
+
+    @Test
+    fun `omitted transient tool media files are deleted`() = runTest {
+        val first = Files.createTempFile("agent-media-1-", ".png").toFile().apply { writeBytes(ByteArray(16)) }
+        val second = Files.createTempFile("agent-media-2-", ".png").toFile().apply { writeBytes(ByteArray(16)) }
+        val third = Files.createTempFile("agent-media-3-", ".png").toFile().apply { writeBytes(ByteArray(16)) }
+        val retained = Files.createTempFile("agent-media-4-", ".png").toFile().apply { writeBytes(ByteArray(16)) }
+        try {
+            val images = tool("images") {
+                listOf(
+                    transientImage(first),
+                    transientImage(second),
+                    transientImage(third),
+                    UIMessagePart.Image(retained.toURI().toString()),
+                )
+            }
+            provider.stream {
+                toolCall("call-1", "images")
+                finish()
+            }
+            provider.stream {
+                text("done")
+                finish()
+            }
+
+            val message = runToEnd(
+                request(tools = listOf(images), maxToolOutputNonTextParts = 1)
+            ).finished().message
+
+            val output = message.tool("call-1").output
+            assertEquals(1, output.count { it is UIMessagePart.Image })
+            assertTrue(first.exists())
+            assertFalse(second.exists())
+            assertFalse(third.exists())
+            assertTrue(retained.exists())
+        } finally {
+            first.delete()
+            second.delete()
+            third.delete()
+            retained.delete()
+        }
+    }
+
+    @Test
+    fun `blank tool output is normalized to a placeholder`() = runTest {
+        val silent = tool("silent") { listOf(UIMessagePart.Text("   \n")) }
+        provider.stream {
+            toolCall("call-1", "silent")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val message = runToEnd(request(tools = listOf(silent))).finished().message
+
+        assertEquals("(no output)", message.tool("call-1").outputText())
+    }
+
+    @Test
+    fun `failed tool does not break the model order of the batch`() = runTest {
+        val executed = mutableListOf<String>()
+        val tools = listOf(
+            tool("a") { executed += "a"; listOf(UIMessagePart.Text("A")) },
+            tool("b") { executed += "b"; throw IllegalStateException("boom") },
+            tool("c") { executed += "c"; listOf(UIMessagePart.Text("C")) },
+        )
+        provider.stream {
+            toolCall("call-1", "a")
+            toolCall("call-2", "b")
+            toolCall("call-3", "c")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val message = runToEnd(request(tools = tools)).finished().message
+
+        assertEquals(listOf("a", "b", "c"), executed)
+        assertEquals("A", message.tool("call-1").outputText())
+        assertTrue(message.tool("call-2").outputText().contains("boom"))
+        assertEquals("C", message.tool("call-3").outputText())
+        assertEquals(
+            listOf("call-1", "call-2", "call-3"),
+            provider.requests.last().messages.last().getTools().map { it.toolCallId },
+        )
+    }
+
+    @Test
+    fun `cancellation during streaming preserves the delivered prefix`() = runTest {
+        val streaming = CompletableDeferred<Unit>()
+        provider.stream {
+            emit(StreamChunk.TextStart("text"))
+            emit(StreamChunk.TextDelta("text", "partial"))
+            emit(StreamChunk.TextEnd("text"))
+            streaming.complete(Unit)
+            awaitCancellation()
+        }
+        val events = mutableListOf<AgentEvent>()
+        val job = launch { runAgent(request(), hooks).toList(events) }
+        streaming.await()
+        job.cancelAndJoin()
+
+        val last = events.filterIsInstance<AgentEvent.MessageUpdated>().lastOrNull()
+        assertEquals(listOf("partial"), last?.message?.texts())
+        assertNull(last?.message?.finishedAt)
+        assertTrue(events.none { it is AgentEvent.Finished })
+    }
 }
 
 /** 按调用顺序依次返回预设的响应，并记录每次请求 */
@@ -785,6 +1111,11 @@ private fun tool(
 ) = Tool(name = name, description = name, needsApproval = { needsApproval }, execute = execute)
 
 private fun ok() = listOf(UIMessagePart.Text("ok"))
+
+private fun transientImage(file: File) = UIMessagePart.Image(
+    url = file.toURI().toString(),
+    metadata = buildJsonObject { put(TOOL_MEDIA_TRANSIENT_METADATA, true) },
+)
 
 private fun assistant(vararg parts: UIMessagePart) = UIMessage(role = MessageRole.ASSISTANT, parts = parts.toList())
 

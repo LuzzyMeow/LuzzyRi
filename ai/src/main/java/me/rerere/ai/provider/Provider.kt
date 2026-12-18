@@ -10,7 +10,6 @@ import me.rerere.ai.ui.ImageGenSize
 import me.rerere.ai.ui.ImageGenerationItem
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
-import kotlin.uuid.Uuid
 
 // 提供商实现
 // 采用无状态设计，使用时除了需要传入需要的参数外，还需要传入provider setting作为参数
@@ -80,7 +79,11 @@ data class TextGenerationParams(
     val reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
     val customHeaders: List<CustomHeader> = emptyList(),
     val customBody: List<CustomBody> = emptyList(),
-    val sessionId: String? = Uuid.random().toString(),
+    /**
+     * 会话级缓存/路由键。聊天请求传 conversationId；无会话的后台请求应传稳定模型/角色 ID 或 null，
+     * 不能每条请求随机生成，否则会分散提示词缓存并让 prompt_cache_key 失去复用意义。
+     */
+    val sessionId: String? = null,
 )
 
 @Serializable

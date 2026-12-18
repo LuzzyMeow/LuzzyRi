@@ -117,7 +117,7 @@ object UiScriptVariableEngine : KoinComponent {
                         ),
                         params = backgroundTextGenerationParams(
                             model = model,
-                            sessionId = Uuid.random(),
+                            sessionId = conversation.id,
                         ).copy(temperature = 0.2f, maxTokens = null),
                     ).message.toText()
                 }
@@ -156,7 +156,7 @@ object UiScriptVariableEngine : KoinComponent {
                     ),
                     params = backgroundTextGenerationParams(
                         model = model,
-                        sessionId = Uuid.random(),
+                        sessionId = model.id,
                     ).copy(temperature = 0.7f, maxTokens = null),
                 ).message.toText()
             }

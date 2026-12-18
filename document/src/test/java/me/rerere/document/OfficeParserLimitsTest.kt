@@ -32,6 +32,27 @@ class OfficeParserLimitsTest {
     }
 
     @Test
+    fun epubRejectsArchivesWithTooManyEntriesBeforeParsing() {
+        val file = folder.newFile("many.epub")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("mimetype"))
+            zip.write("application/epub+zip".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("META-INF/container.xml"))
+            zip.write("<container/>".toByteArray())
+            zip.closeEntry()
+            repeat(MAX_OFFICE_ENTRIES) { index ->
+                zip.putNextEntry(ZipEntry("unused/$index.xhtml"))
+                zip.write(0)
+                zip.closeEntry()
+            }
+        }
+
+        val result = EpubParser.parse(file)
+        assertTrue(result, result.contains("4096"))
+    }
+
+    @Test
     fun countsActualEntryBytesInsteadOfTrustingZipMetadata() {
         val file = zip("word/document.xml" to "123456789")
         java.util.zip.ZipFile(file).use { zip ->

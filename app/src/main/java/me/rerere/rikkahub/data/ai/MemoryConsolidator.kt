@@ -204,7 +204,7 @@ class MemoryConsolidator(
             createMemoryConversationTools(conversationRepo, assistantIds)
         val systemPrompt = buildMemoryConsolidationPrompt(fullReview)
         // 整次整理的每一步用同一个会话 ID，服务端才能命中前面几步的缓存
-        val params = backgroundTextGenerationParams(model, Uuid.random(), reasoningLevel)
+        val params = backgroundTextGenerationParams(model, assistants.first().id, reasoningLevel)
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(model, messages) })

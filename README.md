@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/readme/luzzyri-2.1.1-banner.png" alt="LuzzyRi 2.1.1 · 真流式与去重体验修复" width="100%">
-</p>
-
 <h1 align="center">LuzzyRi</h1>
 
 <p align="center">
@@ -10,8 +6,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.1.1-566b76?style=for-the-badge" alt="版本 2.1.1">
-  <img src="https://img.shields.io/badge/build-202-788d85?style=for-the-badge" alt="构建 202">
+  <img src="https://img.shields.io/badge/version-2.2.0-566b76?style=for-the-badge" alt="版本 2.2.0">
+  <img src="https://img.shields.io/badge/build-203-788d85?style=for-the-badge" alt="构建 203">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
@@ -30,33 +26,21 @@
 
 ---
 
-## LuzzyRi 2.1.1 · 真流式与去重体验修复
+## LuzzyRi 2.2.0 · 外部分享会话化、压缩包安全解析与 KV 缓存
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，在独立知识库中整理和检索资料，用本地 Markdown 笔记记录想法，并通过工作区、Craft 离线创作工具、画图工具与 B 站只读工具完成更长链路的工作。
 
-**2.1.1（构建 202）聚焦 RP 回复去重上线后的真实反馈与稳定性修复**：恢复开启去重时的正文真流式输出，新增去重设置的展开/收起按钮，让旧会话的「RP去重」节点在折叠思考链中始终可见，并补齐嵌入模型只读回退与多项检测/重写引擎修复。2.1.0 引入的 RP 增强内部「RP回复去重」及 2.0.0 全部能力均保留，完整版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.2.0（构建 203）聚焦外部分享、压缩包附件与上下文缓存**：外部分享现在可以同时选择角色和会话，已有会话直接追加到草稿，新会话复用同一 pending 槽位，多次分享可以在聊天页一次发送；压缩包与二进制附件改为有界元数据/预览解析，不再整包进入模型上下文；AgentLoop 按 DSH PTC 语义收紧工具顺序、重试与取消；KV 前缀缓存补充会话键、稳定断点与命中统计。2.1.x 的 RP 回复去重与 2.0.0 全部能力均保留，完整版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-<p align="center">
-  <img src="docs/readme/luzzyri-2.1.1-hero.png" alt="LuzzyRi 2.1.1 修复示意图：恢复正文真流式、去重设置折叠按钮、旧会话节点可见与嵌入模型回退" width="100%">
-</p>
+### 2.2.0 更新要点
 
-<p align="center"><sub>LuzzyRi 2.1.1 修复与体验改进示意图（自制图示，非应用截图）</sub></p>
-
-### 2.1.1 更新要点
-
-- **正文真流式恢复**：开启 RP 回复去重后仍逐字实时输出，生成完成后再检测；必要时原地替换为重写稿，并由处理状态与「RP去重」节点明确提示。
-- **去重设置折叠按钮**：在「RP回复去重」行右侧新增展开/收起按钮，下方配置默认收起、可自由切换，不再依赖子开关已开启；非 RP 模式明确提示不会生效。
-- **旧会话可见与生效**：折叠思考链时始终保留「RP去重」节点并显示单行状态摘要；设置入口打开当前会话实际绑定的角色；仅已完成消息进入去重历史。
-- **嵌入模型只读回退**：未显式绑定 RP 记忆嵌入模型时，自动只读使用首个可用嵌入模型（不写回记忆设置），并在工具页显示实际模型。
-- **引擎与重写修复**：修复重写草稿上下文、重写提示次数、节点触发原因与向量累计、异常文本脱敏、格式化豁免、场景切换硬触发、含工具步骤漏检与向量缓存失效等问题。
+- **外部分享会话化**：分享页同时选择角色与会话；已有会话追加文本/文件到草稿不自动发送；新会话按角色复用同一 pending conversationId，首次发送才落库；草稿持久化并在返回聊天页时合并新增附件。
+- **压缩包安全解析**：ZIP/TAR/GZIP 只输出有界条目清单与文本预览，危险路径、嵌套压缩、异常压缩比只标注不读取；原始字节不进入 prompt 或供应商请求。
+- **AgentLoop 对齐 DSH PTC**：稳定上下文、工具调用/结果按序成对回注、中间输出预算、重试只重放当前步骤、取消清理挂起工具、流式只提交一次。
+- **KV 前缀缓存**：稳定 system/工具 schema/历史前缀，易变信息放后缀；OpenAI `prompt_cache_key`/`X-Session-ID`、Claude `cache_control` 与各协议 cached tokens 解析。
+- **验证**：3 个 zip 一次发送请求体 83 KB，模型约 8 秒内响应；重生成请求 47 KB，usage 显示 17K+ cached tokens。
 
 ## 功能一览
-
-<p align="center">
-  <img src="docs/readme/luzzyri-2.1.1-features.png" alt="LuzzyRi 2.1.1 功能全景：正文真流式、折叠入口、旧会话可见、嵌入模型回退与引擎修复" width="100%">
-</p>
-
-<p align="center"><sub>2.1.1 更新全景（自制图示，非应用截图）</sub></p>
 
 | 区域 | 当前能力 |
 |---|---|
@@ -67,7 +51,8 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 | **本地 Markdown 笔记** | 离线编辑和预览 Markdown，管理目录、标签、全文搜索、双链、反向链接、附件、撤销重做、修订与回收站；支持 Markdown 文件/文件夹导入以及 ZIP 备份和恢复。 |
 | **工作区与工具** | 工作区文件浏览、预览、分享与聊天内文件选择器（搜索/筛选/隐藏点文件/多选/直发）；文件变更卡片与“已交付”大卡片；7 个 Craft 离线创作工具；25 项本地工具与助手管理工具的内部 ID ↔ 前端展示名同源映射。 |
 | **画图与 B 站** | `draw_image` 生成图片，`draw_image_show` 由模型显式嵌入正文（支持替代文本与图注）；B 站只读视频/字幕/评论/弹幕/搜索，以及动态、Opus 图文、专栏正文、配图多模态读取。 |
-| **外部文件分享** | 从其他 Android 应用分享单个或多个 PDF 等文件，立即暂存到应用私有目录并挂载到新会话；支持泛化 MIME、失败原因与重试、连续分享追加到同一草稿。 |
+| **外部文件分享** | 从其他 Android 应用分享单个或多个文件/压缩包，先暂存到私有目录；分享页可选角色与会话，已有会话追加草稿、不自动发送，新会话按角色复用同一 pending 槽位；支持泛化 MIME、失败原因与重试、按来源去重与连续分享。 |
+| **上下文缓存** | 同一会话跨步骤稳定 system、工具 schema 与追加式历史；OpenAI `prompt_cache_key`/`X-Session-ID`、Claude `cache_control` 稳定断点，解析各协议 cached tokens 并在界面显示“已缓存”。 |
 | **Agent 工作状态** | 内置目标、计划与待办工具（`goal_*`、`plan_*`、`todo_*`），按会话保存；聊天底部显示摘要并打开完整面板。 |
 | **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统）、阿里巴巴普惠体、自定义主题构建工具、品牌开屏动画、括号高亮、聊天背景与用户短气泡自适应。 |
 | **数据与安全** | 数据默认保存在本机应用私有空间；API Key 与 Authorization 脱敏；HTML 面板 WebView 沙箱；不可信外部内容隔离；仅用户主动发起的快照/备份导入。 |
@@ -145,10 +130,10 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 ## 下载
 
-从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.1.1) 下载 **LuzzyRi-2.1.1.apk**。当前版本为 **2.1.1，versionCode 202**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。
+当前版本为 **2.2.0，versionCode 203**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
 
-- APK 大小：108,332,020 字节（约 103.3 MB）
-- SHA-256：`9300f139c2dba645a920d0a9e25a93ab68b81d1795261b034c3192ece4a474f2`
+- APK 大小：109,397,610 字节（约 104.3 MB）
+- SHA-256：`03099C804CB042E51B1A5093341F4CE0565215FB067A0A319B1E5D5476F4E9B0`
 
 最低系统版本为 Android 8.0（API 26）。
 

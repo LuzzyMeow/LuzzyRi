@@ -1,7 +1,9 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import kotlinx.coroutines.test.runTest
+import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,5 +76,34 @@ class WorkspaceReminderTransformerTest {
         now = 60_000
         val recovered = cache.get("w", "config") { RemoteEnvironment("/bin/sh", null) }
         assertEquals("/bin/sh", recovered.getOrThrow().shell)
+    }
+
+    @Test
+    fun `workspace cwd is moved out of the static system prompt`() {
+        val workspace = WorkspaceEntity(
+            id = "workspace-id",
+            name = "Test Workspace",
+            root = "/workspace",
+            createdAt = 0L,
+            updatedAt = 0L,
+        )
+
+        val prompt = buildWorkspacePrompt(workspace, "/bin/sh", null)
+        assertFalse(prompt.contains("Current working directory"))
+
+        val cwdPrompt = buildWorkspaceCwdPrompt(
+            cwd = "/workspace/sub",
+            agentsPath = "/workspace/sub/AGENTS.md",
+            agentsContent = "follow these instructions",
+        )!!
+        assertTrue(cwdPrompt.contains("Current working directory: `/workspace/sub`"))
+        assertTrue(cwdPrompt.contains("AGENTS.md source: /workspace/sub/AGENTS.md"))
+        assertTrue(cwdPrompt.contains("follow these instructions"))
+    }
+
+    @Test
+    fun `empty workspace cwd context is omitted`() {
+        assertNull(buildWorkspaceCwdPrompt(cwd = null, agentsPath = null, agentsContent = null))
+        assertNull(buildWorkspaceCwdPrompt(cwd = "   ", agentsPath = null, agentsContent = null))
     }
 }

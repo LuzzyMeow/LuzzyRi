@@ -24,7 +24,33 @@ data class AgentRequest(
     /** 最多请求模型的次数 */
     val maxSteps: Int = 256,
     val retry: RetryPolicy = RetryPolicy.NONE,
+    /**
+     * 单个工具结果可写入模型历史的文本字符上限。超过后只保留前缀并明确告知模型截断，
+     * 非文本结果（图片、文件等）保持完整。与 DSH 的“中间结果有界、外层输出受硬上限约束”一致。
+     */
+    val maxToolOutputChars: Int = DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+    /** 同一批工具调用合计的文本字符上限，避免一次并行/连续工具调用把上下文撑爆。 */
+    val maxToolBatchOutputChars: Int = DEFAULT_MAX_TOOL_BATCH_OUTPUT_CHARS,
+    /**
+     * 同一批工具调用可回注模型的图片/文档等非文本 part 数量上限。
+     * 单个工具返回过多图片时只保留前一部分并告知模型，避免绕过文本预算撑爆上下文。
+     */
+    val maxToolOutputNonTextParts: Int = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_PARTS,
+    /** 同一批工具调用可回注模型的非文本 part 估算总字节上限（data URL 按字符数计）。 */
+    val maxToolOutputNonTextBytes: Long = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_BYTES,
+    /**
+     * 删除被预算裁掉的 transient 本地媒体。应用层传入 FilesManager 清理，
+     * 以便同时移除磁盘文件和托管文件记录；为空时退回直接删除本地文件。
+     */
+    val discardToolMedia: ((List<String>) -> Unit)? = null,
 )
+
+const val DEFAULT_MAX_TOOL_OUTPUT_CHARS: Int = 512 * 1024
+const val DEFAULT_MAX_TOOL_BATCH_OUTPUT_CHARS: Int = 1024 * 1024
+const val DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_PARTS: Int = 16
+const val DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_BYTES: Long = 32L * 1024 * 1024
+/** 工具返回的临时媒体文件元数据键：被批预算裁掉时允许 AgentLoop 清理对应本地文件。 */
+const val TOOL_MEDIA_TRANSIENT_METADATA: String = "transient"
 
 /** 调用方在循环各个节点上的介入点 */
 interface AgentHooks {
@@ -118,5 +144,9 @@ sealed interface AgentFinishReason {
  */
 fun runAgent(request: AgentRequest, hooks: AgentHooks): Flow<AgentEvent> = flow {
     require(request.maxSteps > 0) { "maxSteps must be positive" }
+    require(request.maxToolOutputChars > 0) { "maxToolOutputChars must be positive" }
+    require(request.maxToolBatchOutputChars > 0) { "maxToolBatchOutputChars must be positive" }
+    require(request.maxToolOutputNonTextParts > 0) { "maxToolOutputNonTextParts must be positive" }
+    require(request.maxToolOutputNonTextBytes > 0) { "maxToolOutputNonTextBytes must be positive" }
     AgentLoop(request, hooks, this).run()
 }

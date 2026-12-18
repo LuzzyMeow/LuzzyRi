@@ -188,8 +188,8 @@ class ChatToolFactory(
                 )
             }
         }
-        // 过长的输出存成文件让模型用 shell 按需读取；没有 shell 时模型读不到文件，只能原样返回。
-        // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
+        // 过长的输出必须有界：本地 Rootfs 可读时落盘到 /tool_outputs 供按需回读；
+        // 远程工作区或无工作区时只保留头尾预览并告诉模型缩小请求范围，避免把完整输出塞进上下文。
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
         val spillDir = if (weaveEnabled && canReadToolOutputs) rtkSpillDir else null
@@ -198,7 +198,7 @@ class ChatToolFactory(
         } else {
             tools
         }
-        return if (weaveEnabled && canReadToolOutputs) withRtk.map(::withOutputTruncation) else withRtk
+        return withRtk.map { tool -> withOutputTruncation(tool, canReadToolOutputs) }
     }
 
     private fun withRtkCompression(tool: Tool, conversationId: String, spillDir: File?): Tool {
@@ -224,30 +224,41 @@ class ChatToolFactory(
         })
     }
 
-    private fun withOutputTruncation(tool: Tool): Tool {
+    private fun withOutputTruncation(tool: Tool, canSpill: Boolean): Tool {
         if (tool.name in TOOLS_WITHOUT_OUTPUT_TRUNCATION) return tool
         val execute = tool.execute
-        return tool.copy(execute = { truncateOutput(execute(it)) })
+        return tool.copy(execute = { truncateOutput(execute(it), canSpill) })
     }
 
-    private fun truncateOutput(output: List<UIMessagePart>): List<UIMessagePart> {
+    private fun truncateOutput(output: List<UIMessagePart>, canSpill: Boolean): List<UIMessagePart> {
         val textParts = output.filterIsInstance<UIMessagePart.Text>()
         val totalChars = textParts.sumOf { it.text.length }
         if (totalChars <= MAX_TOOL_OUTPUT_CHARS) return output
 
-        val fileName = "${Uuid.random()}.txt"
-        Log.i(TAG, "truncateOutput: saving $totalChars chars to $fileName")
         val fullText = textParts.joinToString("\n") { it.text }
-        val outputDir = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() }
-        File(outputDir, fileName).writeText(fullText)
+        val spillFileName = if (canSpill) {
+            val fileName = "${Uuid.random()}.txt"
+            Log.i(TAG, "truncateOutput: saving $totalChars chars to $fileName")
+            val outputDir = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() }
+            runCatching {
+                File(outputDir, fileName).writeText(fullText)
+                fileName
+            }.getOrNull()
+        } else {
+            null
+        }
 
         return listOf(
             UIMessagePart.Text(
                 buildString {
                     appendLine("[Tool output truncated: $totalChars characters total]")
-                    appendLine("Full output saved to: /tool_outputs/$fileName")
-                    appendLine("Use shell to read: `cat /tool_outputs/$fileName`")
-                    appendLine("Use shell to search: `grep \"pattern\" /tool_outputs/$fileName`")
+                    if (spillFileName != null) {
+                        appendLine("Full output saved to: /tool_outputs/$spillFileName")
+                        appendLine("Use shell to read: `cat /tool_outputs/$spillFileName`")
+                        appendLine("Use shell to search: `grep \"pattern\" /tool_outputs/$spillFileName`")
+                    } else {
+                        appendLine("The full output was omitted to keep tool results bounded. Narrow the request or read a smaller range; do not repeat the same oversized call.")
+                    }
                     appendLine()
                     append(fullText.take(TOOL_OUTPUT_PREVIEW_CHARS))
                     appendLine()

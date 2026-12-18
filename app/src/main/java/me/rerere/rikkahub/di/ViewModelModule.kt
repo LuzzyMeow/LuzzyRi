@@ -81,8 +81,9 @@ val viewModelModule = module {
     viewModelOf(::TranslatorVM)
     viewModel<ShareHandlerVM> {
         ShareHandlerVM(
-            text = it.get(),
+            context = androidContext(),
             settingsStore = get(),
+            conversationRepository = get(),
         )
     }
     viewModelOf(::BackupVM)

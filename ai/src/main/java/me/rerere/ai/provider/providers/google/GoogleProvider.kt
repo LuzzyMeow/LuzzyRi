@@ -41,6 +41,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.runQuotaQuery
+import me.rerere.ai.provider.stableOrder
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.google.vertex.ServiceAccountTokenProvider
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
@@ -465,7 +466,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                         }
                     })
                 }
-                params.model.tools.forEach { builtInTool ->
+                params.model.tools.stableOrder().forEach { builtInTool ->
                     when (builtInTool) {
                         BuiltInTools.Search -> {
                             add(buildJsonObject {

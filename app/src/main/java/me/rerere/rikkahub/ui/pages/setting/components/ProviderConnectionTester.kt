@@ -132,7 +132,8 @@ fun ProviderConnectionTestDialog(
                                         model = testModel,
                                         customHeaders = testModel.customHeaders,
                                         customBody = testModel.customBodies,
-                                        reasoningLevel = ReasoningLevel.AUTO
+                                        reasoningLevel = ReasoningLevel.AUTO,
+                                        sessionId = testModel.id.toString(),
                                     )
                                 )
                                 val text = result.message.parts
@@ -154,7 +155,8 @@ fun ProviderConnectionTestDialog(
                                         model = testModel,
                                         customHeaders = testModel.customHeaders,
                                         customBody = testModel.customBodies,
-                                        reasoningLevel = ReasoningLevel.AUTO
+                                        reasoningLevel = ReasoningLevel.AUTO,
+                                        sessionId = testModel.id.toString(),
                                     )
                                 )
                                 flow.collect { chunk ->
@@ -184,7 +186,8 @@ fun ProviderConnectionTestDialog(
                                         tools = listOf(testTool),
                                         customHeaders = testModel.customHeaders,
                                         customBody = testModel.customBodies,
-                                        reasoningLevel = ReasoningLevel.AUTO
+                                        reasoningLevel = ReasoningLevel.AUTO,
+                                        sessionId = testModel.id.toString(),
                                     )
                                 )
                                 val message = result.message

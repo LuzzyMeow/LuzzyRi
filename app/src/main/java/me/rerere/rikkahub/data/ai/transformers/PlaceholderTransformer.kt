@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -27,6 +28,8 @@ data class PlaceholderCtx(
     val settingsStore: SettingsStore,
     val model: Model,
     val assistant: Assistant,
+    /** 旧消息按发送日期解析日期占位符，避免跨天重写历史文本导致提示词缓存失效。 */
+    val messageDate: LocalDate? = null,
 )
 
 interface PlaceholderProvider {
@@ -59,7 +62,7 @@ fun buildPlaceholders(block: PlaceholderBuilder.() -> Unit): Map<String, Placeho
 object DefaultPlaceholderProvider : PlaceholderProvider {
     override val placeholders: Map<String, PlaceholderInfo> = buildPlaceholders {
         placeholder("cur_date", { Text(stringResource(R.string.placeholder_current_date)) }) {
-            LocalDate.now().toDateString()
+            resolvePlaceholderDate(it.messageDate).toDateString()
         }
 
         placeholder("model_id", { Text(stringResource(R.string.placeholder_model_id)) }) {
@@ -122,12 +125,18 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
         messages: List<UIMessage>,
     ): List<UIMessage> {
         val settingsStore = get<SettingsStore>()
-        return messages.map {
-            it.copy(
-                parts = it.parts.map { part ->
+        return messages.map { message ->
+            val messageDate = message.createdAt.toJavaLocalDateTime().toLocalDate()
+            message.copy(
+                parts = message.parts.map { part ->
                     if (part is UIMessagePart.Text) {
                         part.copy(
-                            text = replacePlaceholders(text = part.text, ctx = ctx, settingsStore = settingsStore)
+                            text = replacePlaceholders(
+                                text = part.text,
+                                ctx = ctx,
+                                settingsStore = settingsStore,
+                                messageDate = messageDate,
+                            )
                         )
                     } else {
                         part
@@ -140,7 +149,8 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
     private fun replacePlaceholders(
         text: String,
         ctx: TransformerContext,
-        settingsStore: SettingsStore
+        settingsStore: SettingsStore,
+        messageDate: LocalDate,
     ): String {
         var result = text
 
@@ -148,7 +158,8 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
             context = ctx.context,
             settingsStore = settingsStore,
             model = ctx.model,
-            assistant = ctx.assistant
+            assistant = ctx.assistant,
+            messageDate = messageDate,
         )
         defaultProvider.placeholders.forEach { (key, placeholderInfo) ->
             val value = placeholderInfo.resolver(ctx)
@@ -160,3 +171,5 @@ object PlaceholderTransformer : InputMessageTransformer, KoinComponent {
         return result
     }
 }
+
+internal fun resolvePlaceholderDate(messageDate: LocalDate?): LocalDate = messageDate ?: LocalDate.now()

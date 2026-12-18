@@ -5,7 +5,9 @@ import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.CustomBody
 import me.rerere.ai.provider.CustomHeader
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.TextGenerationParams
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import kotlin.uuid.Uuid
 
@@ -28,5 +30,12 @@ class BackgroundTextGenerationParamsTest {
         assertEquals(headers, params.customHeaders)
         assertEquals(bodies, params.customBody)
         assertEquals(conversationId.toString(), params.sessionId)
+    }
+
+    @Test
+    fun `stateless params do not invent random cache keys`() {
+        val params = TextGenerationParams(model = Model(modelId = "model"))
+
+        assertNull(params.sessionId)
     }
 }

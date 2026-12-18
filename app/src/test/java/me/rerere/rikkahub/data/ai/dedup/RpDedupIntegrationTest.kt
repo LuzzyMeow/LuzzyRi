@@ -91,24 +91,41 @@ class RpDedupIntegrationTest {
     }
 
     @Test
-    fun dedupConstraintIsAppendedOnlyToCurrentRequestSystemPrompt() {
+    fun dedupConstraintIsAppendedToCurrentRequestTailSoSystemPrefixStaysStable() {
         val system = UIMessage.system("角色设定")
+        val earlier = UIMessage.user("第一轮")
         val user = UIMessage.user("继续")
-        val messages = listOf(system, user)
-        val updated = applyRpRequestPrompt(
+        val messages = listOf(system, earlier, user)
+        val first = applyRpRequestPrompt(
             messages = messages,
             rpEnhancementPrompt = "最终回复阶段",
             rpAnalysisPhase = false,
-            extraSystemPrompt = "本轮不要重复上一轮动作链",
+            extraUserPrompt = "本轮不要重复上一轮动作链",
+        )
+        val second = applyRpRequestPrompt(
+            messages = messages,
+            rpEnhancementPrompt = "最终回复阶段",
+            rpAnalysisPhase = false,
+            extraUserPrompt = "本轮请换一个动作切入点",
         )
 
-        val systemText = updated.first { it.role == MessageRole.SYSTEM }
+        val firstSystem = first.first { it.role == MessageRole.SYSTEM }
             .parts.filterIsInstance<UIMessagePart.Text>()
             .joinToString("\n") { it.text }
-        assertTrue(systemText.contains("角色设定"))
-        assertTrue(systemText.contains("最终回复阶段"))
-        assertTrue(systemText.contains("本轮不要重复上一轮动作链"))
+        val secondSystem = second.first { it.role == MessageRole.SYSTEM }.toText()
+        assertEquals(firstSystem, secondSystem)
+        assertTrue(firstSystem.contains("角色设定"))
+        assertTrue(firstSystem.contains("最终回复阶段"))
+        assertFalse(firstSystem.contains("本轮不要重复上一轮动作链"))
+
+        assertEquals(earlier.toText(), first[1].toText())
+        assertTrue(first.last().toText().endsWith("本轮不要重复上一轮动作链"))
+        assertTrue(second.last().toText().endsWith("本轮请换一个动作切入点"))
+        assertFalse(second.last().toText().contains("本轮不要重复上一轮动作链"))
+
+        // 约束只作用于当前请求，不写回消息历史
         assertEquals("角色设定", system.parts.filterIsInstance<UIMessagePart.Text>().single().text)
+        assertEquals("继续", user.parts.filterIsInstance<UIMessagePart.Text>().single().text)
     }
 
     @Test

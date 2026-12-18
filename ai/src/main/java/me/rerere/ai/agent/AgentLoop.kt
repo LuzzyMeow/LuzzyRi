@@ -1,10 +1,16 @@
 package me.rerere.ai.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.sum
@@ -15,6 +21,8 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.util.json
+import java.io.File
+import java.net.URI
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -49,6 +57,7 @@ internal class AgentLoop(
     suspend fun run() {
         var steps = 0
         while (true) {
+            currentCoroutineContext().ensureActive()
             val current = message
             var toolsExecuted = false
             if (current != null && current.getTools().any { !it.isExecuted }) {
@@ -202,14 +211,31 @@ internal class AgentLoop(
     // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
     private suspend fun executeTools() {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
+        var remainingBatchChars = request.maxToolBatchOutputChars
+        val nonTextBudget = NonTextBudget(
+            partsLeft = request.maxToolOutputNonTextParts,
+            bytesLeft = request.maxToolOutputNonTextBytes,
+        )
         for (tool in tools) {
+            currentCoroutineContext().ensureActive()
             // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
-            val output = execute(tool)
+            val maxChars = minOf(request.maxToolOutputChars, remainingBatchChars)
+            val output = boundToolOutput(
+                output = execute(tool),
+                maxTextChars = maxChars,
+                nonTextBudget = nonTextBudget,
+                batchLimited = remainingBatchChars < request.maxToolOutputChars,
+            )
+            remainingBatchChars = (remainingBatchChars - output.textChars).coerceAtLeast(0)
+            // 先写回结果再清理临时文件：update 在 emit 前已经更新内存消息，
+            // 即使随后因取消在 emit 处退出，工具结果也不会丢或重复执行。
             updateTool(tool.toolCallId) {
-                it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
+                it.copy(output = output.parts, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
+            cleanupOmittedTransientMedia(output.omittedTransientMediaUrls, request.discardToolMedia)
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -239,7 +265,7 @@ internal class AgentLoop(
         val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
         val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
             .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
-        definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
+        definition.execute(args)
     } catch (e: CancellationException) {
         // 取消必须向上传播，否则停止生成会被误报为工具执行错误
         throw e
@@ -284,6 +310,155 @@ private fun UIMessage.hasVisibleOrToolContent(fromIndex: Int, includeReasoning: 
 
 private fun errorOutput(error: String): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject { put("error", error) }.toString()))
+
+private data class BoundedToolOutput(
+    val parts: List<UIMessagePart>,
+    val textChars: Int,
+    val omittedTransientMediaUrls: List<String> = emptyList(),
+)
+
+private data class NonTextBudget(
+    var partsLeft: Int,
+    var bytesLeft: Long,
+)
+
+/**
+ * 工具输出进入模型历史前的硬预算：文本按前缀截断，图片/文件等非文本结果按数量和估算字节数限制，
+ * 超出部分以显式说明替代。非文本结果同样受批内共享预算约束，避免工具返回大量图片绕过文本上限。
+ * 归一化也会把空输出或全空白文本替换为占位结果，避免工具被误判为没执行过或让供应商收到空工具消息。
+ */
+private fun boundToolOutput(
+    output: List<UIMessagePart>,
+    maxTextChars: Int,
+    nonTextBudget: NonTextBudget,
+    batchLimited: Boolean = false,
+): BoundedToolOutput {
+    if (output.isEmpty() || output.all { it is UIMessagePart.Text && it.text.isBlank() }) {
+        return BoundedToolOutput(listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)), textChars = 0)
+    }
+    val totalTextChars = output.sumOf { (it as? UIMessagePart.Text)?.text?.length ?: 0 }
+    val mediaParts = output.filter { it.isToolMediaPart() }
+    val totalMediaBytes = mediaParts.sumOf { it.estimatedMediaBytes() }
+    if (totalTextChars <= maxTextChars &&
+        mediaParts.size <= nonTextBudget.partsLeft &&
+        totalMediaBytes <= nonTextBudget.bytesLeft
+    ) {
+        nonTextBudget.partsLeft -= mediaParts.size
+        nonTextBudget.bytesLeft -= totalMediaBytes
+        return BoundedToolOutput(output, totalTextChars)
+    }
+    val kept = ArrayList<UIMessagePart>(output.size + 1)
+    var used = 0
+    var keptMedia = 0
+    var keptMediaBytes = 0L
+    var omittedMedia = 0
+    var omittedMediaBytes = 0L
+    val omittedTransientMediaUrls = mutableListOf<String>()
+    for (part in output) {
+        if (part is UIMessagePart.Text) {
+            if (used >= maxTextChars) continue
+            val take = minOf(part.text.length, maxTextChars - used)
+            if (take > 0) {
+                kept += if (take == part.text.length) part else part.copy(text = part.text.substring(0, take))
+                used += take
+            }
+        } else if (part.isToolMediaPart()) {
+            val bytes = part.estimatedMediaBytes()
+            if (keptMedia < nonTextBudget.partsLeft && keptMediaBytes + bytes <= nonTextBudget.bytesLeft) {
+                kept += part
+                keptMedia++
+                keptMediaBytes += bytes
+            } else {
+                omittedMedia++
+                omittedMediaBytes += bytes
+                if (part.isTransientToolMedia()) {
+                    part.toolMediaUrl()?.let(omittedTransientMediaUrls::add)
+                }
+            }
+        } else {
+            kept += part
+        }
+    }
+    nonTextBudget.partsLeft = (nonTextBudget.partsLeft - keptMedia).coerceAtLeast(0)
+    nonTextBudget.bytesLeft = (nonTextBudget.bytesLeft - keptMediaBytes).coerceAtLeast(0)
+    if (totalTextChars > maxTextChars) {
+        val budgetNote = when {
+            maxTextChars <= 0 -> " (per-step tool output budget exhausted)"
+            batchLimited -> " (limited by remaining per-step tool output budget)"
+            else -> ""
+        }
+        kept += UIMessagePart.Text(
+            "[Tool output truncated: showing $used of $totalTextChars text characters$budgetNote. " +
+                "Use narrower arguments or read a smaller range instead of repeating the same call.]"
+        )
+    }
+    if (omittedMedia > 0) {
+        kept += UIMessagePart.Text(
+            "[Tool output truncated: omitted $omittedMedia media/file attachment(s) " +
+                "(estimated $omittedMediaBytes bytes) to keep this step within the output budget.]"
+        )
+    }
+    return BoundedToolOutput(kept, used, omittedTransientMediaUrls)
+}
+
+private fun UIMessagePart.isToolMediaPart(): Boolean =
+    this is UIMessagePart.Image || this is UIMessagePart.Video ||
+        this is UIMessagePart.Audio || this is UIMessagePart.Document
+
+private fun UIMessagePart.estimatedMediaBytes(): Long {
+    val url = when (this) {
+        is UIMessagePart.Image -> url
+        is UIMessagePart.Video -> url
+        is UIMessagePart.Audio -> url
+        is UIMessagePart.Document -> url
+        else -> return 0L
+    }
+    return when {
+        url.startsWith("data:") -> url.length.toLong()
+        url.startsWith("file:") -> runCatching {
+            val uri = URI(url)
+            if (uri.scheme == "file") File(uri).takeIf { it.isFile }?.length() ?: 0L else 0L
+        }.getOrDefault(0L)
+        url.startsWith("/") -> runCatching { File(url).takeIf { it.isFile }?.length() ?: 0L }.getOrDefault(0L)
+        // 远程与 content URI 不把字节写入上下文，但后续仍可能被下载/编码；给一个保守占位，
+        // 让字节预算不能被大量外部图片完全绕过。
+        url.startsWith("content:") -> 8L * 1024 * 1024
+        url.startsWith("http://") || url.startsWith("https://") -> 1L * 1024 * 1024
+        else -> 0L
+    }
+}
+
+private fun UIMessagePart.isTransientToolMedia(): Boolean {
+    val value = metadata?.get(TOOL_MEDIA_TRANSIENT_METADATA)?.jsonPrimitive?.booleanOrNull
+    return value == true
+}
+
+private fun UIMessagePart.toolMediaUrl(): String? = when (this) {
+    is UIMessagePart.Image -> url
+    is UIMessagePart.Video -> url
+    is UIMessagePart.Audio -> url
+    is UIMessagePart.Document -> url
+    else -> null
+}
+
+private suspend fun cleanupOmittedTransientMedia(
+    urls: List<String>,
+    discardToolMedia: ((List<String>) -> Unit)?,
+) {
+    if (urls.isEmpty()) return
+    if (discardToolMedia != null) {
+        discardToolMedia(urls)
+        return
+    }
+    withContext(Dispatchers.IO) {
+        urls.forEach { url ->
+            runCatching {
+                val uri = URI(url)
+                if (uri.scheme == "file") File(uri).delete()
+            }
+        }
+    }
+}
 
 // 把本步的 usage 和生成耗时累加到之前步骤的统计上；接收者只带本步的 usage
 private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UIMessage = copy(

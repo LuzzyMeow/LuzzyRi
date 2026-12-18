@@ -1,9 +1,13 @@
 package me.rerere.ai.provider.providers.claude
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.ClaudePromptCacheTtl
@@ -249,5 +253,83 @@ class ClaudePromptCacheRequestTest {
                 assertNull(block.jsonObject["cache_control"])
             }
         }
+    }
+
+    @Test
+    fun `promptCaching uses at most four cache control breakpoints`() {
+        val providerSetting = ProviderSetting.Claude(promptCaching = true)
+        val messages = listOf(
+            UIMessage.system("system prompt"),
+            UIMessage.user("first question"),
+            UIMessage.assistant("first answer"),
+            UIMessage.user("second question"),
+            UIMessage.assistant("second answer"),
+            UIMessage.user("third question"),
+        )
+        val params = TextGenerationParams(
+            model = Model(modelId = "claude-test", abilities = listOf(ModelAbility.TOOL)),
+            tools = listOf(dummyTool()),
+        )
+
+        val request = buildRequest(providerSetting, messages, params)
+        val count = countCacheControl(request)
+
+        assertEquals(4, count)
+        assertTrue(count <= 4)
+        assertNotNull(request["cache_control"])
+        assertNotNull(request["system"]!!.jsonArray.last().jsonObject["cache_control"])
+        assertNotNull(request["tools"]!!.jsonArray.last().jsonObject["cache_control"])
+    }
+
+    @Test
+    fun `consecutive Claude requests keep stable system and tools prefix`() {
+        val providerSetting = ProviderSetting.Claude(promptCaching = true)
+        val params = TextGenerationParams(
+            model = Model(modelId = "claude-test", abilities = listOf(ModelAbility.TOOL)),
+            tools = listOf(dummyTool()),
+        )
+        val turn1 = listOf(
+            UIMessage.system("system prompt"),
+            UIMessage.user("first question"),
+            UIMessage.assistant("first answer"),
+            UIMessage.user("second question"),
+        )
+        val turn2 = turn1 + listOf(
+            UIMessage.assistant("second answer"),
+            UIMessage.user("third question"),
+        )
+
+        val request1 = buildRequest(providerSetting, turn1, params)
+        val request2 = buildRequest(providerSetting, turn2, params)
+
+        assertEquals(request1["system"], request2["system"])
+        assertEquals(request1["tools"], request2["tools"])
+        val messages1 = stripCacheControl(request1["messages"]!!).jsonArray
+        val messages2 = stripCacheControl(request2["messages"]!!).jsonArray
+        assertEquals(messages1.size + 2, messages2.size)
+        messages1.forEachIndexed { index, message ->
+            assertEquals("message prefix changed at $index", message, messages2[index])
+        }
+    }
+
+    private fun countCacheControl(element: JsonElement): Int = when (element) {
+        is JsonObject -> {
+            (if (element.containsKey("cache_control")) 1 else 0) +
+                element.values.sumOf(::countCacheControl)
+        }
+        is JsonArray -> element.sumOf(::countCacheControl)
+        else -> 0
+    }
+
+    private fun stripCacheControl(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> buildJsonObject {
+            element.forEach { (key, value) ->
+                if (key != "cache_control") put(key, stripCacheControl(value))
+            }
+        }
+        is JsonArray -> buildJsonArray {
+            element.forEach { add(stripCacheControl(it)) }
+        }
+        else -> element
     }
 }

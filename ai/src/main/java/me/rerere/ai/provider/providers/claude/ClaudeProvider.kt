@@ -43,6 +43,7 @@ import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.stableOrder
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
@@ -514,7 +515,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         })
                     }
                 }
-                params.model.tools.forEach { builtInTool ->
+                params.model.tools.stableOrder().forEach { builtInTool ->
                     when (builtInTool) {
                         BuiltInTools.Search -> add(buildJsonObject {
                             put("type", "web_search_20250305")

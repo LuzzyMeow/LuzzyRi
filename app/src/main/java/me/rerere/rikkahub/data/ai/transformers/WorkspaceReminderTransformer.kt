@@ -48,16 +48,26 @@ class WorkspaceReminderTransformer(
                 Log.w("WorkspaceReminder", "Workspace unreachable: $workspaceId", e)
                 return messages.withPrompt(buildUnreachablePrompt(workspace, layout, e))
             }
-            buildSshWorkspacePrompt(workspace, layout, environment.shell, environment.distro, ctx.workspaceCwd)
+            buildSshWorkspacePrompt(workspace, layout, environment.shell, environment.distro)
         } else {
             buildWorkspacePrompt(
                 workspace = workspace,
                 shell = workspaceRepository.shell(workspaceId),
                 distro = readDistroName(workspaceId),
-                cwd = ctx.workspaceCwd,
-            ) + buildAgentsPrompt(workspaceId, ctx.workspaceCwd)
+            ) + buildStaticAgentsPrompt(workspaceId)
         }
-        return messages.withPrompt(prompt)
+        val withStatic = messages.withPrompt(prompt)
+        // 当前目录和该目录下的 AGENTS.md 会随目录切换变化，放到消息尾部而不是改动 system 前缀，
+        // 避免同一会话在提示词缓存中从头失效。
+        val cwdContext = buildWorkspaceCwdContext(
+            workspaceId = if (workspace.isSsh()) null else workspaceId,
+            cwd = ctx.workspaceCwd,
+        )
+        return if (cwdContext == null) {
+            withStatic
+        } else {
+            withStatic + UIMessage.user(cwdContext).copy(isSynthetic = true)
+        }
     }
 
     // 追加到第一条 system 消息; 若不存在则插入一条
@@ -74,32 +84,36 @@ class WorkspaceReminderTransformer(
         }
     }
 
-    private suspend fun buildAgentsPrompt(workspaceId: String, cwd: String?): String {
-        // ProotShellRunner 将 HOME 固定为 /root；相对 PWD 按 /workspace 解析。
-        val workingDirectory = Paths.get(WorkspaceManager.ROOTFS_WORKSPACE_DIR)
-            .resolve(cwd?.takeIf { it.isNotBlank() } ?: ".")
-            .normalize()
-        val paths = linkedSetOf(
-            "${WorkspaceManager.ROOTFS_HOME_DIR}/.agents/AGENTS.md",
-            "${WorkspaceManager.ROOTFS_WORKSPACE_DIR}/AGENTS.md",
-            workingDirectory.resolve("AGENTS.md").toString(),
-        )
-        val instructions = paths.mapNotNull { path ->
+    private suspend fun buildStaticAgentsPrompt(workspaceId: String): String {
+        val instructions = STATIC_AGENTS_PATHS.mapNotNull { path ->
             readRootfsText(workspaceId, path, MAX_AGENTS_BYTES)?.let { path to it }
         }
-        if (instructions.isEmpty()) return ""
-        return buildString {
-            appendLine()
-            appendLine()
-            appendLine("<workspace_instructions>")
-            appendLine("Follow the AGENTS.md instructions below.")
-            instructions.forEach { (path, content) ->
-                appendLine()
-                appendLine("AGENTS.md source: $path")
-                appendLine(content)
-            }
-            append("</workspace_instructions>")
+        return renderAgentsInstructions(instructions)
+    }
+
+    private suspend fun buildWorkspaceCwdContext(
+        workspaceId: String?,
+        cwd: String?,
+    ): String? {
+        val normalizedCwd = cwd?.trim()?.takeIf(String::isNotEmpty)
+        val cwdAgents = workspaceId?.let { id ->
+            readCwdAgents(id, normalizedCwd)
         }
+        return buildWorkspaceCwdPrompt(
+            cwd = normalizedCwd,
+            agentsPath = cwdAgents?.first,
+            agentsContent = cwdAgents?.second,
+        )
+    }
+
+    private suspend fun readCwdAgents(workspaceId: String, cwd: String?): Pair<String, String>? {
+        // ProotShellRunner 将 HOME 固定为 /root；相对 PWD 按 /workspace 解析。
+        val workingDirectory = Paths.get(WorkspaceManager.ROOTFS_WORKSPACE_DIR)
+            .resolve(cwd?.takeIf(String::isNotBlank) ?: ".")
+            .normalize()
+        val path = workingDirectory.resolve("AGENTS.md").toString()
+        if (path in STATIC_AGENTS_PATHS) return null
+        return readRootfsText(workspaceId, path, MAX_AGENTS_BYTES)?.let { content -> path to content }
     }
 
     private suspend fun readDistroName(workspaceId: String): String? =
@@ -128,6 +142,10 @@ class WorkspaceReminderTransformer(
         const val MAX_AGENTS_BYTES = 64L * 1024
         const val MAX_OS_RELEASE_BYTES = 16L * 1024
         val OS_RELEASE_PATHS = listOf("/etc/os-release", "/usr/lib/os-release")
+        val STATIC_AGENTS_PATHS = listOf(
+            "${WorkspaceManager.ROOTFS_HOME_DIR}/.agents/AGENTS.md",
+            "${WorkspaceManager.ROOTFS_WORKSPACE_DIR}/AGENTS.md",
+        )
     }
 }
 
@@ -188,11 +206,48 @@ internal fun parseOsReleaseName(content: String): String? {
     return name.filterNot { it.isISOControl() }.trim().take(MAX_DISTRO_NAME_LENGTH).ifBlank { null }
 }
 
-private fun buildWorkspacePrompt(
+private fun renderAgentsInstructions(instructions: List<Pair<String, String>>): String {
+    if (instructions.isEmpty()) return ""
+    return buildString {
+        appendLine()
+        appendLine()
+        appendLine("<workspace_instructions>")
+        appendLine("Follow the AGENTS.md instructions below.")
+        instructions.forEach { (path, content) ->
+            appendLine()
+            appendLine("AGENTS.md source: $path")
+            appendLine(content)
+        }
+        append("</workspace_instructions>")
+    }
+}
+
+internal fun buildWorkspaceCwdPrompt(
+    cwd: String?,
+    agentsPath: String?,
+    agentsContent: String?,
+): String? {
+    if (cwd.isNullOrBlank() && (agentsPath == null || agentsContent == null)) return null
+    return buildString {
+        appendLine("<workspace_cwd>")
+        if (!cwd.isNullOrBlank()) {
+            appendLine(
+                "Current working directory: `$cwd`. Use this as the default context for file operations and shell commands."
+            )
+        }
+        if (agentsPath != null && agentsContent != null) {
+            appendLine("Follow the AGENTS.md instructions below.")
+            appendLine("AGENTS.md source: $agentsPath")
+            appendLine(agentsContent)
+        }
+        append("</workspace_cwd>")
+    }
+}
+
+internal fun buildWorkspacePrompt(
     workspace: WorkspaceEntity,
     shell: String,
     distro: String?,
-    cwd: String? = null,
 ): String = buildString {
     appendLine("<workspace>")
     appendLine(
@@ -248,11 +303,6 @@ private fun buildWorkspacePrompt(
             "  These directories are on Android shared storage, which supports neither symbolic nor hard links. Never run `ln` there: a failed hard link renames the original file to a hidden `.l2s.*` file. Tools that create links (such as git, which hard-links object files, or package managers) can break there, so run them in `/workspace` and copy the results back."
         )
     }
-    if (!cwd.isNullOrBlank()) {
-        appendLine(
-            "- Current working directory: `$cwd`. Use this as the default context for file operations and shell commands."
-        )
-    }
     append("</workspace>")
 }
 
@@ -261,7 +311,6 @@ private fun buildSshWorkspacePrompt(
     layout: WorkspaceLayout,
     shell: String,
     distro: String?,
-    cwd: String?,
 ): String = buildString {
     val address = workspace.sshSettings()?.let { "${it.username}@${it.host}" } ?: "the remote host"
     appendLine("<workspace>")
@@ -287,11 +336,6 @@ private fun buildSshWorkspacePrompt(
     appendLine(
         "- There are no file write or edit tools in this workspace. Create and modify files with `workspace_shell`, for example a quoted heredoc (`cat > file <<'EOF'`) for new content, or `sed`, `patch` or a short script for targeted edits. Prefer targeted edits over rewriting whole files."
     )
-    if (!cwd.isNullOrBlank()) {
-        appendLine(
-            "- Current working directory: `$cwd`. Use this as the default context for file operations and shell commands."
-        )
-    }
     append("</workspace>")
 }
 

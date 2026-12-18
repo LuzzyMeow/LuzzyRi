@@ -186,6 +186,7 @@ val appModule = module {
             memoryManager = get(),
             memoryRepository = get(),
             memoryFileEmbeddingManager = get(),
+            filesManager = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
             compactionStats = get(),

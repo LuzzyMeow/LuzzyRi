@@ -32,9 +32,14 @@ import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.files.ChatDraft
+import me.rerere.rikkahub.data.files.ChatDraftAttachment
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.files.readChatDraft
-import me.rerere.rikkahub.data.files.writeChatDraft
+import me.rerere.rikkahub.data.files.appendDraftText
+import me.rerere.rikkahub.data.files.chatDraftStore
+import me.rerere.rikkahub.data.files.clearChatDraftContent
+import me.rerere.rikkahub.data.files.toChatDraftAttachment
+import me.rerere.rikkahub.data.files.toMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Conversation
@@ -82,6 +87,10 @@ class ChatVM(
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
     val inputState = ChatInputState()
     private var initialContentConsumed = false
+    private var lastPersistedDraft = ChatDraft()
+    private val draftAttachmentMetadata = mutableMapOf<String, ChatDraftAttachment>()
+    private var pendingExternalDraft: ChatDraft? = null
+    private var pendingExternalFullDraft: ChatDraft? = null
 
     val voiceSession = VoiceSessionController(viewModelScope, context::getString) {
         chatService.enqueueVoiceMessage(_conversationId, it)
@@ -107,14 +116,27 @@ class ChatVM(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     init {
-        context.readChatDraft(_conversationId)?.let(inputState::setMessageText)
+        val storedDraft = context.chatDraftStore().read(_conversationId).normalized()
+        lastPersistedDraft = storedDraft
+        storedDraft.attachments.associateByTo(draftAttachmentMetadata) { it.url }
+        storedDraft.text.takeIf(String::isNotBlank)?.let(inputState::setMessageText)
+        if (storedDraft.attachments.isNotEmpty()) {
+            inputState.messageContent = storedDraft.attachments.map { it.toMessagePart() }
+        }
         observeDraft()
         // 添加对话引用
         chatService.addConversationReference(_conversationId)
 
         // 初始化对话
         viewModelScope.launch {
-            chatService.initializeConversation(_conversationId)
+            runCatching { chatService.initializeConversation(_conversationId) }
+                .onFailure { error ->
+                    chatService.addError(
+                        error = error,
+                        conversationId = _conversationId,
+                        title = context.getString(R.string.error_title_operation),
+                    )
+                }
         }
 
         // 记住对话ID, 方便下次启动恢复
@@ -136,9 +158,148 @@ class ChatVM(
     }
 
     fun flushDraft() {
-        if (!inputState.isEditing()) {
-            context.writeChatDraft(_conversationId, inputState.textContent.text.toString())
+        // 若外部草稿已暂存而编辑态刚好退出，先把增量合并进输入框再落盘，
+        // 避免 ON_STOP 用不含外部增量的旧快照覆盖草稿存储。
+        if (!inputState.isEditing()) applyPendingExternalDraft()
+        persistDraft(buildDraftSnapshot())
+    }
+
+    fun clearDraftAfterSend() {
+        // 新会话归属还要留给 ChatService 的 newConversation 读取，
+        // 等会话真正落库后再释放待发送槽位。
+        context.clearChatDraftContent(_conversationId)
+        lastPersistedDraft = ChatDraft()
+        pendingExternalDraft = null
+        pendingExternalFullDraft = null
+        draftAttachmentMetadata.clear()
+    }
+
+    /**
+     * 外部分享会在另一个页面直接追加草稿。返回聊天页时，当前 ViewModel
+     * 可能已经存在（同一待发送会话被重复打开），需要把新增的文本和附件
+     * 合并进输入框，而不是只依赖 init 时读取一次。
+     */
+    fun syncDraftFromStore() {
+        val stored = context.chatDraftStore().read(_conversationId).normalized()
+        if (stored == lastPersistedDraft) return
+        if (inputState.isEditing()) {
+            // 编辑旧消息时不直接改输入框，先暂存外部新增内容，退出编辑后再合并。
+            val delta = externalDraftDelta(lastPersistedDraft, stored)
+            pendingExternalDraft = mergeExternalDrafts(pendingExternalDraft, delta)
+            pendingExternalFullDraft = stored
+            lastPersistedDraft = stored
+            return
         }
+
+        val currentUrls = inputState.messageContent
+            .mapNotNull { it.attachmentUrlOrNull() }
+            .toSet()
+        val newAttachments = stored.attachments.filterNot { it.url in currentUrls }
+        if (newAttachments.isNotEmpty()) {
+            inputState.messageContent =
+                inputState.messageContent + newAttachments.map { it.toMessagePart() }
+            newAttachments.forEach { draftAttachmentMetadata[it.url] = it }
+        }
+
+        val previousText = lastPersistedDraft.text
+        if (stored.text != previousText) {
+            val currentText = inputState.textContent.text.toString()
+            if (currentText == previousText) {
+                inputState.setMessageText(stored.text)
+            } else {
+                val appended = stored.text.removePrefix(previousText).removePrefix("\n")
+                if (appended.isNotBlank()) inputState.appendText(appended)
+            }
+        }
+        lastPersistedDraft = stored
+    }
+
+    private fun applyPendingExternalDraft() {
+        val pending = pendingExternalDraft ?: return
+        val fullDraft = pendingExternalFullDraft
+        pendingExternalDraft = null
+        pendingExternalFullDraft = null
+        // 退出编辑且输入框为空时，恢复完整草稿（原草稿 + 外部增量），
+        // 不能用增量覆盖掉编辑前已存在的草稿内容。
+        if (fullDraft != null &&
+            inputState.textContent.text.isBlank() &&
+            inputState.messageContent.isEmpty()
+        ) {
+            if (fullDraft.text.isNotBlank()) inputState.setMessageText(fullDraft.text)
+            if (fullDraft.attachments.isNotEmpty()) {
+                inputState.messageContent = fullDraft.attachments.map { it.toMessagePart() }
+                draftAttachmentMetadata.clear()
+                fullDraft.attachments.forEach { draftAttachmentMetadata[it.url] = it }
+            }
+            persistDraft(fullDraft)
+            return
+        }
+        val currentUrls = inputState.messageContent
+            .mapNotNull { it.attachmentUrlOrNull() }
+            .toSet()
+        val newAttachments = pending.attachments.filterNot { it.url in currentUrls }
+        if (newAttachments.isNotEmpty()) {
+            inputState.messageContent =
+                inputState.messageContent + newAttachments.map { it.toMessagePart() }
+            newAttachments.forEach { draftAttachmentMetadata[it.url] = it }
+        }
+        if (pending.text.isNotBlank()) {
+            if (inputState.textContent.text.isBlank()) {
+                inputState.setMessageText(pending.text)
+            } else {
+                inputState.appendText(pending.text)
+            }
+        }
+        persistDraft(buildDraftSnapshot())
+    }
+
+    private fun externalDraftDelta(previous: ChatDraft, stored: ChatDraft): ChatDraft {
+        val previousUrls = previous.attachments.mapTo(mutableSetOf()) { it.url }
+        val newAttachments = stored.attachments.filterNot { it.url in previousUrls }
+        val appendedText = if (stored.text.startsWith(previous.text)) {
+            stored.text.removePrefix(previous.text).removePrefix("\n")
+        } else {
+            ""
+        }
+        return ChatDraft(text = appendedText, attachments = newAttachments).normalized()
+    }
+
+    private fun mergeExternalDrafts(existing: ChatDraft?, delta: ChatDraft): ChatDraft {
+        val base = existing ?: ChatDraft()
+        val urls = base.attachments.mapTo(mutableSetOf()) { it.url }
+        return ChatDraft(
+            text = appendDraftText(base.text, delta.text),
+            attachments = base.attachments + delta.attachments.filterNot { it.url in urls },
+        ).normalized()
+    }
+
+    private fun buildDraftSnapshot(): ChatDraft? {
+        if (inputState.isEditing()) return null
+        val attachments = inputState.messageContent.mapNotNull { part ->
+            val url = part.attachmentUrlOrNull() ?: return@mapNotNull null
+            val existing = draftAttachmentMetadata[url]?.takeIf { it.url == url }
+            part.toChatDraftAttachment(existing)
+        }
+        return ChatDraft(
+            text = inputState.textContent.text.toString(),
+            attachments = attachments,
+        ).normalized()
+    }
+
+    private fun persistDraft(snapshot: ChatDraft?) {
+        if (snapshot == null || snapshot == lastPersistedDraft) return
+        context.chatDraftStore().write(_conversationId, snapshot)
+        lastPersistedDraft = snapshot
+        draftAttachmentMetadata.clear()
+        snapshot.attachments.forEach { draftAttachmentMetadata[it.url] = it }
+    }
+
+    private fun UIMessagePart.attachmentUrlOrNull(): String? = when (this) {
+        is UIMessagePart.Image -> url
+        is UIMessagePart.Video -> url
+        is UIMessagePart.Audio -> url
+        is UIMessagePart.Document -> url
+        else -> null
     }
 
     @OptIn(FlowPreview::class)
@@ -148,11 +309,15 @@ class ChatVM(
                 if (id == _conversationId) inputState.clearInput()
             }
         }
-        snapshotFlow { inputState.isEditing() to inputState.textContent.text.toString() }
+        launch {
+            snapshotFlow { inputState.isEditing() }
+                .distinctUntilChanged()
+                .collect { editing -> if (!editing) applyPendingExternalDraft() }
+        }
+        snapshotFlow { buildDraftSnapshot() }
+            .distinctUntilChanged()
             .debounce(300)
-            .collect { (editing, text) ->
-                if (!editing) context.writeChatDraft(_conversationId, text)
-            }
+            .collect(::persistDraft)
     }
 
     // 用户设置

@@ -68,7 +68,9 @@ import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.files.writeChatDraft
+import me.rerere.rikkahub.data.files.chatDraftStore
+import me.rerere.rikkahub.data.files.clearChatDraft
+import me.rerere.rikkahub.data.files.releasePendingNewConversation
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Conversation
@@ -396,8 +398,22 @@ class ChatService(
     }
 
     // 新建对话, 并添加预设消息
-    private suspend fun newConversation(conversationId: Uuid): Conversation {
-        val assistant = settingsStore.awaitLoaded().getCurrentAssistant()
+    private suspend fun newConversation(
+        conversationId: Uuid,
+        allowDeletedPendingOwner: Boolean = false,
+    ): Conversation {
+        val settings = settingsStore.awaitLoaded()
+        val pendingOwner = context.chatDraftStore().pendingNewConversationOwner(conversationId)
+        val ownerAssistant = pendingOwner
+            ?.let { ownerId -> settings.assistants.firstOrNull { it.id == ownerId } }
+        val assistant = when {
+            ownerAssistant != null -> ownerAssistant
+            pendingOwner != null &&
+                !allowDeletedPendingOwner &&
+                !context.chatDraftStore().read(conversationId).isEmpty ->
+                error("分享目标角色已被删除，请重新从外部应用分享")
+            else -> settings.getCurrentAssistant()
+        }
         return Conversation.ofId(
             id = conversationId,
             assistantId = assistant.id,
@@ -565,9 +581,22 @@ class ChatService(
         ) {
             try {
                 ensureInitialized(session)
+                val latestSettings = settingsStore.awaitLoaded()
+                val pendingOwner = context.chatDraftStore().pendingNewConversationOwner(conversationId)
+                if (pendingOwner != null && latestSettings.assistants.none { it.id == pendingOwner }) {
+                    val draft = context.chatDraftStore().read(conversationId)
+                    if (!draft.isEmpty) {
+                        error("分享目标角色已被删除，请重新从外部应用分享")
+                    }
+                    // 空草稿没有附件归属风险；释放失效的 pending 指针，按普通新会话继续。
+                    context.releasePendingNewConversation(conversationId)
+                    if (latestSettings.assistants.none { it.id == session.state.value.assistantId }) {
+                        session.update { it.copy(assistantId = latestSettings.getCurrentAssistant().id) }
+                    }
+                }
+                // 归属校验必须在 flush 之前，避免把已失效的 pending 会话先落库。
                 finishInterruptedPendingTools(session)
-
-                val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
+                val assistant = latestSettings.getStoredAssistantOf(session.state.value)
                 val processedContent = queued.parts.replaceUserRegexes(assistant)
 
                 // 添加消息到列表
@@ -586,6 +615,7 @@ class ChatService(
                     )
                 }
                 session.flush()
+                context.releasePendingNewConversation(conversationId)
                 session.submittingMessage = null
 
                 // 开始补全
@@ -1640,9 +1670,16 @@ class ChatService(
      * 还停在这个会话上的页面看到的是空会话，之后再发消息会新建记录，不会写回已删除的那条。
      */
     suspend fun deleteConversation(conversationId: Uuid) {
+        val draftFileUrls = context.chatDraftStore().read(conversationId).attachments
+            .map { it.url.toUri() }
+        var persistedFiles: Set<android.net.Uri>? = null
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
-        session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
+        session.replace(
+            newConversation(conversationId, allowDeletedPendingOwner = true),
+            existsInDatabase = false,
+        ) { previous ->
+            persistedFiles = previous?.files?.toSet()
             conversationRepo.getConversationById(conversationId)?.let { conversation ->
                 memoryRepository.invalidateSource(
                     conversation.assistantId.toString(),
@@ -1656,7 +1693,14 @@ class ChatService(
         }
         sessionManager.removeIfIdle(session)
         requestFactory.invalidateRpDedupCache(conversationId)
-        context.writeChatDraft(conversationId, null)
+        context.clearChatDraft(conversationId)
+        val persisted = persistedFiles.orEmpty()
+        val draftFilesToDelete = draftFileUrls.filterNot { it in persisted }
+        if (draftFilesToDelete.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                filesManager.deleteChatFiles(draftFilesToDelete)
+            }
+        }
         _conversationDeletedFlow.emit(conversationId)
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除
         appScope.launch { backgroundShellManager.killConversation(conversationId) }
@@ -1667,7 +1711,8 @@ class ChatService(
         val loaded = sessionManager.snapshot()
             .filter { it.isInitialized && it.state.value.assistantId == assistantId }
             .map { it.id }
-        (persisted + loaded).distinct().forEach { deleteConversation(it) }
+        val pending = context.chatDraftStore().pendingNewConversationIds(assistantId)
+        (persisted + loaded + pending).distinct().forEach { deleteConversation(it) }
     }
 
     private fun discardQueuedMessages(session: ConversationSession) {

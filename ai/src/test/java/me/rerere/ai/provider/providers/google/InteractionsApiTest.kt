@@ -63,6 +63,26 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `built-in tool declarations use stable order independent of set iteration`() {
+        val body = api.buildRequestBody(
+            messages = listOf(UIMessage.system("system"), UIMessage.user("hello")),
+            params = TextGenerationParams(
+                model = Model(
+                    modelId = "gemini-3.8-flash",
+                    abilities = listOf(ModelAbility.TOOL),
+                    tools = hashSetOf(BuiltInTools.ImageGeneration, BuiltInTools.UrlContext, BuiltInTools.Search),
+                ),
+                tools = listOf(testTool()),
+                sessionId = "conversation-1",
+            ),
+            stream = false,
+        )
+
+        val toolTypes = body["tools"]!!.jsonArray.map { it.jsonObject["type"]!!.jsonPrimitive.content }
+        assertEquals(listOf("function", "google_search", "url_context"), toolTypes)
+    }
+
+    @Test
     fun `request body uses stateless interactions schema`() {
         val body = api.buildRequestBody(
             messages = listOf(

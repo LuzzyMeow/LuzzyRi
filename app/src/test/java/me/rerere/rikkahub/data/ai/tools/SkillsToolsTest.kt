@@ -76,4 +76,27 @@ class SkillsToolsTest {
         val result = tool.execute(buildJsonObject { put("name", "a&amp;b") })
         assertEquals("Escaped body", (result.single() as UIMessagePart.Text).text)
     }
+
+    @Test
+    fun `available skills prompt order is stable regardless of listing order`() {
+        val alpha = SkillMetadata(
+            name = "alpha",
+            description = "Alpha skill",
+            skillDir = tempFolder.newFolder("alpha"),
+        )
+        val zeta = SkillMetadata(
+            name = "zeta",
+            description = "Zeta skill",
+            skillDir = tempFolder.newFolder("zeta"),
+        )
+        val enabled = setOf("alpha", "zeta")
+
+        val forward = createSkillTools(enabled, listOf(zeta, alpha)).single()
+            .systemPrompt(Model(), emptyList())
+        val reversed = createSkillTools(enabled, listOf(alpha, zeta)).single()
+            .systemPrompt(Model(), emptyList())
+
+        assertEquals(forward, reversed)
+        assertTrue(forward.indexOf("<name>alpha</name>") < forward.indexOf("<name>zeta</name>"))
+    }
 }

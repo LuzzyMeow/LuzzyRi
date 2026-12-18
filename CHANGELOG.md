@@ -2,6 +2,49 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.2.0 — 2026-12-18 · 外部分享会话化、压缩包安全解析与 KV 缓存（构建 203）
+
+### 外部分享：角色 + 会话，多步聚合到同一草稿
+- 分享目标页除角色外新增会话选择：可选择已有会话，把本次文本与文件追加到该会话输入草稿，不自动发送；也可选择新会话。
+- 同一角色的“新会话”使用稳定的 pending conversationId，多次从外部应用分享始终追加到同一草稿，首次真正发送时才创建持久会话；`ChatDraftStore` 通过 `chat_text_drafts` 持久化草稿、附件与归属，进程重建后仍可复用。
+- 草稿按 `sourceKey`/URL 去重，同源文件重复分享只保留一份并清理多余上传副本；坏文件独立失败、可重试，不阻断其他文件；文本按换行追加。
+- 聊天页在 `ON_RESUME` 通过 `syncDraftFromStore` 合并外部新增文本/附件，解决同一 pending 会话被再次打开时输入框只显示旧附件的问题；发送后或删除会话时清理草稿与未被消息引用的上传文件。
+- 角色与会话归属强校验：目标会话必须属于所选角色；不同角色使用独立 pending 槽位，避免附件误挂。
+- 分享页收到新分享时只提交尚未提交的文本增量与附件，改选会话也不会重复挂载旧附件；staged 文件清理改到应用级 IO 作用域并处理在途导入，避免主线程删除和陈留文件。
+- 删除角色时一并清理该角色的 pending 新会话草稿；发送已加载的 pending 会话前再次校验角色归属，角色被删除后明确报错而不静默换成当前角色。
+- 发送前若 pending 角色已删除但草稿为空，释放失效指针并按普通新会话继续；只有草稿仍有附件/文本时才阻断，避免误卡住无归属内容的新消息。
+
+### 压缩包与二进制附件：有界解析，不再整包进上下文
+- 新增 `DocumentAttachmentReader`：统一按文件头/扩展名/MIME 分类，文本、PDF、DOCX/PPTX/XLSX/EPUB、ZIP/TAR/GZIP 与二进制分别处理。
+- ZIP/TAR/GZIP 只输出有界元数据与文本预览：扫描 4096 项、列出最多 100 项、解压声明总量 256 MiB、单条目 128 MiB、预览最多 8 项/32 KiB/4k 字符；绝对路径、`..` 穿越、嵌套压缩包、异常压缩比只列出并标注，不读取/展开；损坏或加密条目给出明确原因。
+- 普通文本按 512 KiB / 60k 字符预算读取；单个可解析文档限制 64 MiB；`DocumentAsPromptTransformer` 总预算 120k 字符并对重复附件去重。压缩包和二进制原始字节不会进入模型 prompt，也不会被原样发送给供应商；模型看到的是元信息/预览，并可被提示使用工作区工具按需读取。
+- 保留 EPUB 字符集声明处理与 Office 容器安全校验，普通文本/Office/PDF/EPUB 解析路径不回退为整包二进制。
+
+### AgentLoop 对齐 DSH PTC 与请求链路
+- 按 DSH PTC 语义收紧步骤状态：稳定上下文组装、工具调用与结果按模型顺序成对回注、中间输出预算裁剪、重试只重放当前步骤、取消清理挂起工具并保留已提交内容、流式增量与最终消息只提交一次。
+- 请求前置工具声明与历史保持追加式；工具结果不在历史中重排/改写；失败或中断后工具历史保持可继续。
+- 工具非文本输出纳入同一批预算：每步最多回注 16 个图片/文档等媒体 part、估算合计 32 MiB，超出时以文字说明替代；MCP 单图 20 MiB、单次合计 32 MiB、最多保留 16 张，超大 GIF 在编码前拒绝，防止图片绕过文本预算撑爆上下文。被预算裁掉的 MCP 临时图片通过 `FilesManager` 删除上传副本与托管记录；HTTP(S)/content:// 来源按保守占位计入字节预算，不再完全绕过。
+- 发送 zip 的请求体受控：实测 3 个 zip（合计约 513 KiB）一次发送时 `Content-Length` 为 83,073 字节，重生成请求为 47,914 字节，未出现原包 base64 或整包文本注入。
+
+### KV 上下文缓存
+- 同一会话跨步骤复用稳定 system/工具 schema/工具顺序；历史只追加，时间、工作区状态等易变提醒移到后缀并按需去重。
+- 工作区当前目录与目录级 AGENTS.md 改为消息尾部合成上下文，切换目录不再改写 system 前缀。
+- OpenAI Chat Completions 发送绑定会话的 `prompt_cache_key` 与 `X-Session-ID`；Claude 在稳定断点写入 `cache_control`；Responses 的 `prompt_cache_key` 仅对官方 OpenAI、xAI 与 ChatGPT Codex 等声明支持的主机发送，其他兼容端点不下发未知字段；Gemini 沿用自身缓存字段。
+- 各协议解析并透传缓存命中 token（`cached_tokens` / `cached_read_tokens` / `cache_read_input_tokens` 等），界面显示“已缓存”统计；缓存键绑定会话/角色/模型且不随机生成，格式为 `conversation UUID + SHA-256(角色:模型) 前 24 位`，总长 61 字符，符合 OpenAI/xAI `prompt_cache_key` 的 64 字符上限。
+- 新增前缀稳定性、缓存键与 usage 解析单测；RP 去重约束从 system 移到当前 user 末尾、`cur_date` 按消息时间解析，避免每步改变系统前缀。
+
+### 文档与版本
+- 版本升级为 `2.2.0`，`versionCode 203`；同步更新 `AGENTS.md`、`README.md`、`README_ZH_CN.md`、`README_ZH_TW.md`、`docs/tool-management.md`。
+- 仅构建 `:app:assembleGithubDebug`，不构建 release/AAB。
+
+### 2.2.0 验证
+- 单元测试：`:ai:testDebugUnitTest` 374 项通过；`:app:testGithubDebugUnitTest` 1483 项、1 项跳过、0 失败；新增覆盖压缩包有界解析/危险路径/压缩炸弹、草稿追加与 pending 复用、非文本工具预算与临时媒体清理、pending 角色清理、AgentLoop 工具顺序/取消/重试、工作区 cwd 尾部提示、Responses 缓存键 host 能力、KV 前缀稳定性与缓存键绑定/usage 解析。
+- 构建：`:app:assembleGithubDebug` 成功；`aapt2 dump badging` 确认 `versionCode=203`、`versionName=2.2.0`。
+- 模拟器 `emulator-5554`（Android 35 x86_64）：从系统文件管理器真实分享 zip 到 LuzzyRi，分享页同时显示角色与会话；选择 Milian 的“新会话”后草稿显示附件，未发送；再次分享后复用同一 pending conversationId 并追加，预置草稿摘要显示已追加附件；选择已有会话“雨夜空屋疑声”可追加到该会话草稿且不自动发送，移除附件后草稿与上传副本清理；3 个 zip 一次发送后模型在约 8 秒内响应，回复正常流式输出，`usage` 显示 17,792 cached tokens，重生成请求显示 18,688 cached tokens。
+- 2.2.0 复验：同一现有会话分两次分享 `sample_files.zip` / `nested.zip` 与两段文本，均追加到同一草稿且未自动发送；发送后模型完成回复，界面显示 25.5K 上下文（上一请求 cached 17.0K），发送后草稿清空。同一角色“新会话”连续两次分享复用同一 pending 草稿，发送后只生成一个会话（自动标题“地铁偶遇搭讪”），回复完成且草稿清空，logcat 无应用崩溃。
+- 最终两轮构建覆盖安装：鹿溪普通会话分别发送 `hi` / `ok` 正常回复（37.9K / 38.1K 上下文），logcat 无应用崩溃；外部分享、草稿复用与压缩包发送沿用同一代码路径。
+- 已知环境问题：Milian 会话的回复完成渲染阶段多次（含 2.2.0 复验）出现模拟器 `RenderThread` 在 `libhwui.so` 的 `GLFunctorDrawable` 路径 SIGSEGV；重启应用后用户消息仍在，重新生成可完成。同一 2.2.0 版本下鹿溪普通会话多次正常完成（37.8K / 37.9K 上下文），未复现该崩溃。判断为模拟器图形栈问题而非应用 Kotlin 异常；真机 GPU 路径未测，标 NOT_RUN。
+
 ## 2.1.1 — 2026-12-18 · 真流式与去重体验修复（构建 202）
 
 ### 修复与改进

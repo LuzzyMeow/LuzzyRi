@@ -75,3 +75,17 @@ sealed class BuiltInTools {
     @SerialName("image_generation")
     data object ImageGeneration : BuiltInTools()
 }
+
+/**
+ * 内置工具的稳定序列化顺序。
+ *
+ * [Model.tools] 是 Set，遍历顺序取决于具体实现；序列化到供应商请求（Claude/Responses/Gemini）
+ * 前必须固定，否则同一会话的 tools 前缀可能抖动，破坏提示词缓存。
+ */
+fun Set<BuiltInTools>.stableOrder(): List<BuiltInTools> = sortedBy { tool ->
+    when (tool) {
+        BuiltInTools.Search -> 0
+        BuiltInTools.UrlContext -> 1
+        BuiltInTools.ImageGeneration -> 2
+    }
+}

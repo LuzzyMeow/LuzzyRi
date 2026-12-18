@@ -544,7 +544,7 @@ class RpMemoryManager(
             messages = messages,
             params = backgroundTextGenerationParams(
                 model = model,
-                sessionId = Uuid.random(),
+                sessionId = conversation.id,
                 reasoningLevel = settings.memoryModelReasoningLevel,
             ).copy(temperature = 0.2f, maxTokens = null),
         )

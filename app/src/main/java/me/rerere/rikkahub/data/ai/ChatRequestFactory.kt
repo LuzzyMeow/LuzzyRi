@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import android.content.Context
 import android.util.Log
+import androidx.core.net.toUri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -84,9 +85,11 @@ import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.stripRpMemoryCitations
 import me.rerere.rikkahub.data.model.withoutUiOnlyMemoryEmbedding
+import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import java.security.MessageDigest
 import java.util.Locale
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -124,6 +127,7 @@ class ChatRequestFactory(
     private val memoryManager: RpMemoryManager,
     private val memoryRepository: MemoryRepository,
     private val memoryFileEmbeddingManager: MemoryFileEmbeddingManager,
+    private val filesManager: FilesManager,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
     private val compactionStats: CompactionStatsStore? = null,
@@ -284,6 +288,7 @@ class ChatRequestFactory(
             tools = toolsForStep(turn.tools, isLocalInference(turn.providerSetting)),
             stream = turn.assistant.streamOutput,
             retry = turn.settings.retryPolicy(),
+            discardToolMedia = { urls -> filesManager.deleteChatFiles(urls.map { it.toUri() }) },
         )
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
@@ -482,7 +487,21 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         compressPrompt: String,
     ): String {
-        val (requestMessages, params) = buildStep(turn, messages, applyToolStrategy = false)
+        // 与最终正文请求共用同一份系统前缀，避免 RP 增强开启时压缩请求从 system 起就无法复用缓存。
+        val rpFinalPrompt = if (
+            turn.assistant.memoryMode == AssistantMemoryMode.RP &&
+            LocalToolOption.RpEnhanced in turn.assistant.localTools
+        ) {
+            RP_ENHANCEMENT_FINAL_REQUEST
+        } else {
+            null
+        }
+        val (requestMessages, params) = buildStep(
+            turn = turn,
+            messages = messages,
+            applyToolStrategy = false,
+            rpEnhancementPrompt = rpFinalPrompt,
+        )
         // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法
         val result = withRetry(
             policy = turn.settings.retryPolicy(),
@@ -603,7 +622,7 @@ class ChatRequestFactory(
                 messages = messages,
                 rpEnhancementPrompt = rpEnhancementPrompt,
                 rpAnalysisPhase = rpAnalysisPhase,
-                extraSystemPrompt = rpDedupConstraint,
+                extraUserPrompt = rpDedupConstraint,
             )
         }
         val params = TextGenerationParams(
@@ -622,7 +641,9 @@ class ChatRequestFactory(
                 addAll(assistant.customBodies)
                 addAll(turn.model.customBodies)
             },
-            sessionId = turn.conversationId.toString(),
+            // 绑定会话、角色与模型，避免切换模型/角色后沿用错误的提示词缓存命名空间；
+            // 三者都稳定，不会每轮随机变化。
+            sessionId = cacheSessionId(turn.conversationId, assistant.id, turn.model.id),
         )
         return StepRequest(requestMessages, params)
     }
@@ -1314,24 +1335,47 @@ private val RP_ANALYSIS_ONLY_USER_DIRECTIVE = buildString {
 /**
  * RP 阶段提示必须放在所有系统注入之后，小模型才不会被前面的长预设和顶部预注入带偏。
  * 分析阶段再追加一条最后用户指令，利用最近位置明确锁定“只输出 14 行分析”的本步格式。
+ *
+ * 只在本轮生效且会随历史变化的约束（例如 RP 去重约束）不写进 system，而是追加到最后一条
+ * user 消息末尾：system 与历史前缀保持不变，下一轮仍能复用前面已缓存的 token。
  */
 internal fun applyRpRequestPrompt(
     messages: List<UIMessage>,
     rpEnhancementPrompt: String?,
     rpAnalysisPhase: Boolean,
-    extraSystemPrompt: String? = null,
+    extraUserPrompt: String? = null,
 ): List<UIMessage> {
-    val prompt = listOfNotNull(
-        rpEnhancementPrompt?.takeIf { it.isNotBlank() },
-        extraSystemPrompt?.takeIf { it.isNotBlank() },
-    ).joinToString("\n\n")
-    if (prompt.isBlank()) return messages
-    val withSystemPrompt = messages.appendSystemPrompt(prompt)
-    return if (rpAnalysisPhase) {
-        withSystemPrompt.appendInstructionToLastUser(RP_ANALYSIS_ONLY_USER_DIRECTIVE)
+    val systemPrompt = rpEnhancementPrompt?.takeIf { it.isNotBlank() }
+    val userPrompt = extraUserPrompt?.takeIf { it.isNotBlank() }
+    if (systemPrompt == null && userPrompt == null) return messages
+
+    var result = if (systemPrompt != null) {
+        messages.appendSystemPrompt(systemPrompt)
     } else {
-        withSystemPrompt
+        messages
     }
+    if (rpAnalysisPhase && systemPrompt != null) {
+        result = result.appendInstructionToLastUser(RP_ANALYSIS_ONLY_USER_DIRECTIVE)
+    }
+    if (userPrompt != null) {
+        // 追加一条合成 user 消息而不是改写历史中的最后一条 user：
+        // 续写/重新生成时历史 user 可能不在末尾，改写它会破坏已缓存前缀。
+        result = result + UIMessage.user(userPrompt).copy(isSynthetic = true)
+    }
+    return result
+}
+
+internal fun cacheSessionId(
+    conversationId: Uuid,
+    assistantId: Uuid,
+    modelId: Uuid,
+): String {
+    // OpenAI/xAI 对 prompt_cache_key 有 64 字符上限。保留完整 conversation UUID，
+    // 角色与模型用 SHA-256 前缀压缩：36 + 1 + 24 = 61 字符。
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest("$assistantId:$modelId".toByteArray(Charsets.UTF_8))
+    val suffix = digest.take(12).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    return "$conversationId:$suffix"
 }
 
 private fun List<UIMessage>.appendSystemPrompt(prompt: String): List<UIMessage> {

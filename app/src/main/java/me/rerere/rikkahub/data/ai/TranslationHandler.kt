@@ -56,6 +56,7 @@ class TranslationHandler(
                 params = TextGenerationParams(
                     model = model,
                     reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
+                    sessionId = model.id.toString(),
                 ),
             ).collect { chunk ->
                 messages = streamChunkHandler.handle(messages, chunk)
@@ -76,6 +77,7 @@ class TranslationHandler(
                     model = model,
                     temperature = 0.3f,
                     topP = 0.95f,
+                    sessionId = model.id.toString(),
                     customBody = listOf(
                         CustomBody(
                             key = "translation_options",

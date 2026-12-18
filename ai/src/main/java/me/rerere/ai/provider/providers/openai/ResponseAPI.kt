@@ -36,6 +36,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.stableOrder
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
 import me.rerere.ai.provider.stream.SseEvent
@@ -284,8 +285,11 @@ class ResponseAPI(
                     add("reasoning.encrypted_content")
                 })
             }
-            // 会话 ID 作为 prompt_cache_key，同一会话的请求能命中提示缓存
-            params.sessionId?.let { put("prompt_cache_key", it) }
+            // 会话 ID 作为 prompt_cache_key；只对声明支持的主机发送，避免第三方
+            // Responses 兼容端点把未知字段当成参数错误。
+            if (capabilities.supportsPromptCacheKey) {
+                params.sessionId?.let { put("prompt_cache_key", it) }
+            }
 
             // tools
             // Response API 的 tools 是扁平数组, 函数工具和内置工具可以共存, 必须写在同一个 key 下,
@@ -313,7 +317,7 @@ class ResponseAPI(
                         }
                     }
                     // built-in tools
-                    params.model.tools.forEach { builtInTool ->
+                    params.model.tools.stableOrder().forEach { builtInTool ->
                         when (builtInTool) {
                             BuiltInTools.Search -> {
                                 add(buildJsonObject {
@@ -787,6 +791,8 @@ internal data class ResponseProviderCapabilities(
     val supportsSamplingParams: Boolean = true,
     // 非推理模型也请求加密推理内容：不保存会话时，自带推理的模型要靠它接上多轮推理
     val alwaysIncludeEncryptedContent: Boolean = false,
+    // 是否接受 Responses 的 prompt_cache_key 字段
+    val supportsPromptCacheKey: Boolean = false,
     // 推理档位对应的 reasoning.effort（参数依次是档位、模型 id），返回 null 时不带
     val reasoningEffort: (
         ReasoningLevel,
@@ -796,6 +802,7 @@ internal data class ResponseProviderCapabilities(
 
 internal fun resolveResponseProviderCapabilities(host: String): ResponseProviderCapabilities {
     return when (host) {
+        "api.openai.com" -> ResponseProviderCapabilities(supportsPromptCacheKey = true)
         "ark.cn-beijing.volces.com" -> ResponseProviderCapabilities(
             supportsReasoningSummary = false,
             supportEncryptedContent = false

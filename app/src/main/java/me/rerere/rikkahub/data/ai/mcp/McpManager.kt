@@ -22,6 +22,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import me.rerere.ai.agent.TOOL_MEDIA_TRANSIENT_METADATA
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
@@ -51,6 +54,9 @@ class McpManager(
 ) {
     private companion object {
         const val ARCHIVE_FOLDER = "mcp_archives"
+        const val MAX_MCP_IMAGE_COUNT = 16
+        const val MAX_MCP_IMAGE_BYTES = 20L * 1024 * 1024
+        const val MAX_MCP_IMAGE_TOTAL_BYTES = 32L * 1024 * 1024
     }
 
     private val archiveMutex = Mutex()
@@ -169,13 +175,51 @@ class McpManager(
             )
             return listOf(UIMessagePart.Text("Failed to execute MCP tool: $message"))
         }
-        return result.content.map { content ->
+        var keptImages = 0
+        var savedImageBytes = 0L
+        var skippedImages = 0
+        var oversizedImages = 0
+        var invalidImages = 0
+        val parts = result.content.mapNotNull { content ->
             when (content) {
                 is TextContent -> UIMessagePart.Text(content.text)
-                is ImageContent -> convertImageContentToFilePart(content)
+                is ImageContent -> {
+                    val estimatedBytes = content.data.length.toLong() * 3L / 4L
+                    if (estimatedBytes > MAX_MCP_IMAGE_BYTES) {
+                        oversizedImages++
+                        null
+                    } else if (keptImages >= MAX_MCP_IMAGE_COUNT ||
+                        savedImageBytes + estimatedBytes > MAX_MCP_IMAGE_TOTAL_BYTES
+                    ) {
+                        skippedImages++
+                        null
+                    } else {
+                        when (val converted = convertImageContentToFilePart(content)) {
+                            is UIMessagePart.Image -> {
+                                keptImages++
+                                savedImageBytes += estimatedBytes
+                                converted
+                            }
+                            else -> {
+                                invalidImages++
+                                converted
+                            }
+                        }
+                    }
+                }
                 else -> UIMessagePart.Text(JsonInstant.encodeToString(content))
             }
         }
+        if (skippedImages == 0 && oversizedImages == 0 && invalidImages == 0) return parts
+        val reasons = buildList {
+            if (skippedImages > 0) add("$skippedImages skipped by count/size budget")
+            if (oversizedImages > 0) add("$oversizedImages exceed the $MAX_MCP_IMAGE_BYTES byte image limit")
+            if (invalidImages > 0) add("$invalidImages could not be decoded")
+        }.joinToString("; ")
+        return parts + UIMessagePart.Text(
+            "[MCP output truncated: $reasons; " +
+                "only $MAX_MCP_IMAGE_COUNT images and $MAX_MCP_IMAGE_TOTAL_BYTES bytes are returned.]"
+        )
     }
 
     suspend fun addClient(config: McpServerConfig) = sessionRegistry.addClient(config)
@@ -268,8 +312,23 @@ class McpManager(
         sessionRegistry.addClient(freshConfig)
     }
 
-    private suspend fun convertImageContentToFilePart(image: ImageContent): UIMessagePart.Image {
-        val bytes = Base64.decode(image.data)
+    private suspend fun convertImageContentToFilePart(image: ImageContent): UIMessagePart {
+        val encodedLimit = MAX_MCP_IMAGE_BYTES * 4L / 3L + 4L
+        if (image.data.length.toLong() > encodedLimit) {
+            return UIMessagePart.Text(
+                "[MCP image omitted: base64 payload exceeds the $MAX_MCP_IMAGE_BYTES byte image limit.]"
+            )
+        }
+        val bytes = runCatching { Base64.decode(image.data) }.getOrElse { error ->
+            return UIMessagePart.Text(
+                "[MCP image omitted: invalid base64 payload (${error.message ?: error.javaClass.simpleName}).]"
+            )
+        }
+        if (bytes.size.toLong() > MAX_MCP_IMAGE_BYTES) {
+            return UIMessagePart.Text(
+                "[MCP image omitted: ${bytes.size} bytes exceeds the $MAX_MCP_IMAGE_BYTES byte image limit.]"
+            )
+        }
         val extension = android.webkit.MimeTypeMap.getSingleton()
             .getExtensionFromMimeType(image.mimeType) ?: "bin"
         val entity = filesManager.saveUploadFromBytes(
@@ -277,6 +336,9 @@ class McpManager(
             displayName = "mcp_image.$extension",
             mimeType = image.mimeType,
         )
-        return UIMessagePart.Image(url = filesManager.getFile(entity).toUri().toString())
+        return UIMessagePart.Image(
+            url = filesManager.getFile(entity).toUri().toString(),
+            metadata = buildJsonObject { put(TOOL_MEDIA_TRANSIENT_METADATA, true) },
+        )
     }
 }

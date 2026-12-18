@@ -268,6 +268,12 @@ class ChatCompletionsAPI(
                 }
             }
 
+            // 官方 OpenAI Chat Completions 支持 prompt_cache_key；DeepSeek 自动前缀缓存、
+            // 其他兼容站点与 OpenRouter 使用各自的 session 字段，不发送未声明字段。
+            if (host == "api.openai.com") {
+                params.sessionId?.let { put("prompt_cache_key", it) }
+            }
+
             // open router适配
             if (isOpenRouter) {
                 params.sessionId?.let { put("session_id", it) }

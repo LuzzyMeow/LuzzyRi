@@ -31,6 +31,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.stableOrder
 import me.rerere.ai.provider.providers.PartGroup
 import me.rerere.ai.provider.providers.groupPartsByToolBoundary
 import me.rerere.ai.provider.stream.SseEvent
@@ -241,7 +242,7 @@ internal class InteractionsAPI(
         // Interactions API 的 tools 是扁平数组，函数工具和内置工具写在同一个 key 下
         val useFunctionTools =
             params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)
-        val builtInTools = params.model.tools.mapNotNull { builtInTool ->
+        val builtInTools = params.model.tools.stableOrder().mapNotNull { builtInTool ->
             when (builtInTool) {
                 BuiltInTools.Search -> "google_search"
                 BuiltInTools.UrlContext -> "url_context"

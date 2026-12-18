@@ -91,6 +91,9 @@ fun UIMessagePart.Video.encodeBase64(withPrefix: Boolean = true): Result<String>
             if (!file.exists()) {
                 throw IllegalArgumentException("File does not exist: ${this.url}")
             }
+            if (file.looksLikeArchiveContainer()) {
+                throw IllegalArgumentException("Archive or binary content cannot be sent as video: ${file.name}")
+            }
             val encoded = file.encodeToBase64Streaming()
             if (withPrefix) "data:video/mp4;base64,$encoded" else encoded
         }
@@ -108,6 +111,9 @@ fun UIMessagePart.Audio.encodeBase64(withPrefix: Boolean = true): Result<String>
             if (!file.exists()) {
                 throw IllegalArgumentException("File does not exist: ${this.url}")
             }
+            if (file.looksLikeArchiveContainer()) {
+                throw IllegalArgumentException("Archive or binary content cannot be sent as audio: ${file.name}")
+            }
             val encoded = file.encodeToBase64Streaming()
             if (withPrefix) "data:audio/mp3;base64,$encoded" else encoded
         }
@@ -116,10 +122,39 @@ fun UIMessagePart.Audio.encodeBase64(withPrefix: Boolean = true): Result<String>
     }
 }
 
+private fun File.looksLikeArchiveContainer(): Boolean {
+    val prefix = ByteArray(512)
+    val read = runCatching { inputStream().use { it.read(prefix) } }.getOrDefault(0)
+    if (read >= 4) {
+        val a = prefix[0].toInt() and 0xFF
+        val b = prefix[1].toInt() and 0xFF
+        val c = prefix[2].toInt() and 0xFF
+        val d = prefix[3].toInt() and 0xFF
+        if (a == 0x50 && b == 0x4B && (c == 0x03 || c == 0x05 || c == 0x07)) return true
+        if (a == 0x1F && b == 0x8B) return true
+        if (a == 0x42 && b == 0x5A && c == 0x68) return true
+        if (a == 0xFD && b == 0x37 && c == 0x7A && d == 0x58) return true
+        if (a == 0x28 && b == 0xB5 && c == 0x2F && d == 0xFD) return true
+        if (a == 0x04 && b == 0x22 && c == 0x4D && d == 0x18) return true
+    }
+    if (read >= 6) {
+        val sevenZip = byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C)
+        if (sevenZip.indices.all { prefix[it] == sevenZip[it] }) return true
+        val rar = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07)
+        if (rar.indices.all { prefix[it] == rar[it] }) return true
+    }
+    if (read >= 262) {
+        val ustar = String(prefix, 257, 5, Charsets.US_ASCII)
+        if (ustar == "ustar") return true
+    }
+    return false
+}
+
 // 主流提供商收到图片后也会缩到 1~2K，再大只会放大请求体：多张原图一起发时 JSON 可达上百 MB 而 OOM (#2365)。
 // 只按总像素限制而不限长边，长截图保持原宽度，文字仍然清晰
 private const val MAX_IMAGE_PIXELS = 4_000_000L
 private const val MAX_IMAGE_DIMENSION = 8_000
+private const val MAX_UNCOMPRESSED_IMAGE_BYTES = 20L * 1024 * 1024
 
 private fun File.compressAndEncode(
     mimeType: String,
@@ -129,6 +164,9 @@ private fun File.compressAndEncode(
 ): Pair<String, String> {
     // GIF 保持原样（可能是动图）
     if (mimeType == "image/gif") {
+        require(length() <= MAX_UNCOMPRESSED_IMAGE_BYTES) {
+            "GIF is too large to send without re-encoding: ${length()} bytes (limit $MAX_UNCOMPRESSED_IMAGE_BYTES)"
+        }
         return Pair(encodeToBase64Streaming(), mimeType)
     }
 
