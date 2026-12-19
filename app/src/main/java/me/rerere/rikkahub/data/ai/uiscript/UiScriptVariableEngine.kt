@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.model.UiScriptVariableMode
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.uuid.Uuid
 
 private const val TAG = "UiScriptVariables"
@@ -45,6 +46,10 @@ typealias UiScriptVariableUpdates = Map<String, String>
  */
 object UiScriptVariableEngine : KoinComponent {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val persistedVersions = ConcurrentHashMap<Uuid, Long>()
+
+    /** 同一进程内变量文件写入版本，补足文件 mtime 只有毫秒精度、快速连写可能读到旧值的问题。 */
+    fun persistedVersion(conversationId: Uuid): Long = persistedVersions[conversationId] ?: 0L
 
     fun variableScripts(settings: Settings, assistant: Assistant?): List<UiScript> {
         if (!settings.uiScriptSettings.variableSystemEnabled) return emptyList()
@@ -173,7 +178,9 @@ object UiScriptVariableEngine : KoinComponent {
         }.getOrNull() as? JsonObject ?: return null
         return element.entries.mapNotNull { (key, value) ->
             val primitive = value as? JsonPrimitive ?: return@mapNotNull null
-            key to primitive.content
+            val normalizedKey = key.trim()
+            if (normalizedKey.isEmpty() || normalizedKey.length > 128) return@mapNotNull null
+            normalizedKey to primitive.content
         }.toMap()
     }
 
@@ -214,22 +221,21 @@ object UiScriptVariableEngine : KoinComponent {
     /** 把变量写进会话变量文件，供 Lua 的 getChatVar 读取 */
     suspend fun persist(context: Context, conversationId: Uuid, updates: UiScriptVariableUpdates) {
         if (updates.isEmpty()) return
+        var written = false
         withContext(Dispatchers.IO) {
             UiScriptFolders.varsMutex.withLock {
                 runCatching {
                     val file: File = UiScriptFolders.varsFile(context, conversationId)
-                    val existing = LinkedHashMap<String, String>()
-                    if (file.isFile) {
-                        val element = runCatching { Json.parseToJsonElement(file.readText()) }.getOrNull()
-                        (element as? JsonObject)?.forEach { (key, value) ->
-                            if (value is JsonPrimitive) existing[key] = value.content
-                        }
-                    }
+                    val existing = LinkedHashMap(readUiScriptVariables(file).orEmpty())
                     existing.putAll(updates)
-                    file.parentFile?.mkdirs()
-                    file.writeText(JsonObject(existing.mapValues { JsonPrimitive(it.value) }).toString())
+                    atomicWriteUiScriptVariables(
+                        file,
+                        JsonObject(existing.mapValues { JsonPrimitive(it.value) }).toString(),
+                    )
+                    written = true
                 }.onFailure { Log.w(TAG, "变量落盘失败", it) }
             }
         }
+        if (written) persistedVersions.merge(conversationId, 1L, Long::plus)
     }
 }

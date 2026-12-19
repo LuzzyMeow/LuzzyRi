@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_script_management_title">UI Scripts</string>
+    <string name="ui_script_management_desc">List, read, update and roll back UI scripts bound to this character</string>
+</resources>

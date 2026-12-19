@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_script_management_title">UI 脚本</string>
+    <string name="ui_script_management_desc">列出、读取、修改并回滚绑定到当前角色的 UI 脚本</string>
+</resources>

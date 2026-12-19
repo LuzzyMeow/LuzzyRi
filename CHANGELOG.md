@@ -2,6 +2,52 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.3.0 — 2026-12-19 · 日历删除、译文 HTML、UI 脚本工具与 PhotoCraft（构建 204）
+
+### 日历工具：删除与恢复
+- 新增 `calendar_delete` / `calendar_restore` 与 `CalendarDeleteExecutor`、`CalendarProviderGateway`、`CalendarSnapshotStore`；支持 `event_id` 单个/数组、`begin`/`end`/`query` 精确匹配、`scope=single|all`、`dry_run`、`expected_title`/`expected_start`。
+- 只允许写可写且 `sync_events=1` 的日历；只读日历返回 `READ_ONLY_CALENDAR` 且不产生任何写入。模糊命中多条返回候选与 `event_id`，不直接删除。
+- 删除前保存完整快照（标题、起止、全天、日历名、描述）并返回 `snapshot_id`；恢复支持单个/批量与内联快照。重复日程 `single` 写入取消例外，`all` 删除系列。
+- 工具行前端显示名：「日历 · 查询日程」「日历 · 新建日程」「日历 · 删除日程」「日历 · 恢复日程」。
+
+### 译文 HTML 与结构化保真提示词
+- 译文区改用与原文相同的 `RichTextContent`、UI 脚本样式、资源映射与 baseUrl；新增 `translate_render_html`（默认开启，可按角色覆盖）。
+- 内置翻译提示词升级并带版本号：只翻自然语言文本节点，保留标签、属性、class/id/style、script/style、注释、URL、占位符、代码、数值与单位；人类可读属性值可翻。
+- 新增结构校验：标签序列/数量、属性/class/id 集合、style/script、注释、占位符、资源与数值单位；失败自动重试一次，仍失败降级为原文 HTML + 纯文本译文并列并标注原因。
+- 修复 Android ICU 不接受未转义 `}}` 导致的应用崩溃；修复 `12.50 IN STOCK` 被误判为“12.50 英寸”导致正常译文降级。
+- HTML 面板译文改为结构校验通过后一次性提交，避免半截/坏 HTML 在译文区闪烁。
+
+### UI 脚本管理工具与全链路排查
+- 系统分组新增 `ui_script_manage`（`LocalToolOption.UiScriptManagement`）：`list/get/update/history/rollback/asset_list/asset_update`，支持 `dry_run`、`expected_revision`、历史快照与资源分页检索。
+- 只读写绑定在当前助手名下的脚本；跨助手、内置/只读脚本写入拒绝；资源改名/替换/删除只接受明确资源名。
+- `UiScript` 增加 `revision` 与 `readOnly`；旧数据缺字段按 1 处理。
+- 修复：变量文件并发读写撕裂与损坏文件清空默认值、全局关闭后背景图/音频残留、数百资源线性扫描、面板按钮连点重复提交、单脚本异常拖垮整条消息、删除脚本历史残留。
+- 新增 `docs/ui-script-audit-2.3.0.md`，按严重/一般/建议列出复现、期望/实际、修复与回归清单。
+
+### 启动检查更新
+- 新增 `utils/update/`：版本名 + versionCode 双比较、忽略版本、缓存 TTL、镜像轮换与 GitHub 官网兜底、URL/重定向白名单、SHA-256/大小校验、Range 续传。
+- 启动后异步检查，不阻塞首屏；失败静默；同一版本每次进程最多提示一次；忽略后直到更高版本才再提示。
+- 应用内下载显示进度/速度，支持断点续传与取消；校验通过后通过 FileProvider 调起安装器，失败提示重新下载。
+
+### PhotoCraft 接入
+- Craft 新增 PhotoCraft（图片），清单升级到真实稳定版 0.24.5，arm64/x86_64 资产 URL、大小与 SHA-256 均来自 GitHub Releases API。
+- 真实 CLI 子命令为 `info/convert/run/batch/commands`；`layer.list` 是 `craft_read` 从 `info` JSON 解析的伪操作。
+- `craft_read` 支持 `info`、`layer.list`、`render`/`preview`；`craft_run` 支持 `convert`、`batch` 与常规引擎命令；路径限定 `/workspace`。
+- 后端目录默认 `D:\.Luzzy\Tool\.skills\luzzy-craft\PhotoCraft`，可在角色 Craft 详情页配置；Rootfs 自定义 CLI 需通过 `--version` 检查。
+- 新增 `docs/photocraft-2.3.0.md`。
+
+### 文档与版本
+- 版本升级为 `2.3.0`，`versionCode 204`；同步更新 `AGENTS.md`、`README.md`、`README_ZH_CN.md`、`README_ZH_TW.md`、`docs/tool-management.md`。
+- 新增 `docs/releases/luzzyri-2.3.0.md` 与三张 Release 示意图。
+- 仅构建 `:app:assembleGithubDebug`，不构建 release/AAB。
+
+### 2.3.0 验证
+- 单元测试：`:app:testGithubDebugUnitTest` 共 1,529 项、0 失败、1 跳过；新增覆盖翻译结构校验/降级/提示词版本、日历删除参数与快照、UI 脚本管理差异与资源名校验、更新版本/缓存/URL/摘要策略、PhotoCraft convert/batch 参数与清单摘要。
+- 构建：`:app:assembleGithubDebug` 成功；`aapt2 dump badging` 确认 `versionCode=204`、`versionName=2.3.0`、native-code `arm64-v8a` `x86_64`。
+- 模拟器 `emulator-5554`（Android 35 x86_64）：本地日历写入 4 条日程，鹿溪会话查询后删除 3 条，Provider 只剩 1 条；按 `snapshot_id` 恢复 1 条并以新 ID 重新插入，二次查询显示 2 条。只读日历删除返回 `READ_ONLY_CALENDAR`，Provider 事件与 `deleted` 未变化。工具行显示「日历 · 删除日程」「日历 · 恢复日程」。
+- 译文实测：带 HTML 面板的消息可打开翻译目标选择，译文面板进入降级路径并显示原因；修复 ICU 正则与数值/单位误判后相关单测通过。完整成功路径的设备复验受模拟器 WebView/`libhwui` 原生崩溃阻塞，回装 2.2.0 APK 同样复现，判断为模拟器图形栈问题；真机复验标 `NOT_RUN`。
+- UI 脚本管理、启动更新、PhotoCraft 设备内端到端链路标 `NOT_RUN`；工具注册、权限、参数与策略由单测/静态审查覆盖，PhotoCraft CLI 契约由 Windows 0.24.3 真实命令核对。
+
 ## 2.2.0 — 2026-12-18 · 外部分享会话化、压缩包安全解析与 KV 缓存（构建 203）
 
 ### 外部分享：角色 + 会话，多步聚合到同一草稿

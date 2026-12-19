@@ -1420,6 +1420,7 @@ private fun AssistantLocalToolContent(
                 appId = appId,
                 apps = craftApps,
                 craftState = craftState,
+                photoCraftBackend = craftStore.photoCraftBackend,
                 abi = craftAbi,
                 installProgress = craftProgress,
                 onInstall = { installCraft(it) },

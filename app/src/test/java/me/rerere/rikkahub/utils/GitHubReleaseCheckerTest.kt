@@ -61,7 +61,7 @@ class GitHubReleaseCheckerTest {
         assertEquals("1.2.0", GitHubReleaseChecker.extractAppVersion("LuzzyRi-1.2.0-debug.apk"))
         assertNull(GitHubReleaseChecker.extractAppVersion("app-github-universal-debug.apk"))
         assertNull(GitHubReleaseChecker.extractAppVersion("LuzzyRi-release-debug.apk"))
-        assertNull(GitHubReleaseChecker.extractAppVersion("LuzzyRi-1.0.47.apk"))
+        assertEquals("1.0.47", GitHubReleaseChecker.extractAppVersion("LuzzyRi-1.0.47.apk"))
         assertNull(GitHubReleaseChecker.extractAppVersion(""))
     }
 

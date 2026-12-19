@@ -269,6 +269,14 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     placeholder = R.string.setting_model_page_follow_chat_model,
                     onClear = { vm.updateSettings { latest -> latest.copy(translateModeId = null) } },
                 )
+                switchItem(
+                    checked = settings.translateRenderHtml,
+                    onCheckedChange = {
+                        vm.updateSettings { latest -> latest.copy(translateRenderHtml = it) }
+                    },
+                    headlineContent = { Text(stringResource(R.string.luzzy_translation_render_html)) },
+                    supportingContent = { Text(stringResource(R.string.luzzy_translation_render_html_desc)) },
+                )
                 modelItem(
                     icon = HugeIcons.ScanText,
                     title = R.string.setting_model_page_ocr_model,

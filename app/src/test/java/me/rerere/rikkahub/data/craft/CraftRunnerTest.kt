@@ -192,7 +192,7 @@ class CraftRunnerTest {
             listOf("run", "--new", "{}", "--cmd", "file.new", "--params", "{}", "--out", "/workspace/out.png"),
             buildPhotoCraftArgs(app, listOf(second), null, "/workspace/out.png"),
         )
-        assertTrue(app.experimental)
+        assertFalse(app.experimental)
         assertEquals(null, buildCraftScript(app, listOf(second), null, "/workspace/out.png", null, null))
     }
 
@@ -200,11 +200,11 @@ class CraftRunnerTest {
     fun `photo rejects export and missing output clearly`() {
         val app = testApp(CraftApps.PHOTOCRAFT, CraftAdapter.Photo, CraftScriptMode.Argv)
         val missing = runCatching { buildPhotoCraftArgs(app, listOf(command), null, null) }.exceptionOrNull()
-        assertTrue(missing?.message.orEmpty().contains("experimental"))
+        assertTrue(missing?.message.orEmpty().contains("save 输出路径"))
         val export = runCatching {
             buildCraftInvocations(app, null, null, "/workspace/out.png", "/workspace/out.jpg", null, null)
         }.exceptionOrNull()
-        assertTrue(export?.message.orEmpty().contains("experimental"))
+        assertTrue(export?.message.orEmpty().contains("不支持独立 export"))
     }
 }
 
@@ -218,6 +218,6 @@ internal fun testApp(id: String, adapter: CraftAdapter, scriptMode: CraftScriptM
         cli = cli,
         archiveEntry = if (id == CraftApps.PDFCRAFT) "pdfcraft-cli" else "bin/$cli",
         version = "1",
-        experimental = id == CraftApps.PHOTOCRAFT,
+        experimental = false,
     )
 }

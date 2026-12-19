@@ -82,19 +82,19 @@ private val ASSET_MACRO = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-/** 从背景 HTML 里找出需要播放的音频资源名 */
-fun UiScript.backgroundAudioNames(): List<String> =
+/** 从背景 HTML 里找出需要播放的音频资源名；传入展开后的 HTML 可识别变量生成的资源名 */
+fun UiScript.backgroundAudioNames(html: String = backgroundHtml): List<String> =
     Regex("""\{\{\s*(?:bgm|audio)\s*::\s*([^{}]+?)\s*\}\}""", RegexOption.IGNORE_CASE)
-        .findAll(backgroundHtml)
+        .findAll(html)
         .map { it.groupValues[1].trim() }
         .filter { it.isNotEmpty() }
         .distinct()
         .toList()
 
 /** 从背景 HTML 里找出要作为背景图的资源名 */
-fun UiScript.backgroundImageNames(): List<String> =
+fun UiScript.backgroundImageNames(html: String = backgroundHtml): List<String> =
     Regex("""\{\{\s*bg\s*::\s*([^{}]+?)\s*\}\}""", RegexOption.IGNORE_CASE)
-        .findAll(backgroundHtml)
+        .findAll(html)
         .map { it.groupValues[1].trim() }
         .filter { it.isNotEmpty() }
         .distinct()
@@ -107,17 +107,28 @@ private val uiRegexCache = SimpleCache.builder<String, Result<Regex>>()
 private fun compileUiRegex(pattern: String, flags: String): Regex? {
     val key = flags + '\u0000' + pattern
     uiRegexCache.getIfPresent(key)?.let { return it.getOrNull() }
+    val result = buildUiRegex(pattern, flags).onFailure { it.printStackTrace() }
+    uiRegexCache.put(key, result)
+    return result.getOrNull()
+}
+
+/** 判断脚本正则能否编译，供管理工具在写入前拒绝非法规则。 */
+internal fun uiScriptRegexError(pattern: String, flags: String): String? {
+    if (pattern.isEmpty()) return "正则表达式不能为空"
+    val invalidFlag = flags.firstOrNull { it !in "gimsuy" }
+    if (invalidFlag != null) return "不支持的正则标志：$invalidFlag"
+    return buildUiRegex(pattern, flags).exceptionOrNull()?.message
+}
+
+private fun buildUiRegex(pattern: String, flags: String): Result<Regex> {
     val options = buildSet {
         if (flags.contains('i')) add(RegexOption.IGNORE_CASE)
         if (flags.contains('m')) add(RegexOption.MULTILINE)
         if (flags.contains('s')) add(RegexOption.DOT_MATCHES_ALL)
     }
     // 脚本里的正则来自 RisuAI（JS 语法），字面量花括号在 Java 里要先转义
-    val result = runCatching { Regex(pattern, options) }
+    return runCatching { Regex(pattern, options) }
         .recoverCatching { Regex(escapeLiteralBraces(pattern), options) }
-        .onFailure { it.printStackTrace() }
-    uiRegexCache.put(key, result)
-    return result.getOrNull()
 }
 
 private val QUANTIFIER_BRACE = Regex("""\{\d+(?:,\d*)?\}""")

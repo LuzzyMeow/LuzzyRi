@@ -1,10 +1,7 @@
 package me.rerere.rikkahub.utils
 
-import android.app.DownloadManager
 import android.content.Context
-import android.os.Environment
-import android.widget.Toast
-import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,57 +14,156 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
+import me.rerere.rikkahub.utils.update.AppUpdateDownloader
+import me.rerere.rikkahub.utils.update.SharedPreferencesUpdateKeyValueStore
+import me.rerere.rikkahub.utils.update.UpdateCachePolicy
+import me.rerere.rikkahub.utils.update.UpdateFormatters
+import me.rerere.rikkahub.utils.update.UpdateStateStore
+import me.rerere.rikkahub.utils.update.UpdateUrlPolicy
+import me.rerere.rikkahub.utils.update.UpdateVersionPolicy
 import okhttp3.OkHttpClient
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.get
 
 /**
  * 应用更新检查。
  *
- * 数据来源为 GitHub releases（仓库 LuzzyMeow/LuzzyRi，经国内镜像轮换，失败才直连），
- * 应用版本取自 LuzzyRi 安装包资产名，不使用 release tag，因此产品版本不会与本地 app 版本误判。
+ * 数据来源为 GitHub releases（仓库 LuzzyMeow/LuzzyRi，经国内镜像轮换，失败才直连）。
+ * 启动检测只读取专用 SharedPreferences 缓存与忽略记录，不阻塞首屏；失败静默。
  */
 class UpdateChecker(
     private val client: OkHttpClient,
-    appScope: AppScope,
-) {
+    private val appScope: AppScope,
+) : KoinComponent {
     private val releaseChecker = GitHubReleaseChecker(client)
 
-    val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdate().stateIn(
+    private val appContext: Context
+        get() = get<Context>().applicationContext
+
+    private val stateStore: UpdateStateStore by lazy {
+        UpdateStateStore(
+            SharedPreferencesUpdateKeyValueStore(
+                appContext.getSharedPreferences(UPDATE_PREFS_NAME, Context.MODE_PRIVATE)
+            )
+        )
+    }
+
+    val downloadManager: AppUpdateDownloader by lazy {
+        AppUpdateDownloader(appContext, client, appScope)
+    }
+
+    val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdateFlow().stateIn(
         scope = appScope,
         started = SharingStarted.Lazily,
         initialValue = UiState.Loading,
     )
 
-    private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
+    private fun checkUpdateFlow(): Flow<UiState<UpdateInfo>> = flow {
         emit(UiState.Loading)
-        val update = releaseChecker.latestAppUpdate(BuildConfig.VERSION_NAME)
-        emit(UiState.Success(toUpdateInfo(update) ?: noUpdateInfo()))
+        emit(UiState.Success(checkForUpdateInternal() ?: noUpdateInfo()))
     }.catch {
-        emit(UiState.Error(it))
+        // 更新提示是附加能力，任何失败都按“没有更新”处理，不把错误带到界面。
+        emit(UiState.Success(noUpdateInfo()))
     }.flowOn(Dispatchers.IO)
 
     /**
      * 启动时的一次性检查：只有存在严格更高的 LuzzyRi 版本时才返回非空。
-     * 无更新、网络失败或被账号/镜像限制时返回 null，调用方不弹窗。
+     * 无更新、网络失败、忽略版本或缓存不可用时返回 null，调用方不弹窗。
      */
     suspend fun checkForUpdate(
         currentVersion: String = BuildConfig.VERSION_NAME,
     ): UpdateInfo? = withContext(Dispatchers.IO) {
-        runCatching { toUpdateInfo(releaseChecker.latestAppUpdate(currentVersion)) }.getOrNull()
+        try {
+            checkForUpdateInternal(
+                currentVersion = currentVersion,
+                currentVersionCode = BuildConfig.VERSION_CODE.toIntOrNull(),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
     }
 
-    private suspend fun toUpdateInfo(update: AppUpdate?): UpdateInfo? {
-        if (update == null) return null
+    private suspend fun checkForUpdateInternal(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        currentVersionCode: Int? = BuildConfig.VERSION_CODE.toIntOrNull(),
+    ): UpdateInfo? {
+        val ignored = stateStore.readIgnored()
+        val cached = stateStore.readCache(
+            localVersionName = currentVersion,
+            localVersionCode = currentVersionCode,
+            ttlMillis = UPDATE_CACHE_TTL_MILLIS,
+        )
+
+        val source: String
+        val candidate: AppUpdate?
+        if (cached != null) {
+            source = cached.source
+            candidate = cached.candidate
+        } else {
+            val fetched = releaseChecker.fetchReleasesWithSource()
+            source = fetched.source
+            candidate = GitHubReleaseChecker.findLatestAppUpdateCandidate(
+                releases = fetched.releases,
+                source = fetched.source,
+            )
+            stateStore.writeCache(
+                localVersionName = currentVersion,
+                localVersionCode = currentVersionCode,
+                source = fetched.source,
+                candidate = candidate,
+            )
+        }
+
+        if (candidate == null) return null
+        if (!UpdateVersionPolicy.shouldPrompt(
+                remoteVersion = candidate.version,
+                remoteVersionCode = candidate.versionCode,
+                localVersion = currentVersion,
+                localVersionCode = currentVersionCode,
+                ignoredVersion = ignored?.versionName,
+                ignoredVersionCode = ignored?.versionCode,
+            )
+        ) {
+            return null
+        }
+        return toUpdateInfo(candidate, source)
+    }
+
+    /** 记住用户选择“忽略此版本”，直到出现更高的 versionName/versionCode 才再次提示。 */
+    fun ignoreVersion(update: UpdateInfo) {
+        stateStore.writeIgnored(
+            versionName = update.version,
+            versionCode = update.versionCode,
+        )
+    }
+
+    private fun toUpdateInfo(update: AppUpdate, source: String): UpdateInfo? {
+        if (!UpdateUrlPolicy.isAllowedRawDownloadUrl(update.asset.browserDownloadUrl)) return null
+        val candidates = UpdateUrlPolicy.downloadCandidates(update.asset.browserDownloadUrl)
+        if (candidates.isEmpty()) return null
+        val effectiveSource = update.source.ifBlank { source }
         return UpdateInfo(
             version = update.version,
-            publishedAt = update.publishedAt,
+            publishedAt = update.publishedAt.ifBlank { EPOCH_ISO },
             changelog = update.changelog,
             downloads = listOf(
                 UpdateDownload(
                     name = update.asset.name,
-                    url = releaseChecker.resolveDownloadUrl(update.asset.browserDownloadUrl),
-                    size = formatSize(update.asset.size),
+                    url = update.asset.browserDownloadUrl,
+                    size = UpdateFormatters.byteSize(update.asset.size),
+                    sizeBytes = update.asset.size,
+                    sha256 = update.sha256,
+                    digestUnsupported = update.digestUnsupported,
+                    candidateUrls = candidates,
+                    source = effectiveSource,
+                    versionName = update.version,
+                    versionCode = update.versionCode,
                 )
             ),
+            versionCode = update.versionCode,
+            source = effectiveSource,
         )
     }
 
@@ -77,35 +173,22 @@ class UpdateChecker(
         publishedAt = "",
         changelog = "",
         downloads = emptyList(),
+        versionCode = BuildConfig.VERSION_CODE.toIntOrNull(),
+        source = "",
     )
 
-    private fun formatSize(bytes: Long): String {
-        if (bytes <= 0L) return ""
-        val megabytes = bytes / (1024.0 * 1024.0)
-        return "%.1f MB".format(megabytes)
+    /**
+     * 供旧聊天页更新卡片调用。实际下载统一走校验、断点续传和 FileProvider 安装流程。
+     */
+    fun downloadUpdate(context: Context, download: UpdateDownload) {
+        if (BuildConfig.IS_PLAY_STORE) return
+        downloadManager.start(download)
     }
 
-    fun downloadUpdate(context: Context, download: UpdateDownload) {
-        runCatching {
-            val request = DownloadManager.Request(download.url.toUri()).apply {
-                // 设置下载时通知栏的标题和描述
-                setTitle(download.name)
-                setDescription("正在下载更新包...")
-                // 下载完成后通知栏可见
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                // 设置文件保存路径
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, download.name)
-                // 允许下载的文件类型
-                setMimeType("application/vnd.android.package-archive")
-            }
-            // 获取系统的DownloadManager
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            // 你可以保存返回的downloadId到本地，以便后续查询下载进度或状态
-        }.onFailure {
-            Toast.makeText(context, "Failed to update", Toast.LENGTH_SHORT).show()
-            context.openUrl(download.url) // 跳转到下载页面
-        }
+    companion object {
+        const val UPDATE_PREFS_NAME = "luzzy_update_state"
+        const val UPDATE_CACHE_TTL_MILLIS = UpdateCachePolicy.DEFAULT_TTL_MILLIS
+        private const val EPOCH_ISO = "1970-01-01T00:00:00Z"
     }
 }
 
@@ -113,15 +196,32 @@ class UpdateChecker(
 data class UpdateDownload(
     val name: String,
     val url: String,
-    val size: String
-)
+    val size: String,
+    val sizeBytes: Long = 0L,
+    val sha256: String? = null,
+    val digestUnsupported: String? = null,
+    val candidateUrls: List<String> = emptyList(),
+    val source: String = "",
+    val versionName: String = "",
+    val versionCode: Int? = null,
+) {
+    fun sameAsset(other: UpdateDownload): Boolean =
+        name == other.name &&
+            url == other.url &&
+            sizeBytes == other.sizeBytes &&
+            versionName == other.versionName &&
+            versionCode == other.versionCode &&
+            sha256 == other.sha256
+}
 
 @Serializable
 data class UpdateInfo(
     val version: String,
     val publishedAt: String,
     val changelog: String,
-    val downloads: List<UpdateDownload>
+    val downloads: List<UpdateDownload>,
+    val versionCode: Int? = null,
+    val source: String = "",
 )
 
 /**

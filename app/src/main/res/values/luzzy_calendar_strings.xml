@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="luzzy_calendar_tool_delete_display_name">Calendar · Delete event</string>
+  <string name="luzzy_calendar_tool_restore_display_name">Calendar · Restore event</string>
+</resources>

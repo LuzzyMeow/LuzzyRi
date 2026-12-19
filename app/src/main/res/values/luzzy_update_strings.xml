@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动更新弹窗 -->
+    <string name="luzzy_update_dialog_title">New version %1$s available</string>
+    <string name="luzzy_update_dialog_size">Package size: %1$s</string>
+    <string name="luzzy_update_dialog_published">Published: %1$s</string>
+    <string name="luzzy_update_dialog_source">Source: %1$s</string>
+    <string name="luzzy_update_dialog_changelog">What\'s new</string>
+    <string name="luzzy_update_dialog_empty_changelog">This release has no notes.</string>
+    <string name="luzzy_update_dialog_expand">Show full notes</string>
+    <string name="luzzy_update_dialog_collapse">Show less</string>
+    <string name="luzzy_update_dialog_update_now">Update now</string>
+    <string name="luzzy_update_dialog_later">Later</string>
+    <string name="luzzy_update_dialog_ignore_version">Ignore this version</string>
+
+    <!-- 应用内下载页 -->
+    <string name="luzzy_update_sheet_title">Download update %1$s</string>
+    <string name="luzzy_update_sheet_file_name">File: %1$s</string>
+    <string name="luzzy_update_sheet_source">Source: %1$s</string>
+    <string name="luzzy_update_sheet_size">Size: %1$s</string>
+    <string name="luzzy_update_sheet_progress">Downloaded %1$s / %2$s</string>
+    <string name="luzzy_update_sheet_progress_unknown_total">Downloaded %1$s</string>
+    <string name="luzzy_update_sheet_speed">Speed: %1$s</string>
+    <string name="luzzy_update_sheet_preparing">Preparing download…</string>
+    <string name="luzzy_update_sheet_paused">Paused — tap continue to resume.</string>
+    <string name="luzzy_update_sheet_resumed">Resuming from %1$s</string>
+    <string name="luzzy_update_sheet_cancel">Cancel</string>
+    <string name="luzzy_update_sheet_pause">Pause</string>
+    <string name="luzzy_update_sheet_resume">Continue</string>
+    <string name="luzzy_update_sheet_retry">Retry</string>
+    <string name="luzzy_update_sheet_close">Close</string>
+    <string name="luzzy_update_sheet_verifying">Verifying download…</string>
+    <string name="luzzy_update_sheet_verified_sha256">SHA-256 verified</string>
+    <string name="luzzy_update_sheet_verified_size_only">No SHA-256 in this release; file size verified.</string>
+    <string name="luzzy_update_sheet_install">Install update</string>
+    <string name="luzzy_update_sheet_install_permission_required">Allow “Install unknown apps” for LuzzyRi, then try again.</string>
+    <string name="luzzy_update_sheet_open_settings">Open settings</string>
+    <string name="luzzy_update_sheet_install_failed">Unable to open installer: %1$s</string>
+    <string name="luzzy_update_sheet_download_failed">Download failed: %1$s</string>
+    <string name="luzzy_update_sheet_corrupt">The downloaded package failed verification. Delete it and download again.</string>
+    <string name="luzzy_update_sheet_corrupt_retry">Download again</string>
+    <string name="luzzy_update_sheet_completed">Download complete</string>
+    <string name="luzzy_update_sheet_not_ready">The download is not ready yet.</string>
+    <string name="luzzy_update_sheet_missing_file">The downloaded file is missing. Please download again.</string>
+</resources>

@@ -81,6 +81,10 @@ data class UiScript(
     val name: String = "",
     val description: String = "",
     val enabled: Boolean = true,
+    // 管理工具写入时递增；旧数据缺字段时按 1 处理
+    val revision: Long = 1L,
+    // 内置或系统生成的脚本不可由模型改写
+    val readOnly: Boolean = false,
     // 注入聊天背景的 HTML/CSS，支持 {{raw::资源名}} / {{img::资源名}} / {{audio::资源名}} / {{bg::资源名}}
     val backgroundHtml: String = "",
     val variablePrompt: String = "",
@@ -96,5 +100,19 @@ data class UiScript(
     val assetIndexPath: String? = null,
     val sourceFormat: String = "custom",
 ) {
-    fun asset(name: String): UiScriptAsset? = assets.firstOrNull { it.name == name }
+    // 角色卡常带数百个资源，WebView 每次请求都线性扫描 assets 会把滚动拖慢
+    private val assetsByName: Map<String, UiScriptAsset> by lazy {
+        assets.associateBy { it.name }
+    }
+    private val assetsByStem: Map<String, UiScriptAsset> by lazy {
+        buildMap {
+            assets.forEach { asset ->
+                val dot = asset.name.lastIndexOf('.')
+                if (dot > 0) putIfAbsent(asset.name.substring(0, dot), asset)
+            }
+        }
+    }
+
+    fun asset(name: String): UiScriptAsset? =
+        assetsByName[name] ?: assetsByStem[name]
 }

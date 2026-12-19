@@ -39,6 +39,7 @@ import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptVariables
 import me.rerere.rikkahub.ui.components.richtext.LocalUiScriptStyles
 import me.rerere.rikkahub.ui.components.richtext.UiHtmlAction
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 把 UI 脚本运行时挂到聊天页：正文的 editdisplay、面板里的交互按钮与资源请求
@@ -54,7 +55,17 @@ fun UiScriptRuntime(
     content: @Composable () -> Unit,
 ) {
     if (scripts.isEmpty()) {
-        content()
+        // 即使没有活动脚本也显式提供空值，确保关闭开关后消息层不会残留上一次的变换函数或变量
+        CompositionLocalProvider(
+            LocalUiHtmlAction provides { _: UiHtmlAction -> Unit },
+            LocalUiAssetResolver provides { _: String -> null },
+            LocalUiScriptTransform provides null,
+            LocalUiScriptRevision provides 0,
+            LocalUiScriptVariables provides emptyMap(),
+            LocalUiScriptStyles provides "",
+        ) {
+            content()
+        }
         return
     }
     val context = LocalContext.current
@@ -74,6 +85,7 @@ fun UiScriptRuntime(
     val currentNodes by rememberUpdatedState(nodes)
     val currentAlert by rememberUpdatedState(onAlert)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val currentScreenWidthDp by rememberUpdatedState(screenWidthDp)
     val host = remember(conversation.id) {
         object : UiScriptSessionHost {
             override fun chatRows(): List<RisuLuaChatRow> = currentNodes.map { it.second }
@@ -87,7 +99,7 @@ fun UiScriptRuntime(
 
             override fun alert(message: String) = currentAlert(message)
 
-            override fun screenWidth(): Int = screenWidthDp
+            override fun screenWidth(): Int = currentScreenWidthDp
         }
     }
 
@@ -109,6 +121,8 @@ fun UiScriptRuntime(
     LaunchedEffect(session, scripts) {
         session.updateScripts(scripts)
         session.ensureStarted()
+        // 规则/变量提示等配置变化后强制消息层重算，工具改脚本能立即反映到已有正文。
+        revision++
     }
     var scriptVars by remember(session) { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(session, revision) {
@@ -131,17 +145,26 @@ fun UiScriptRuntime(
     }
 
     val sendText by rememberUpdatedState(onSendText)
+    val recentAction = remember(session) { AtomicReference<Pair<String, Long>?>(null) }
     val actionHandler = remember(session, settings.enableInteractiveHtml) {
         { action: UiHtmlAction ->
-            if (!settings.enableInteractiveHtml) {
+            if (!settings.enableInteractiveHtml || action.value.isBlank()) {
                 Unit
             } else {
-                if (action.type == "send") {
-                    sendText(action.value)
+                val now = System.currentTimeMillis()
+                val key = action.type + '\u0000' + action.value
+                val previous = recentAction.get()
+                if (previous != null && previous.first == key && now - previous.second < 400L) {
+                    Unit
                 } else {
-                    scope.launch { session.onButtonClick(action.value) }
+                    recentAction.set(key to now)
+                    if (action.type == "send") {
+                        sendText(action.value)
+                    } else {
+                        scope.launch { session.onButtonClick(action.value) }
+                    }
+                    Unit
                 }
-                Unit
             }
         }
     }

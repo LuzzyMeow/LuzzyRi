@@ -58,6 +58,8 @@ data class Settings(
     // 为空时跟随全局聊天模型
     val translateModeId: Uuid? = null,
     val translatePrompt: String = DEFAULT_TRANSLATION_PROMPT,
+    // 译文区是否按原文的富文本管线渲染 HTML 面板；角色可以单独覆盖
+    val translateRenderHtml: Boolean = true,
     val translateThinkingBudget: Int = 0,
     // 翻译页的目标语言，存 BCP 47 语言标签
     val translateTargetLanguage: String = "zh-CN",

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-04",
+  "generatedAt": "2026-12-19",
   "apps": [
     {
       "id": "gridcraft",
@@ -205,29 +205,37 @@
     {
       "id": "photocraft",
       "name": "PhotoCraft",
-      "summary": "图片编辑 pcraft/PSD/PNG/JPG/TIFF/WebP，图层、蒙版、调整",
+      "summary": "图片编辑 pcraft/PSD/PNG/JPG/TIFF/WebP，图层、蒙版、调整、转换与批处理",
       "capabilities": [
         "image"
       ],
       "scriptMode": "argv",
       "cli": "photocraft-cli",
       "archiveEntry": "bin/photocraft-cli",
-      "version": "0.23.1",
+      "version": "0.24.5",
       "openCommand": null,
       "saveCommand": null,
       "exportCommand": null,
       "supportsStdin": false,
-      "experimental": true,
+      "experimental": false,
       "commonCommands": [
         "info",
-        "convert"
+        "convert",
+        "batch"
       ],
       "timeoutSeconds": 300,
       "assets": {
         "arm64-v8a": {
-          "url": "https://github.com/storytold/photocraft/releases/download/v0.23.1/photocraft-0.23.1-linux-aarch64.tar.gz",
-          "sha256": "fcc81c38ae62c72fa9f4fd1ec3d18396493ba261662792d6995cc35905ce71d2",
-          "size": 133431133,
+          "url": "https://github.com/storytold/photocraft/releases/download/v0.24.5/photocraft-0.24.5-linux-aarch64.tar.gz",
+          "sha256": "1475085350211b102e0ff2530d36fc400df581581304dd41acb9366a0de075bf",
+          "size": 199564501,
+          "mirrors": [],
+          "extractedBytes": 0
+        },
+        "x86_64": {
+          "url": "https://github.com/storytold/photocraft/releases/download/v0.24.5/photocraft-0.24.5-linux-x86_64.tar.gz",
+          "sha256": "b7697f9eda3fd40eaf834f32eea0e249a0d0161e0e507ae8d7bee46bd7dc7815",
+          "size": 208173237,
           "mirrors": [],
           "extractedBytes": 0
         }

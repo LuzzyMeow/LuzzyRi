@@ -23,7 +23,7 @@ class CraftToolsContractTest {
                 CraftApps.DECKCRAFT to setOf("info", "inspect", "render"),
                 CraftApps.FILMCRAFT to setOf("probe", "inspect"),
                 CraftApps.SOUNDCRAFT to setOf("info", "probe"),
-                CraftApps.PHOTOCRAFT to setOf("info"),
+                CraftApps.PHOTOCRAFT to setOf("info", "layer.list", "render", "preview"),
             ),
             readOps,
         )

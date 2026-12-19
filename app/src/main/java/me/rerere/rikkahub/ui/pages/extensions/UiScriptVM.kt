@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.ai.uiscript.CharxAssetStore
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptFolders
+import me.rerere.rikkahub.data.ai.uiscript.UiScriptHistoryStore
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptImporter
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -76,6 +77,7 @@ class UiScriptVM(
             }
             withContext(Dispatchers.IO) {
                 CharxAssetStore.invalidate(scriptId)
+                UiScriptHistoryStore(context.filesDir, scriptId).delete()
                 UiScriptFolders.scriptDir(context, scriptId).deleteRecursively()
             }
         }

@@ -43,6 +43,7 @@ import me.rerere.rikkahub.data.ai.prompts.DEFAULT_OCR_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_SUGGESTION_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TITLE_PROMPT
 import me.rerere.rikkahub.data.ai.prompts.DEFAULT_TRANSLATION_PROMPT
+import me.rerere.rikkahub.data.ai.translation.TRANSLATION_PROMPT_VERSION
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -104,9 +105,14 @@ internal fun PromptSettingsPage(settings: Settings, vm: SettingVM, contentPaddin
     }
 
     editing?.let { slot ->
+        val description = stringResource(slot.variables) + (
+            slot.version?.let { version ->
+                "\n" + stringResource(R.string.luzzy_translation_prompt_version, version)
+            } ?: ""
+        )
         PromptEditSheet(
             title = stringResource(slot.title),
-            description = stringResource(slot.variables),
+            description = description,
             value = slot.get(settings),
             onValueChange = { value -> vm.updateSettings { latest -> slot.set(latest, value) } },
             onReset = { vm.updateSettings { latest -> slot.set(latest, slot.default) } },
@@ -121,6 +127,7 @@ private enum class PromptSlot(
     @param:StringRes val title: Int,
     // 提示词里可用的变量说明
     @param:StringRes val variables: Int,
+    val version: Int? = null,
     val default: String,
     val get: (Settings) -> String,
     val set: (Settings, String) -> Settings,
@@ -129,6 +136,7 @@ private enum class PromptSlot(
         icon = HugeIcons.Translate,
         title = R.string.setting_model_page_prompt_translation,
         variables = R.string.setting_model_page_translate_prompt_vars,
+        version = TRANSLATION_PROMPT_VERSION,
         default = DEFAULT_TRANSLATION_PROMPT,
         get = { it.translatePrompt },
         set = { settings, value -> settings.copy(translatePrompt = value) },
@@ -176,13 +184,22 @@ private fun CardGroupScope.promptItem(
     headlineContent = { Text(stringResource(slot.title)) },
     supportingContent = {
         val prompt = slot.get(settings)
-        Text(
-            // 提示词里换行很多，压成一行才看得到实际内容
-            text = remember(prompt) { prompt.trim().replace(Whitespace, " ") },
-            // 只留一行：超过两行 ListItem 会把右侧箭头顶到上面去
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            slot.version?.let { version ->
+                Text(
+                    text = stringResource(R.string.luzzy_translation_prompt_version, version),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                // 提示词里换行很多，压成一行才看得到实际内容
+                text = remember(prompt) { prompt.trim().replace(Whitespace, " ") },
+                // 只留一行：超过两行 ListItem 会把右侧箭头顶到上面去
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     },
     trailingContent = {
         Icon(

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -164,6 +165,9 @@ internal fun buildCalendarQueryTool(context: Context): Tool = Tool(
             .build()
 
         val events = buildJsonArray {
+            val deletionTombstones = runCatching {
+                CalendarSnapshotStore.from(context).activeSnapshots()
+            }.getOrDefault(emptyList())
             context.contentResolver.query(
                 uri,
                 projection,
@@ -173,14 +177,21 @@ internal fun buildCalendarQueryTool(context: Context): Tool = Tool(
             )?.use { cursor ->
                 var count = 0
                 while (cursor.moveToNext() && count < limit) {
+                    val eventId = cursor.getLong(0)
+                    val dtStart = cursor.getLong(4)
+                    val allDay = cursor.getInt(6) == 1
+                    if (deletionTombstones.any {
+                            it.shouldHideCalendarInstance(eventId, dtStart)
+                        }
+                    ) {
+                        continue
+                    }
                     add(buildJsonObject {
-                        put("id", cursor.getLong(0))
+                        put("id", eventId)
                         put("title", cursor.getString(1) ?: "")
                         put("description", cursor.getString(2) ?: "")
                         put("location", cursor.getString(3) ?: "")
-                        val dtStart = cursor.getLong(4)
                         val dtEnd = cursor.getLong(5)
-                        val allDay = cursor.getInt(6) == 1
                         if (allDay) {
                             put("start", Instant.ofEpochMilli(dtStart).atZone(ZoneOffset.UTC).toLocalDate().toString())
                             put(
@@ -394,10 +405,145 @@ internal fun buildCalendarCreateTool(context: Context): Tool = Tool(
     }
 )
 
-private fun hasCalendarReadPermission(context: Context): Boolean =
+internal fun buildCalendarDeleteTool(context: Context): Tool = Tool(
+    name = CALENDAR_DELETE_TOOL_NAME,
+    description = """
+        calendar_delete deletes calendar events from the user's device and saves a restorable snapshot first.
+        Primary path: pass event_id as a string or string array. For a recurring event with scope=single,
+        pass begin/end or expected_start to select one occurrence; scope=all deletes the whole series.
+        Alternative path: query with begin and end is allowed only when the title exactly matches one
+        event in the range. Fuzzy or multiple matches return candidates and never delete; retry with event_id.
+        Only events in writable, synced calendars are eligible. Read-only calendars are rejected without writes.
+        Optional expected_title/expected_start add a second check; mismatches reject the deletion.
+        dry_run previews without writing. The tool re-checks that the title and start are unchanged immediately
+        before writing. Use calendar_restore with the returned snapshot_id to restore a deleted event.
+    """.trimIndent().replace("\n", " "),
+    needsApproval = { false },
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put(
+                    "event_id",
+                    calendarStringOrStringArraySchema(
+                        "Calendar event ID, or an array of event IDs. This is the preferred path. " +
+                            "For recurring events, use begin/end or expected_start to select the occurrence."
+                    )
+                )
+                put("begin", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Start time (inclusive) for a query match, or for selecting one recurring occurrence. " +
+                            "Accepts ISO-8601 date/date-time or epoch milliseconds."
+                    )
+                })
+                put("end", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "End time (exclusive) for a query match or recurring instance range. " +
+                            "Same formats as begin."
+                    )
+                })
+                put("query", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Fallback title query. Requires begin and end; the title must exactly match one event " +
+                            "in the range. Multiple fuzzy matches return candidates and never delete."
+                    )
+                })
+                put("scope", buildJsonObject {
+                    put("type", "string")
+                    put("enum", buildJsonArray {
+                        add("single")
+                        add("all")
+                    })
+                    put(
+                        "description",
+                        "single (default) deletes one event or one recurring occurrence; all deletes a series."
+                    )
+                })
+                put("dry_run", buildJsonObject {
+                    put("type", "boolean")
+                    put("description", "Preview the deletion and snapshots without writing. Default false.")
+                })
+                put("expected_title", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Optional expected title. If it differs from the current title, reject.")
+                })
+                put("expected_start", buildJsonObject {
+                    put("type", "string")
+                    put(
+                        "description",
+                        "Optional expected start for the target occurrence. If it differs, reject. " +
+                            "Accepts ISO-8601 date/date-time or epoch milliseconds."
+                    )
+                })
+            }
+        )
+    },
+    execute = { args -> executeCalendarDelete(context, args) }
+)
+
+internal fun buildCalendarRestoreTool(context: Context): Tool = Tool(
+    name = CALENDAR_RESTORE_TOOL_NAME,
+    description = """
+        calendar_restore restores events deleted by calendar_delete. Pass snapshot_id as a string or
+        string array, pass one snapshot object or an array of snapshot objects, or omit both to restore
+        the latest active snapshot (latest=true also selects the latest). Full event deletions are inserted
+        again and return a new event ID. Single recurring occurrences are re-enabled by removing the saved
+        exception/EXDATE. Batch restore returns per-item errors. Snapshots persist across app restarts.
+    """.trimIndent().replace("\n", " "),
+    needsApproval = { false },
+    parameters = {
+        InputSchema.Obj(
+            properties = buildJsonObject {
+                put(
+                    "snapshot_id",
+                    calendarStringOrStringArraySchema(
+                        "Snapshot ID, or an array of snapshot IDs returned by calendar_delete."
+                    )
+                )
+                put("snapshot", buildJsonObject {
+                    put("type", "object")
+                    put("description", "A snapshot object returned by calendar_delete.")
+                })
+                put("snapshots", buildJsonObject {
+                    put("type", "array")
+                    put("description", "An array of snapshot objects returned by calendar_delete.")
+                    put("items", buildJsonObject { put("type", "object") })
+                })
+                put("latest", buildJsonObject {
+                    put("type", "boolean")
+                    put(
+                        "description",
+                        "Restore the latest active snapshot when no snapshot_id/snapshot is provided. " +
+                            "Default is the latest active snapshot when no selector is present."
+                    )
+                })
+            }
+        )
+    },
+    execute = { args -> executeCalendarRestore(context, args) }
+)
+
+private fun calendarStringOrStringArraySchema(description: String): JsonObject =
+    buildJsonObject {
+        put("description", description)
+        put("anyOf", buildJsonArray {
+            add(buildJsonObject { put("type", "string") })
+            add(buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject { put("type", "string") })
+            })
+        })
+    }
+
+internal fun hasCalendarReadPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-private fun hasCalendarWritePermission(context: Context): Boolean =
+internal fun hasCalendarWritePermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
@@ -427,7 +573,7 @@ private fun getDefaultCalendarId(context: Context): Long? {
     return null
 }
 
-private fun parseCalendarTime(raw: String, zone: ZoneId): ZonedDateTime {
+internal fun parseCalendarTime(raw: String, zone: ZoneId): ZonedDateTime {
     val text = raw.trim()
     text.toLongOrNull()?.let { return Instant.ofEpochMilli(it).atZone(zone) }
     runCatching { return OffsetDateTime.parse(text).atZoneSameInstant(zone) }

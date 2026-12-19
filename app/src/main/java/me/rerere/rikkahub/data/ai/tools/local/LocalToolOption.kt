@@ -34,6 +34,7 @@ val FIXED_SYSTEM_TOOLS = listOf(
     LocalToolOption.ThemeBuild,
     LocalToolOption.Drawing,
     LocalToolOption.PresetToolManagement,
+    LocalToolOption.UiScriptManagement,
 )
 
 @Serializable
@@ -53,6 +54,10 @@ sealed class LocalToolOption {
     @Serializable
     @SerialName("preset_tool_management")
     data object PresetToolManagement : LocalToolOption()
+
+    @Serializable
+    @SerialName("ui_script_management")
+    data object UiScriptManagement : LocalToolOption()
 
     @Serializable
     @SerialName("javascript_engine")

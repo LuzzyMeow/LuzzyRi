@@ -239,6 +239,14 @@
   <string name="craft_formats_video">MP4, MOV, MKV, WEBM</string>
   <string name="craft_formats_audio">WAV, MP3, FLAC, AAC, M4A</string>
   <string name="craft_supported_formats">Formats: %1$s</string>
+  <string name="craft_photocraft_backend_title">PhotoCraft backend</string>
+  <string name="craft_photocraft_backend_desc">Desktop install directory (default %1$s). Android always executes the PhotoCraft binary installed in Craft; set a Rootfs path here to use a custom headless CLI.</string>
+  <string name="craft_photocraft_backend_label">Backend directory</string>
+  <string name="craft_photocraft_backend_reset">Reset to default</string>
+  <string name="craft_photocraft_backend_kind_windows">Windows desktop path: used for reference only, not executable on Android.</string>
+  <string name="craft_photocraft_backend_kind_rootfs">Rootfs path: checked when needed; guarded against path traversal.</string>
+  <string name="craft_photocraft_backend_kind_host">Relative/host path: shown as-is; Android cannot execute it unless mounted in Rootfs.</string>
+  <string name="craft_photocraft_backend_kind_blank">Empty: falls back to the default directory.</string>
   <string name="craft_not_installed">Not installed</string>
   <string name="craft_download_size">Download size: %1$s MB</string>
   <string name="craft_installed_details">Installed %1$s · %2$s MB</string>

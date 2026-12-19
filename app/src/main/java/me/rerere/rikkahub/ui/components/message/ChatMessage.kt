@@ -385,6 +385,12 @@ fun ChatMessage(
                 .forEach { addAll(it.text.cardImagePlaceholderNames()) }
         }
     }
+    // 翻译请求使用同样的纯文本拼接；译文结构校验要拿这份原文做对比。
+    val translationSource = remember(message.parts) {
+        message.parts.filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n\n") { it.text }
+            .trim()
+    }
     val cardImageAssets = rememberCardImageAssets(assistant, cardImageNames)
     val cardImageFallback = assistant.cardImageFallback()
     val memoryEntriesByNo = remember(memoryEntries) {
@@ -470,13 +476,17 @@ fun ChatMessage(
 
             message.translation?.let { translation ->
                 CollapsibleTranslationText(
-                    content = translation.replaceDisplayPlaceholders(
-                        userName = settings.userNickname.ifBlank { "user" },
-                        charName = assistant?.name?.ifBlank { "assistant" } ?: "assistant",
-                    ),
+                    content = translation,
+                    originalContent = translationSource,
                     onClickCitation = {},
                     imageAssets = cardImageAssets,
                     imageFallback = cardImageFallback,
+                    renderHtmlPanels = assistant?.translateRenderHtml ?: appSettings.translateRenderHtml,
+                    assistant = assistant,
+                    role = message.role,
+                    messageId = node.id.toString(),
+                    userName = settings.userNickname.ifBlank { "user" },
+                    charName = assistant?.name?.ifBlank { "assistant" } ?: "assistant",
                 )
             }
         }

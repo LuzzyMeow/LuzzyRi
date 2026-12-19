@@ -24,7 +24,7 @@ private const val MAX_STDOUT_BYTES = 24 * 1024
 private const val MAX_STDERR_BYTES = 4 * 1024
 private val READ_SUBCOMMANDS = setOf(
     "run", "script", "commands", "tools", "info", "text", "inspect", "cat",
-    "probe", "render", "eval", "convert",
+    "probe", "render", "eval", "convert", "batch",
 )
 private val FORBIDDEN_SUBCOMMANDS = setOf("mcp", "serve", "ui", "app", "send", "bridge")
 
@@ -41,6 +41,7 @@ class CraftRunner(private val workspaceRepository: WorkspaceRepository) {
         printRange: String?,
         timeoutSeconds: Int,
         pdfDocCommands: Set<String> = emptySet(),
+        cliPathOverride: String? = null,
     ): CraftRunResult {
         openPath?.let { validateCraftPath(app, "open", it) }
         savePath?.let { validateCraftPath(app, "save", it) }
@@ -59,6 +60,7 @@ class CraftRunner(private val workspaceRepository: WorkspaceRepository) {
             exportParams = exportParams,
             printRange = printRange,
             commands = commands,
+            cliPath = cliPathOverride,
         )
         val started = System.currentTimeMillis()
         return try {
@@ -112,22 +114,39 @@ class CraftRunner(private val workspaceRepository: WorkspaceRepository) {
         app: CraftApp,
         args: List<String>,
         timeoutSeconds: Int,
+        cliPathOverride: String? = null,
+        maxStdoutBytes: Int = MAX_STDOUT_BYTES,
     ): CraftRunResult {
         require(args.any { it in READ_SUBCOMMANDS }) { "Craft 只读子命令不在白名单内" }
         require(args.none { it in FORBIDDEN_SUBCOMMANDS }) { "Craft 禁止执行 $FORBIDDEN_SUBCOMMANDS 子命令" }
+        validateCliOverride(cliPathOverride)
         val started = System.currentTimeMillis()
         val result = workspaceRepository.executeCommand(
             id = workspaceId,
-            command = (listOf(cliPath(app)) + args).joinToString(" ") { it.shellQuote() },
+            command = (listOf(cliPathOverride ?: cliPath(app)) + args).joinToString(" ") { it.shellQuote() },
             timeoutMillis = timeoutSeconds.coerceIn(30, 900) * 1000L,
         )
-        return finishResult(workspaceId, result.exitCode, result.stdout, result.stderr, started, emptyList())
+        return finishResult(
+            workspaceId,
+            result.exitCode,
+            result.stdout,
+            result.stderr,
+            started,
+            emptyList(),
+            maxStdoutBytes = maxStdoutBytes,
+        )
     }
 
-    suspend fun commandCatalog(workspaceId: String, app: CraftApp): String {
+    suspend fun commandCatalog(
+        workspaceId: String,
+        app: CraftApp,
+        cliPathOverride: String? = null,
+    ): String {
+        validateCliOverride(cliPathOverride)
         val result = workspaceRepository.executeCommand(
             id = workspaceId,
-            command = (listOf(cliPath(app)) + catalogArgs(app)).joinToString(" ") { it.shellQuote() },
+            command = (listOf(cliPathOverride ?: cliPath(app)) + catalogArgs(app))
+                .joinToString(" ") { it.shellQuote() },
             timeoutMillis = 120_000,
         )
         check(result.exitCode == 0) {
@@ -145,6 +164,18 @@ class CraftRunner(private val workspaceRepository: WorkspaceRepository) {
 
     fun cliPath(app: CraftApp): String = "/craft/${app.id}/${app.version}/${app.archiveEntry}"
 
+    private fun validateCliOverride(cliPathOverride: String?) {
+        if (cliPathOverride == null) return
+        require(cliPathOverride.startsWith("/")) { "自定义 Craft CLI 必须是 Rootfs 内绝对路径: $cliPathOverride" }
+        require(cliPathOverride.none { it.code < 32 || it.code == 127 }) {
+            "自定义 Craft CLI 不能包含控制字符: $cliPathOverride"
+        }
+        require('\\' !in cliPathOverride) { "自定义 Craft CLI 只能使用正斜杠: $cliPathOverride" }
+        require(cliPathOverride.removePrefix("/").split('/').none { it.isEmpty() || it == "." || it == ".." }) {
+            "自定义 Craft CLI 不能包含空段、. 或 ..: $cliPathOverride"
+        }
+    }
+
     private fun catalogArgs(app: CraftApp): List<String> = when (app.adapter) {
         CraftAdapter.Pdf -> listOf("tools")
         CraftAdapter.Deck -> listOf("commands")
@@ -158,8 +189,9 @@ class CraftRunner(private val workspaceRepository: WorkspaceRepository) {
         stderr: String,
         started: Long,
         outputs: List<String>,
+        maxStdoutBytes: Int = MAX_STDOUT_BYTES,
     ): CraftRunResult {
-        val truncated = stdout.toByteArray().size > MAX_STDOUT_BYTES || stderr.toByteArray().size > MAX_STDERR_BYTES
+        val truncated = stdout.toByteArray().size > maxStdoutBytes || stderr.toByteArray().size > MAX_STDERR_BYTES
         var outputPath: String? = null
         if (truncated) {
             outputPath = "/tool_outputs/craft-${UUID.randomUUID()}.txt"
@@ -174,7 +206,7 @@ class CraftRunner(private val workspaceRepository: WorkspaceRepository) {
         }
         return CraftRunResult(
             exitCode = exitCode,
-            stdout = truncateUtf8(stdout, MAX_STDOUT_BYTES),
+            stdout = truncateUtf8(stdout, maxStdoutBytes),
             stderr = truncateUtf8(stderr, MAX_STDERR_BYTES),
             durationMillis = System.currentTimeMillis() - started,
             outputs = outputs,

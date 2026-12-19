@@ -239,6 +239,14 @@
   <string name="craft_formats_video">MP4、MOV、MKV、WEBM</string>
   <string name="craft_formats_audio">WAV、MP3、FLAC、AAC、M4A</string>
   <string name="craft_supported_formats">支持格式：%1$s</string>
+  <string name="craft_photocraft_backend_title">PhotoCraft 后端</string>
+  <string name="craft_photocraft_backend_desc">桌面安装目录（默认 %1$s）。Android 实际执行 Craft 内安装的 PhotoCraft 二进制；填写 Rootfs 路径可改用自定义无头 CLI。</string>
+  <string name="craft_photocraft_backend_label">后端目录</string>
+  <string name="craft_photocraft_backend_reset">恢复默认</string>
+  <string name="craft_photocraft_backend_kind_windows">Windows 桌面路径：仅作记录，Android 无法直接执行。</string>
+  <string name="craft_photocraft_backend_kind_rootfs">Rootfs 路径：需要时检查，已做路径穿越防护。</string>
+  <string name="craft_photocraft_backend_kind_host">相对/宿主路径：按原样保存；未挂载到 Rootfs 时 Android 无法执行。</string>
+  <string name="craft_photocraft_backend_kind_blank">为空：使用默认目录。</string>
   <string name="craft_not_installed">未安装</string>
   <string name="craft_download_size">下载大小：%1$s MB</string>
   <string name="craft_installed_details">已安装 %1$s · %2$s MB</string>

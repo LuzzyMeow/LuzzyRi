@@ -1,6 +1,6 @@
 # 对话内工具管理协议
 
-状态：生效，对应 LuzzyRi 2.2.0 / 203。
+状态：生效，对应 LuzzyRi 2.3.0 / 204。
 
 本文是 `worldbook_*`、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
 
@@ -226,3 +226,47 @@
 - 更新接口同时提供 `before`/`before_*` 与 `after`/`server`/`assistant`/`worldbook` 等结果字段，便于对话中复核。
 - 兼容别名：世界书 `worldbook_id` 兼容 `id`；条目定位兼容 `original_keyword` / `old_keyword`；MCP `server_id` 兼容 `id`，`expected_revision` 兼容 `expected_fingerprint`；助手绑定与模型列表保留旧名称字段。
 - 工具说明、参数 schema 与返回体保持一致；具体字段以本文件与运行时工具 schema 为准。
+
+## 8. 日历工具（查询 / 新建 / 删除 / 恢复）
+
+| 工具 | 作用 | 关键参数 |
+|---|---|---|
+| `calendar_query` | 按时间范围/关键词查询日程 | `begin`、`end`、`query`、`limit` |
+| `calendar_create` | 新建日程 | `title`、`begin`、`end`、`all_day`、`calendar_id`、`description` |
+| `calendar_delete` | 删除日程并保存可恢复快照 | `event_id`（单个或数组）、`begin`/`end`、`query`、`scope`、`dry_run`、`expected_title`、`expected_start` |
+| `calendar_restore` | 按 `snapshot_id` 或内联快照恢复 | `snapshot_id`（单个或数组）、`snapshot`、`snapshots` |
+
+- `event_id` 是主路径；只有 `begin`/`end`/`query` 精确命中唯一事件时才允许直接删除。模糊命中多条返回候选列表与 `event_id`，不执行写入。
+- 只允许删除可写且 `sync_events=1` 的日历；只读日历返回 `READ_ONLY_CALENDAR` 且没有任何写入。返回值包含删除前完整快照（标题、起止、全天、日历名、描述）与 `snapshot_id`。
+- 重复日程：`scope=single` 只删本次并写入取消例外；`scope=all` 需要系列根 `event_id`。写入前做乐观校验，标题/起始时间与 `expected_*` 不一致时拒绝。
+- 工具行前端显示名分别为「日历 · 查询日程」「日历 · 新建日程」「日历 · 删除日程」「日历 · 恢复日程」；删除默认折叠为摘要，快照与失败原因展开可见。
+
+## 9. UI 脚本管理工具（`ui_script_manage`，系统分组）
+
+只对绑定在当前助手名下的脚本生效；跨助手读写、内置/只读脚本写入一律拒绝，不返回其它脚本内容摘要。
+
+| 操作 | 说明 |
+|---|---|
+| `list` | 脚本摘要（名称、描述、启用、规则/资源/变量数量、修订号、只读、绑定助手数），分页 |
+| `get` | 单个脚本完整参数；资源清单不随 `get` 全量返回 |
+| `update` | 名称、描述、启用、绑定、变量系统/模式、重试、背景嵌入/音乐、Lua、交互 HTML、默认变量、背景 HTML、规则 |
+| `history` / `rollback` | 历史快照列表与回滚 |
+| `asset_list` / `asset_update` | 资源分页检索（默认 20，最大 100）、按名重命名/替换/删除 |
+
+- 所有写操作支持 `dry_run` 与 `expected_revision`；修订号不一致返回 `CONFLICT` 与当前 `revision`。写前保存历史快照。
+- 绑定/解绑只允许操作当前助手可见角色；变量模式、重试与背景开关是全局 `uiScriptSettings`，修改后作用于所有 UI 脚本，但调用方仍必须对目标脚本有绑定且非只读。
+
+## 10. Craft 工具（含 PhotoCraft）
+
+`craft_help` / `craft_read` / `craft_run` 统一覆盖 7 个 Craft app。PhotoCraft 使用真实 CLI 子命令 `info`、`convert`、`batch` 与引擎命令 `run`；`layer.list` 是 `craft_read` 从 `info` JSON 解析的伪操作，不是 CLI 子命令。
+
+| 调用 | 说明 |
+|---|---|
+| `craft_read(op=info)` | 读取尺寸、通道、位深、模式、DPI 与图层树 JSON |
+| `craft_read(op=layer.list)` | 压平图层树（组路径、可见性、混合模式、边界、蒙版） |
+| `craft_read(op=render/preview)` | 用 `convert <in> <out.png>` 生成 PNG 预览并作为图片 part 返回 |
+| `craft_run(commands=[{id:"convert",params:{...}}])` | 纯格式/质量转换走 `convert`；缩放/色彩空间走 `image.imageSize`/`image.mode.*` + `run` |
+| `craft_run(commands=[{id:"batch",params:{actions,in,out,...}}])` | 批量处理目录，输出目录必须位于 `/workspace` |
+
+- 路径限定在 `/workspace` 下；`craft_help(app=photocraft)` 会补充上述 CLI 伪操作并返回后端状态。未安装时返回 `status=not_installed` 与具体原因。
+- 后端目录可在角色 Craft 工具页配置，默认 `D:\.Luzzy\Tool\.skills\luzzy-craft\PhotoCraft`；Android 实际执行 Craft 安装目录，Rootfs 自定义路径需通过 `--version` 检查后才启用。

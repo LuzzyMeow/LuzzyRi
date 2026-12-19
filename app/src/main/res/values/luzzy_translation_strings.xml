@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzy_translation_render_html">Render translated HTML panels</string>
+    <string name="luzzy_translation_render_html_desc">Use the same HTML, Markdown, image, and UI-script pipeline as the original message. When off, HTML translations are shown as plain text.</string>
+    <string name="luzzy_translation_render_html_assistant">Translated HTML panels</string>
+    <string name="luzzy_translation_render_html_assistant_desc">Follow the global translation setting, or override it for this role.</string>
+    <string name="luzzy_translation_follow_global">Follow global</string>
+    <string name="luzzy_translation_render_html_on">On</string>
+    <string name="luzzy_translation_render_html_off">Off</string>
+    <string name="luzzy_translation_prompt_version">Structured fidelity translation · v%1$d</string>
+    <string name="luzzy_translation_degraded_title">Translation structure check failed; showing a safe fallback</string>
+    <string name="luzzy_translation_degraded_reason">Reason: %1$s</string>
+    <string name="luzzy_translation_original_html">Original HTML</string>
+    <string name="luzzy_translation_plain_text">Plain-text translation</string>
+    <string name="luzzy_translation_issue_summary">%1$s: %2$s</string>
+    <string name="luzzy_translation_issue_tags">Tag sequence mismatch</string>
+    <string name="luzzy_translation_issue_attributes">Attribute names mismatch</string>
+    <string name="luzzy_translation_issue_classes">Class set mismatch</string>
+    <string name="luzzy_translation_issue_ids">ID set mismatch</string>
+    <string name="luzzy_translation_issue_styles">Style mismatch</string>
+    <string name="luzzy_translation_issue_raw_blocks">Style/script content mismatch</string>
+    <string name="luzzy_translation_issue_comments">Comment content mismatch</string>
+    <string name="luzzy_translation_issue_placeholders">Placeholder set mismatch</string>
+    <string name="luzzy_translation_issue_resources">Resource name or URL mismatch</string>
+    <string name="luzzy_translation_issue_numbers">Number or unit mismatch</string>
+</resources>

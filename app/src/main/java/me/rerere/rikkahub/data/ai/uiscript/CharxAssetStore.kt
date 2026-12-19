@@ -25,6 +25,10 @@ object CharxAssetStore {
         .expireAfterWrite(10, TimeUnit.MINUTES)
         .build()
 
+    private val canonicalIndexCache = SimpleCache.builder<String, Map<String, String>>()
+        .expireAfterWrite(10, TimeUnit.MINUTES)
+        .build()
+
     // 上百 MB 的包每取一个资源都重读中央目录会把聊天页拖垮，按文件指纹缓存句柄
     private val archiveCache = SimpleCache.builder<String, CharxJpegArchive>()
         .expireAfterWrite(10, TimeUnit.MINUTES)
@@ -58,12 +62,63 @@ object CharxAssetStore {
         return parsed
     }
 
+    private fun canonicalIndex(context: Context, script: UiScript): Map<String, String> {
+        val path = script.assetIndexPath ?: return emptyMap()
+        canonicalIndexCache.getIfPresent(path)?.let { return it }
+        val index = readIndex(context, script)
+        val canonical = LinkedHashMap<String, String>(index.size)
+        index.forEach { (key, value) -> canonical.putIfAbsent(CharxImporter.assetKey(key), value) }
+        canonicalIndexCache.put(path, canonical)
+        indexKeys.getOrPut(script.id) { ConcurrentHashMap.newKeySet() } += path
+        return canonical
+    }
+
     /**
      * 脚本换包或被删除时调用，丢掉它名下的归档句柄与索引缓存。
      */
     fun invalidate(scriptId: Uuid) {
-        indexKeys.remove(scriptId)?.forEach { indexCache.invalidate(it) }
+        indexKeys.remove(scriptId)?.forEach {
+            indexCache.invalidate(it)
+            canonicalIndexCache.invalidate(it)
+        }
         archiveKeys.remove(scriptId)?.forEach { archiveCache.invalidate(it) }
+    }
+
+    /**
+     * 管理工具重命名/删除资源时同步更新保留包索引，避免删掉的资源仍能按旧索引解出来。
+     */
+    fun updateIndex(
+        context: Context,
+        script: UiScript,
+        removeNames: Set<String>,
+        rename: Map<String, String>,
+    ) {
+        if (removeNames.isEmpty() && rename.isEmpty()) return
+        val index = readIndex(context, script)
+        if (index.isEmpty()) return
+        val removeCanonical = removeNames.mapTo(mutableSetOf()) { CharxImporter.assetKey(it) }
+        val renameByCanonical = rename.entries.associate { (old, new) ->
+            CharxImporter.assetKey(old) to new
+        }
+        val updated = LinkedHashMap<String, String>(index.size)
+        var changed = false
+        index.forEach { (key, value) ->
+            val keyCanonical = CharxImporter.assetKey(key)
+            if (key in removeNames || keyCanonical in removeCanonical) {
+                changed = true
+                return@forEach
+            }
+            val newName = rename[key] ?: renameByCanonical[keyCanonical]
+            if (newName != null && newName != key) {
+                changed = true
+                updated[newName] = value
+            } else {
+                updated[key] = value
+            }
+        }
+        if (!changed) return
+        writeIndex(context, script.id, updated)
+        invalidate(script.id)
     }
 
     /** 解出脚本资源；已解过的直接返回磁盘文件 */
@@ -79,7 +134,7 @@ object CharxAssetStore {
         // 旧导入的索引键带扩展名，按规范化名再兜底匹配一次
         val entryPath = index[name]
             ?: index[canonical]
-            ?: index.entries.firstOrNull { CharxImporter.assetKey(it.key) == canonical }?.value
+            ?: canonicalIndex(context, script)[canonical]
             ?: return null
         val archive = openArchive(context, script) ?: return null
         val bytes = archive.read(entryPath) ?: return null

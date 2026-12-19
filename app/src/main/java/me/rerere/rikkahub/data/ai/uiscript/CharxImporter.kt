@@ -122,8 +122,10 @@ object CharxImporter {
         if (raw.isBlank()) return emptyMap()
         val root = runCatching { json.parseToJsonElement(raw) }.getOrNull() as? JsonObject ?: return emptyMap()
         return root.mapNotNull { (key, value) ->
+            val normalizedKey = key.trim()
+            if (normalizedKey.isEmpty() || normalizedKey.length > 128) return@mapNotNull null
             val text = (value as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-            key to text
+            normalizedKey to text
         }.toMap()
     }
 

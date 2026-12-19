@@ -2,14 +2,18 @@ package me.rerere.rikkahub.data.ai.tools.craft
 
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -28,8 +32,16 @@ import me.rerere.rikkahub.data.craft.CraftCommandSpec
 import me.rerere.rikkahub.data.craft.CraftRunResult
 import me.rerere.rikkahub.data.craft.CraftRunner
 import me.rerere.rikkahub.data.craft.CraftStore
+import me.rerere.rikkahub.data.craft.PhotoCraftBackendResolver
+import me.rerere.rikkahub.data.craft.PhotoCraftBatchOptions
+import me.rerere.rikkahub.data.craft.PhotoCraftConvertOptions
+import me.rerere.rikkahub.data.craft.PhotoCraftConvertPlan
+import me.rerere.rikkahub.data.craft.buildPhotoCraftBatchArgs
+import me.rerere.rikkahub.data.craft.buildPhotoCraftArgs
+import me.rerere.rikkahub.data.craft.buildPhotoCraftConvertPlan
 import me.rerere.rikkahub.data.craft.declaresParam
 import me.rerere.rikkahub.data.craft.nearestCraftCommandIds
+import me.rerere.rikkahub.data.craft.shellQuote
 import me.rerere.rikkahub.data.craft.truncateUtf8
 import me.rerere.rikkahub.data.craft.validateCraftPath
 import me.rerere.rikkahub.data.craft.validateWorkspacePath
@@ -42,6 +54,8 @@ import kotlin.uuid.Uuid
 private const val MAX_HELP_RESULTS = 30
 private const val MAX_HELP_LIMIT = 80
 private const val MAX_PARAM_CHARS = 600
+private const val MAX_PHOTO_LAYERS = 500
+private const val MAX_PHOTO_JSON_BYTES = 2 * 1024 * 1024
 internal const val EMPTY_PAGE_INK_RATIO = 0.0001
 
 internal val readOps: Map<String, Set<String>> = mapOf(
@@ -51,7 +65,7 @@ internal val readOps: Map<String, Set<String>> = mapOf(
     CraftApps.DECKCRAFT to setOf("info", "inspect", "render"),
     CraftApps.FILMCRAFT to setOf("probe", "inspect"),
     CraftApps.SOUNDCRAFT to setOf("info", "probe"),
-    CraftApps.PHOTOCRAFT to setOf("info"),
+    CraftApps.PHOTOCRAFT to setOf("info", "layer.list", "render", "preview"),
 )
 
 internal val craftDecisionTable: List<String> = listOf(
@@ -73,7 +87,17 @@ class CraftTools(
     private val preferredWorkspaceId: String?,
     private val enabledAppIds: List<String>,
 ) {
+    private val enabledApps: List<CraftApp> = enabledAppIds.mapNotNull { id ->
+        store.manifest.value.apps.firstOrNull { it.id == id && !it.experimental }
+    }
     private val apps: List<CraftApp> = enabledAppIds.mapNotNull { store.installedApp(it) }
+    private val photoCraftResolver = PhotoCraftBackendResolver(store, workspaceRepository)
+
+    /** 配置为 Rootfs 内自定义 PhotoCraft 后端时优先使用它；其余情况用 Craft 安装目录。 */
+    private suspend fun cliOverride(workspaceId: String, app: CraftApp): String? {
+        if (app.id != CraftApps.PHOTOCRAFT) return null
+        return runCatching { photoCraftResolver.resolve(workspaceId).selectedCustomCliPath }.getOrNull()
+    }
 
     private suspend fun resolveWorkspace(): String {
         val preferred = preferredWorkspaceId
@@ -95,8 +119,14 @@ class CraftTools(
     }
 
     fun build(): List<Tool> {
-        if (apps.isEmpty()) return emptyList()
-        return listOf(helpTool(), runTool(), readTool())
+        if (enabledApps.isEmpty()) return emptyList()
+        return buildList {
+            add(helpTool())
+            if (apps.isNotEmpty()) {
+                add(runTool())
+                add(readTool())
+            }
+        }
     }
 
     private fun helpTool(): Tool = Tool(
@@ -178,7 +208,33 @@ class CraftTools(
                 }.toString()))
             }
             val app = apps.firstOrNull { it.id == appId }
-                ?: error("app $appId 未启用或未安装, 可选: ${apps.joinToString { it.id }}")
+            if (app == null) {
+                val manifestApp = store.manifest.value.apps.firstOrNull { it.id == appId }
+                    ?: error("未知的 Craft app: $appId, 可选: ${store.manifest.value.apps.joinToString { it.id }}")
+                val workspace = runCatching { resolveWorkspace() }.getOrNull()
+                val backend = if (appId == CraftApps.PHOTOCRAFT) {
+                    runCatching { photoCraftResolver.resolve(workspace) }.getOrNull()
+                } else {
+                    null
+                }
+                return@tool listOf(UIMessagePart.Text(buildJsonObject {
+                    put("status", "not_installed")
+                    put("app", appId)
+                    put("name", manifestApp.name)
+                    put("version", manifestApp.version)
+                    put(
+                        "reason",
+                        backend?.reason
+                            ?: "$manifestApp.name 未安装或未在当前角色启用；请到角色的 Craft 工具页安装并勾选。",
+                    )
+                    put("enabled", false)
+                    backend?.let {
+                        put("backendSource", it.selectedSource.name.lowercase())
+                        put("backendDirectory", it.configuredDirectory)
+                        put("backendIssue", it.issue.name.lowercase())
+                    }
+                }.toString()))
+            }
             val entries = commandsOrThrow(resolveWorkspace(), app)
             val selected = when {
                 !command.isNullOrEmpty() -> entries.filter { it.id == command }
@@ -274,7 +330,7 @@ class CraftTools(
                 required = listOf("app", "commands"),
             )
         },
-        execute = { input ->
+        execute = run@ { input ->
             val args = input.jsonObject
             val app = argApp(args)
             val specs = parseCommands(args["commands"])
@@ -287,6 +343,21 @@ class CraftTools(
             val timeout = args["timeoutSeconds"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 ?: app.timeoutSeconds
             val workspaceId = resolveWorkspace()
+            if (app.id == CraftApps.PHOTOCRAFT) {
+                val special = specs.singleOrNull()?.takeIf { it.id == "convert" || it.id == "batch" }
+                if (special != null) {
+                    return@run photoCraftRunOperation(
+                        workspaceId = workspaceId,
+                        app = app,
+                        operation = special.id,
+                        params = special.params as? JsonObject ?: JsonObject(emptyMap()),
+                        open = open,
+                        save = save,
+                        timeout = timeout,
+                        cliPathOverride = cliOverride(workspaceId, app),
+                    )
+                }
+            }
             val known = validate(workspaceId, app, specs)
             validateCraftCommandExtensions(app, specs)
             val pdfDocCommands = if (app.adapter == CraftAdapter.Pdf) {
@@ -308,6 +379,7 @@ class CraftTools(
                 printRange = print,
                 timeoutSeconds = timeout,
                 pdfDocCommands = pdfDocCommands,
+                cliPathOverride = cliOverride(workspaceId, app),
             )
             val outputPaths = listOfNotNull(save, export).distinct()
             if (result.exitCode == 0) {
@@ -335,10 +407,10 @@ class CraftTools(
                         put("type", "string")
                         put(
                             "description",
-                            "info | text | inspect | cat | probe | render | eval；每个 app 支持的不同：" +
+            "info | text | inspect | cat | probe | render | eval | layer.list；每个 app 支持的不同：" +
                                 "gridcraft=info/cat/eval/render, wordcraft=info/text/render, " +
                                 "pdfcraft=info/text/render/inspect/ocr, deckcraft=info/inspect/render, filmcraft=probe/inspect, " +
-                                "soundcraft=info/probe, photocraft=info。",
+                "soundcraft=info/probe, photocraft=info/layer.list/render/preview。",
                         )
                     })
                     put("path", buildJsonObject {
@@ -378,6 +450,25 @@ class CraftTools(
             val page = args["page"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1
             require(page >= 1) { "page 必须从 1 开始" }
             val workspaceId = resolveWorkspace()
+            if (app.id == CraftApps.PHOTOCRAFT && op in setOf("layer.list", "render", "preview")) {
+                val source = path ?: error("$op 需要 path")
+                val validated = validateCraftPath(app, "open", source)
+                return@read if (op == "layer.list") {
+                    photoLayers(workspaceId, app, validated, cliOverride(workspaceId, app))
+                } else {
+                    val rendered = renderPhotoPreview(workspaceId, app, validated, cliOverride(workspaceId, app))
+                    listOf(
+                        UIMessagePart.Image(rendered.file.toUri().toString()),
+                        UIMessagePart.Text(buildJsonObject {
+                            put("status", "ok")
+                            put("op", op)
+                            put("path", rendered.workspacePath)
+                            put("source", source)
+                            put("fileMtime", rendered.file.lastModified())
+                        }.toString()),
+                    )
+                }
+            }
             val result = when (op) {
                 "eval" -> {
                     val formula = args["formula"]?.jsonPrimitive?.contentOrNull
@@ -396,7 +487,14 @@ class CraftTools(
 
                 else -> {
                     val source = path ?: error("$op 需要 path")
-                    readFile(workspaceId, app, op, validateCraftPath(app, "open", source), args)
+                    readFile(
+                        workspaceId,
+                        app,
+                        op,
+                        validateCraftPath(app, "open", source),
+                        args,
+                        cliOverride(workspaceId, app),
+                    )
                 }
             }
             if (result is RenderOutput) {
@@ -430,13 +528,16 @@ class CraftTools(
         op: String,
         source: String,
         args: JsonObject,
+        cliPathOverride: String? = null,
     ): CraftRunResult {
         val supported = readOps[app.id].orEmpty()
         require(op in supported) {
             "${app.name} 不支持 $op; 可用: ${supported.joinToString(", ")}"
         }
         if (app.id == CraftApps.FILMCRAFT && op == "inspect") {
-            return runner.runRead(workspaceId, app, listOf("--project", source, "inspect"), app.timeoutSeconds)
+            return runner.runRead(
+                workspaceId, app, listOf("--project", source, "inspect"), app.timeoutSeconds, cliPathOverride,
+            )
         }
         val extra = when (op) {
             "cat" -> args["range"]?.jsonPrimitive?.contentOrNull?.let { listOf("--range", it) }.orEmpty()
@@ -444,7 +545,7 @@ class CraftTools(
                 ?.takeIf { it > 0 }?.let { listOf("--page", it.toString()) }.orEmpty()
             else -> emptyList()
         }
-        return runner.runRead(workspaceId, app, listOf(op, source) + extra, app.timeoutSeconds)
+        return runner.runRead(workspaceId, app, listOf(op, source) + extra, app.timeoutSeconds, cliPathOverride)
     }
 
     private suspend fun render(workspaceId: String, app: CraftApp, source: String, page: Int): RenderOutput {
@@ -500,13 +601,257 @@ class CraftTools(
         return RenderOutput(file, target)
     }
 
+    /**
+     * PhotoCraft 没有独立的 `layer.list` CLI 子命令：`info` 输出的 JSON 就带完整图层树。
+     * 这里把图层树压平成方便模型阅读的列表，保留组层级路径。
+     */
+    private suspend fun photoLayers(
+        workspaceId: String,
+        app: CraftApp,
+        source: String,
+        cliPathOverride: String?,
+    ): List<UIMessagePart> {
+        val result = runner.runRead(
+            workspaceId,
+            app,
+            listOf("info", source, "--compact"),
+            app.timeoutSeconds,
+            cliPathOverride,
+            maxStdoutBytes = MAX_PHOTO_JSON_BYTES,
+        )
+        check(result.exitCode == 0) {
+            "读取 PhotoCraft 图层失败: ${result.stderr.ifBlank { result.stdout }.take(400)}"
+        }
+        check(!result.truncated) {
+            "PhotoCraft info JSON 超过 $MAX_PHOTO_JSON_BYTES 字节，无法完整解析图层树。"
+        }
+        val info = runCatching {
+            Json.parseToJsonElement(result.stdout.trim()) as? JsonObject
+        }.getOrNull()
+        if (info == null) {
+            return listOf(UIMessagePart.Text(buildJsonObject {
+                put("status", "invalid_info_json")
+                put("path", source)
+                put("stdout", result.stdout.take(600))
+                put("stderr", result.stderr.take(300))
+            }.toString()))
+        }
+        val flat = mutableListOf<JsonObject>()
+        var truncated = false
+        fun visit(array: JsonArray?, prefix: String) {
+            array?.forEach { element ->
+                val layer = element as? JsonObject ?: return@forEach
+                if (flat.size >= MAX_PHOTO_LAYERS) {
+                    truncated = true
+                    return
+                }
+                val name = layer.string("name").orEmpty()
+                val path = if (prefix.isEmpty()) name else "$prefix/$name"
+                flat += buildJsonObject {
+                    put("path", path)
+                    put("name", name)
+                    put("id", layer["id"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    put("kind", layer.string("kind").orEmpty())
+                    put("visible", layer["visible"]?.jsonPrimitive?.booleanOrNull ?: true)
+                    put("blend", layer.string("blend").orEmpty())
+                    put("opacity", layer["opacity"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    put("clipped", layer["clipped"]?.jsonPrimitive?.booleanOrNull ?: false)
+                    put("hasMask", layer["hasMask"]?.jsonPrimitive?.booleanOrNull ?: false)
+                    (layer["bounds"] as? JsonArray)?.let { bounds ->
+                        putJsonArray("bounds") { bounds.forEach { add(it.jsonPrimitive.contentOrNull ?: "0") } }
+                    }
+                }
+                visit(layer["children"] as? JsonArray, path)
+            }
+        }
+        visit(info["layers"] as? JsonArray, "")
+        val payload = buildJsonObject {
+            put("status", "ok")
+            put("path", source)
+            put("width", info["width"]?.jsonPrimitive?.intOrNull ?: 0)
+            put("height", info["height"]?.jsonPrimitive?.intOrNull ?: 0)
+            put("depth", info["depth"]?.jsonPrimitive?.intOrNull ?: 0)
+            put("mode", info.string("mode").orEmpty())
+            put("resolution", info["resolution"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            put("layerCount", flat.size)
+            put("truncated", truncated)
+            putJsonArray("layers") { flat.forEach { add(it) } }
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    private suspend fun renderPhotoPreview(
+        workspaceId: String,
+        app: CraftApp,
+        source: String,
+        cliPathOverride: String?,
+    ): RenderOutput {
+        val relative = ".craft/render/${Uuid.random()}.png"
+        val target = "/workspace/$relative"
+        workspaceRepository.ensureParentDir(workspaceId, target)
+        val result = runner.runRead(
+            workspaceId,
+            app,
+            listOf("convert", source, target, "--format", "png"),
+            app.timeoutSeconds,
+            cliPathOverride,
+        )
+        check(result.exitCode == 0) {
+            "PhotoCraft 预览渲染失败: ${result.stderr.ifBlank { result.stdout }.take(400)}"
+        }
+        val file = workspaceRepository.resolveAbsoluteFile(workspaceId, target)
+            ?: error("渲染输出不在本机工作区")
+        return RenderOutput(file, target)
+    }
+
+    /**
+     * PhotoCraft 的 convert/batch 是 CLI 子命令而非引擎命令，单列一套参数映射，
+     * 避免把它们混进 `commands` 引擎表后被误当成不存在的命令 id。
+     */
+    private suspend fun photoCraftRunOperation(
+        workspaceId: String,
+        app: CraftApp,
+        operation: String,
+        params: JsonObject,
+        open: String?,
+        save: String?,
+        timeout: Int,
+        cliPathOverride: String?,
+    ): List<UIMessagePart> {
+        val outputs: List<String>
+        val result: CraftRunResult
+        when (operation) {
+            "convert" -> {
+                val input = open ?: error("PhotoCraft convert 需要 open 输入路径")
+                val output = save ?: error("PhotoCraft convert 需要 save 输出路径")
+                val options = PhotoCraftConvertOptions(
+                    format = params.string("format"),
+                    quality = params.int("quality"),
+                    width = params.int("width"),
+                    height = params.int("height"),
+                    colorspace = params.string("colorspace"),
+                    profile = params.string("profile"),
+                    tiffLayers = params.boolean("tiffLayers") ?: false,
+                    tiffCompression = params.string("tiffCompression"),
+                    metadata = params.string("metadata"),
+                    resample = params.string("resample"),
+                )
+                when (val plan = buildPhotoCraftConvertPlan(app, input, output, options)) {
+                    is PhotoCraftConvertPlan.Convert -> {
+                        result = runner.runRead(workspaceId, app, plan.args, timeout, cliPathOverride)
+                    }
+
+                    is PhotoCraftConvertPlan.Run -> {
+                        validateCraftCommands(app, commandsOrThrow(workspaceId, app), plan.commands)
+                        val argv = buildPhotoCraftArgs(app, plan.commands, input, output, plan.extraOutputArgs)
+                        result = runner.runRead(workspaceId, app, argv, timeout, cliPathOverride)
+                    }
+                }
+                outputs = listOf(output)
+            }
+
+            "batch" -> {
+                val actions = params.string("actions") ?: error("PhotoCraft batch 需要 params.actions")
+                val inputDir = params.string("in") ?: error("PhotoCraft batch 需要 params.in")
+                val outputDir = params.string("out") ?: error("PhotoCraft batch 需要 params.out")
+                val options = PhotoCraftBatchOptions(
+                    inputDir = inputDir,
+                    outputDir = outputDir,
+                    recursive = params.boolean("recursive") ?: false,
+                    inPlace = params.boolean("inPlace") ?: false,
+                    stopOnError = params.boolean("stopOnError") ?: false,
+                    naming = params.string("naming"),
+                    errorLog = params.string("errorLog"),
+                    format = params.string("format"),
+                    quality = params.int("quality"),
+                )
+                val argv = buildPhotoCraftBatchArgs(app, actions, options)
+                result = runner.runRead(workspaceId, app, argv, timeout, cliPathOverride)
+                outputs = if (result.exitCode == 0) {
+                    listPhotoCraftOutputs(workspaceId, outputDir)
+                } else {
+                    emptyList()
+                }
+            }
+
+            else -> error("不支持的 PhotoCraft 操作: $operation")
+        }
+        if (result.exitCode == 0) {
+            outputs.forEach { path ->
+                check(workspaceRepository.resolveAbsoluteFile(workspaceId, path)?.isFile == true) {
+                    "PhotoCraft $operation 执行成功但未生成文件: $path"
+                }
+            }
+        }
+        return formatResult(workspaceId, app, result, outputs)
+    }
+
+    private suspend fun listPhotoCraftOutputs(workspaceId: String, directory: String): List<String> {
+        val listing = runCatching {
+            workspaceRepository.executeCommand(
+                id = workspaceId,
+                command = "ls -1 ${directory.trimEnd('/').shellQuote()} 2>/dev/null | head -n 200",
+                timeoutMillis = 15_000,
+            )
+        }.getOrNull() ?: return emptyList()
+        if (listing.exitCode != 0) return emptyList()
+        val prefix = directory.trimEnd('/')
+        return listing.stdout.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && '/' !in it }
+            .map { "$prefix/$it" }
+            .toList()
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.int(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+
+    private fun JsonObject.boolean(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.booleanOrNull
+
     private suspend fun commandsOrThrow(workspaceId: String, app: CraftApp): List<CraftCommandEntry> {
-        val entries = catalog.commands(workspaceId, app)
+        val entries = catalog.commands(workspaceId, app, cliOverride(workspaceId, app))
+            .let { if (app.id == CraftApps.PHOTOCRAFT) it + photoCraftCliEntries() else it }
         check(entries.isNotEmpty()) {
             "无法读取 ${app.name} 的命令表; 请先确认工作区 Rootfs 可用, 或调用 craft_help 查看 ${app.id}"
         }
         return entries
     }
+
+    /**
+     * PhotoCraft 的 `info/convert/batch` 是 CLI 子命令，不在 `commands` 引擎命令表里。
+     * 这里补成 craft_help 可检索的条目，id 与 craft_run 的伪操作保持一致。
+     */
+    private fun photoCraftCliEntries(): List<CraftCommandEntry> = listOf(
+        CraftCommandEntry(
+            id = "info",
+            label = "读取图片/PSD 元信息与图层树（CLI 子命令；craft_read(op='info') 更直接）",
+            params = """{"file":"/workspace/in.psd"}""",
+        ),
+        CraftCommandEntry(
+            id = "layer.list",
+            label = "列出 PSD 图层（craft_read(op='layer.list') 从 info JSON 解析；CLI 没有独立子命令）",
+            params = """{"file":"/workspace/in.psd"}""",
+        ),
+        CraftCommandEntry(
+            id = "convert",
+            label = "格式转换/缩放/质量/色彩空间（伪操作：craft_run commands=[{id:'convert',params:{...}}]，需 open+save）",
+            params = """{"format":"png|jpg|tif|webp|psd|pcraft","quality":1-100,"width":1,"height":1,"colorspace":"rgb|grayscale|cmyk|lab","profile":"内置id或/workspace/*.icc","tiffLayers":false,"tiffCompression":"none|lzw|zip","metadata":"all|none|scrub","resample":"bicubic"}""",
+        ),
+        CraftCommandEntry(
+            id = "batch",
+            label = "批量转换目录（伪操作：craft_run commands=[{id:'batch',params:{actions,in,out,...}}]）",
+            params = """{"actions":"/workspace/actions.json","in":"/workspace/raw","out":"/workspace/graded","recursive":false,"format":"png","quality":90}""",
+        ),
+        CraftCommandEntry(
+            id = "run",
+            label = "打开图片执行引擎命令并保存（craft_run 默认走这里；命令 id 从本表查询）",
+            params = """{"open":"/workspace/in.psd","commands":[{"id":"filter.sharpen.smartSharpen","params":{"amount":80}}],"save":"/workspace/out.png"}""",
+        ),
+    )
 
     private suspend fun validate(
         workspaceId: String,
@@ -555,12 +900,13 @@ class CraftTools(
     private fun capabilityCatalog() = buildJsonObject {
         put("status", "ok")
         putJsonArray("apps") {
-            apps.forEach { app ->
+            enabledApps.forEach { app ->
                 add(buildJsonObject {
                     put("id", app.id)
                     put("name", app.name)
                     put("version", app.version)
                     put("summary", app.summary)
+                    put("installed", apps.any { it.id == app.id })
                     put("experimental", app.experimental)
                     put("supportsStdin", app.supportsStdin)
                     put("openCommand", app.openCommand.let { value -> if (value == null) JsonNull else kotlinx.serialization.json.JsonPrimitive(value) })
@@ -585,7 +931,7 @@ class CraftTools(
         put("app", buildJsonObject {
             put("type", "string")
             put("description", "要使用的 Craft app。")
-            put("enum", buildJsonArray { apps.forEach { add(it.id) } })
+            put("enum", buildJsonArray { enabledApps.forEach { add(it.id) } })
         })
     }
 
@@ -816,7 +1162,7 @@ private fun craftAppTips(appId: String): String? = when (appId) {
     CraftApps.WORDCRAFT -> "提示: edit.goto 只接受 page/pageBy/bookmark/paragraph，text 参数会被静默忽略；行距 LineSpacing 格式为 {\"rule\":\"multiple\",\"value\":1.5}（可选 multiple/atLeast/exactly）；纸张请用 layout.size（如 {\"name\":\"A4\"}）；可用 craft_read(op='render') 预览每页排版；系统字体位于 /usr/share/fonts/android。WordCraft 只能保存为 formatsWrite（docx/odt/rtf/pdf/html/md/tex/txt/png），不支持保存旧版 .doc；读取 .doc 可用 file.open/convert 转成 .docx。"
     CraftApps.DECKCRAFT -> "提示: 可用 craft_read(op='render', page=1) 预览每页幻灯片；中文字体已挂载至 /usr/share/fonts/android，可写自定义字体目录为 /usr/local/share/fonts。file.new 默认自带 1 页空白首页：请先用 slide.update/写入内容或 slide.delete 处理第 1 页，再 slide.new，避免首页空白。"
     CraftApps.PDFCRAFT -> "提示: craft_run 请直接使用 craft_help 返回的工具名（如 doc_open、doc_save、page_insert_blank）；render 会自动创建输出目录并返回预览图；含中文文本的 PDF 必须显式指定 /usr/share/fonts/android 下的中文字体（font/font_path 等参数，先 craft_help 查看），否则默认 Helvetica/Inter 无法绘制中文而失败；完成后可用 present_file 将 PDF 交付给用户。"
-    CraftApps.PHOTOCRAFT -> "提示: PhotoCraft 仅支持 save 参数（不支持 export）；颜色请使用 #RRGGBB 或 #RRGGBBAA 十六进制格式；如需保留可编辑图层请保存为 .pcraft。"
+    CraftApps.PHOTOCRAFT -> "提示: PhotoCraft 仅支持 save 参数（不支持 export）；常规编辑用引擎命令走 craft_run(open+commands+save)，格式转换/缩放用 commands=[{id:'convert',params:{...}}]，批量处理用 commands=[{id:'batch',params:{actions,in,out}}]；craft_read(op='info'/'layer.list') 读图层树，op='render'/'preview' 生成 PNG 预览；颜色请使用 #RRGGBB 或 #RRGGBBAA 十六进制格式；如需保留可编辑图层请保存为 .pcraft。"
     else -> "提示: 生成最终文件后，请调用 present_file 交付给用户以便前端预览、保存或分享。"
 }
 

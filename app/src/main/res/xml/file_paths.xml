@@ -9,4 +9,7 @@
   <files-path
     name="upload"
     path="." />
+  <files-path
+    name="updates"
+    path="updates/" />
 </paths>

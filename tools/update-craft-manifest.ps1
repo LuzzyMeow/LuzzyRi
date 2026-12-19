@@ -17,29 +17,47 @@ $headers = @{
     'User-Agent' = 'LuzzyRi-Craft-Manifest-Updater'
 }
 
-foreach ($app in $manifest.apps) {
-    $release = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/storytold/$($app.id)/releases/latest"
-    $version = $release.tag_name -replace '^v', ''
-    $asset = $release.assets | Where-Object { $_.name -like '*linux-aarch64.tar.gz' } | Select-Object -First 1
-    if ($null -eq $asset) {
-        throw "$($app.id) $($release.tag_name) 没有 linux-aarch64.tar.gz 资产"
-    }
+$abiPatterns = @{
+    'arm64-v8a' = '*linux-aarch64.tar.gz'
+    'x86_64'    = '*linux-x86_64.tar.gz'
+}
 
-    $sha256 = $null
-    if ($asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
-        $sha256 = $Matches[1].ToLowerInvariant()
-    } else {
-        $archive = Join-Path $DownloadDir $asset.name
-        Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $archive
-        $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
-        Remove-Item -LiteralPath $archive -Force
+foreach ($app in $manifest.apps) {
+    $releases = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/storytold/$($app.id)/releases?per_page=20"
+    $release = $releases | Where-Object { -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+    if ($null -eq $release) {
+        throw "$($app.id) 没有稳定的正式 release"
+    }
+    $oldVersion = $app.version
+    $version = $release.tag_name -replace '^v', ''
+    $updatedAbis = @()
+    foreach ($abi in @($app.assets.PSObject.Properties.Name)) {
+        $pattern = $abiPatterns[$abi]
+        if ($null -eq $pattern) { continue }
+        $asset = $release.assets | Where-Object { $_.name -like $pattern } | Select-Object -First 1
+        if ($null -eq $asset) {
+            throw "$($app.id) $($release.tag_name) 没有 $abi 对应的 $pattern 资产"
+        }
+
+        $sha256 = $null
+        if ($asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+            $sha256 = $Matches[1].ToLowerInvariant()
+        } else {
+            $archive = Join-Path $DownloadDir $asset.name
+            Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile $archive
+            $sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+            Remove-Item -LiteralPath $archive -Force
+        }
+
+        $assetNode = $app.assets.PSObject.Properties[$abi].Value
+        $assetNode.url = $asset.browser_download_url
+        $assetNode.sha256 = $sha256
+        $assetNode.size = [long]$asset.size
+        $updatedAbis += "$abi $([math]::Round($asset.size / 1MB, 1)) MB"
     }
 
     $app.version = $version
-    $app.assets.'arm64-v8a'.url = $asset.browser_download_url
-    $app.assets.'arm64-v8a'.sha256 = $sha256
-    $app.assets.'arm64-v8a'.size = [long]$asset.size
-    Write-Host "$($app.id): $($app.version) -> $version ($([math]::Round($asset.size / 1MB, 1)) MB)"
+    Write-Host "$($app.id): $oldVersion -> $version ($($updatedAbis -join ', '))"
 }
 
 $manifest.generatedAt = (Get-Date).ToString('yyyy-MM-dd')

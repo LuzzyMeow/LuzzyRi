@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzy_translation_render_html">译文渲染 HTML 面板</string>
+    <string name="luzzy_translation_render_html_desc">与原文共用 HTML、Markdown、图片与 UI 脚本渲染管线；关闭后 HTML 译文按纯文本显示。</string>
+    <string name="luzzy_translation_render_html_assistant">译文 HTML 面板</string>
+    <string name="luzzy_translation_render_html_assistant_desc">跟随全局时使用设置中的翻译渲染选项，也可为这个角色单独覆盖。</string>
+    <string name="luzzy_translation_follow_global">跟随全局</string>
+    <string name="luzzy_translation_render_html_on">开启</string>
+    <string name="luzzy_translation_render_html_off">关闭</string>
+    <string name="luzzy_translation_prompt_version">结构化保真翻译 · v%1$d</string>
+    <string name="luzzy_translation_degraded_title">译文结构校验未通过，已降级为安全显示</string>
+    <string name="luzzy_translation_degraded_reason">原因：%1$s</string>
+    <string name="luzzy_translation_original_html">原文 HTML</string>
+    <string name="luzzy_translation_plain_text">纯文本译文</string>
+    <string name="luzzy_translation_issue_summary">%1$s：%2$s</string>
+    <string name="luzzy_translation_issue_tags">标签序列不一致</string>
+    <string name="luzzy_translation_issue_attributes">属性名不一致</string>
+    <string name="luzzy_translation_issue_classes">class 集合不一致</string>
+    <string name="luzzy_translation_issue_ids">id 集合不一致</string>
+    <string name="luzzy_translation_issue_styles">style 不一致</string>
+    <string name="luzzy_translation_issue_raw_blocks">style/script 内容不一致</string>
+    <string name="luzzy_translation_issue_comments">注释内容不一致</string>
+    <string name="luzzy_translation_issue_placeholders">占位符集合不一致</string>
+    <string name="luzzy_translation_issue_resources">资源名或 URL 不一致</string>
+    <string name="luzzy_translation_issue_numbers">数值或单位不一致</string>
+</resources>

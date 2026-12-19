@@ -35,8 +35,13 @@ class CraftCatalog(
         parsed.keys.removeAll { it == appId || it.startsWith("$appId-") }
     }
 
-    suspend fun commands(workspaceId: String, app: CraftApp): List<CraftCommandEntry> {
-        val key = "${app.id}-${app.version}-$CATALOG_CACHE_VERSION"
+    suspend fun commands(
+        workspaceId: String,
+        app: CraftApp,
+        cliPathOverride: String? = null,
+    ): List<CraftCommandEntry> {
+        val key = "${app.id}-${app.version}-$CATALOG_CACHE_VERSION" +
+            (cliPathOverride?.let { "-${it.hashCode()}" } ?: "")
         parsed[key]?.let { return it }
         val cacheFile = File(store.cacheDir(), "$key.json")
         val cached = readCache(cacheFile, app)
@@ -44,7 +49,7 @@ class CraftCatalog(
             parsed[key] = cached
             return cached
         }
-        val raw = runner.commandCatalog(workspaceId, app)
+        val raw = runner.commandCatalog(workspaceId, app, cliPathOverride)
         val entries = parseCraftCatalog(raw, app)
         if (entries.isNotEmpty()) {
             withContext(Dispatchers.IO) {

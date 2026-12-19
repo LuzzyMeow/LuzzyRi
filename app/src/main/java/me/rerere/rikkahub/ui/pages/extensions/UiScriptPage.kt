@@ -98,6 +98,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.UiScript
+import me.rerere.rikkahub.data.ai.uiscript.UiScriptHistoryStore
 import me.rerere.rikkahub.data.model.UiScriptRegexRule
 import me.rerere.rikkahub.data.model.UiScriptRegexType
 import me.rerere.rikkahub.data.model.UiScriptSettings
@@ -136,7 +137,7 @@ private const val HEADER_ITEMS = 1
 fun UiScriptPage(vm: UiScriptVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsState()
-    val context = LocalContext.current
+    val appContext = LocalContext.current
     val toaster = LocalToaster.current
     val importSuccess = stringResource(R.string.ui_script_import_success)
     val importBound = stringResource(R.string.ui_script_import_bound)
@@ -147,7 +148,7 @@ fun UiScriptPage(vm: UiScriptVM = koinViewModel()) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let {
-            vm.importCharx(context, it) { result ->
+            vm.importCharx(appContext, it) { result ->
                 result.onSuccess { scriptId ->
                     // 导入后不绑定角色会看起来没生效，绑到当前角色；没有当前角色就挂第一张带头像的卡
                     var targetName: String? = null
@@ -206,7 +207,7 @@ fun UiScriptPage(vm: UiScriptVM = koinViewModel()) {
             settings = settings,
             importing = importing,
             onSettingsUpdate = { vm.updateSettings(it) },
-            onDeleteScript = { script -> vm.deleteScript(context, script.id) },
+            onDeleteScript = { script -> vm.deleteScript(appContext, script.id) },
             onImport = {
                 charxPicker.launch(
                     arrayOf(
@@ -232,6 +233,7 @@ private fun UiScriptList(
     onImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listContext = LocalContext.current
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val scripts = settings.uiScripts
@@ -253,7 +255,22 @@ private fun UiScriptList(
         onSettingsUpdate { current ->
             val index = current.uiScripts.indexOfFirst { it.id == edited.id }
             val newList = if (index >= 0) {
-                current.uiScripts.toMutableList().apply { set(index, edited) }
+                val old = current.uiScripts[index]
+                val next = if (edited == old) {
+                    old
+                } else if (old.revision != edited.revision) {
+                    // 表单打开期间脚本被工具或其它页面修改：拒绝整体覆盖，让用户重新打开最新版本。
+                    android.widget.Toast.makeText(
+                        listContext,
+                        "脚本已被其他修改，请重新打开后再保存",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                    old
+                } else {
+                    runCatching { UiScriptHistoryStore(listContext.filesDir, old.id).snapshot(old) }
+                    edited.copy(revision = old.revision + 1, readOnly = old.readOnly)
+                }
+                current.uiScripts.toMutableList().apply { set(index, next) }
             } else {
                 current.uiScripts + edited
             }

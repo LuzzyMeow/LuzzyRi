@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.2.0-566b76?style=for-the-badge" alt="版本 2.2.0">
-  <img src="https://img.shields.io/badge/build-203-788d85?style=for-the-badge" alt="构建 203">
+  <img src="https://img.shields.io/badge/version-2.3.0-566b76?style=for-the-badge" alt="版本 2.3.0">
+  <img src="https://img.shields.io/badge/build-204-788d85?style=for-the-badge" alt="构建 204">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
@@ -26,35 +26,35 @@
 
 ---
 
-## LuzzyRi 2.2.0 · 外部分享会话化、压缩包安全解析与 KV 缓存
+## LuzzyRi 2.3.0 · 日历删除、译文 HTML、UI 脚本工具与 PhotoCraft
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，在独立知识库中整理和检索资料，用本地 Markdown 笔记记录想法，并通过工作区、Craft 离线创作工具、画图工具与 B 站只读工具完成更长链路的工作。
 
-**2.2.0（构建 203）聚焦外部分享、压缩包附件与上下文缓存**：外部分享现在可以同时选择角色和会话，已有会话直接追加到草稿，新会话复用同一 pending 槽位，多次分享可以在聊天页一次发送；压缩包与二进制附件改为有界元数据/预览解析，不再整包进入模型上下文；AgentLoop 按 DSH PTC 语义收紧工具顺序、重试与取消；KV 前缀缓存补充会话键、稳定断点与命中统计。2.1.x 的 RP 回复去重与 2.0.0 全部能力均保留，完整版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.3.0（构建 204）补齐日历删除与恢复、译文 HTML 面板、UI 脚本管理工具、启动检查更新与 PhotoCraft 接入**：日历工具可安全删除并恢复日程；译文区复用原文渲染管线，内置提示词按结构化保真翻译并带结构校验与降级；系统分组新增 `ui_script_manage`；启动时按镜像轮换检查 GitHub Release 并支持应用内断点下载；Craft 增加 PhotoCraft 的 info/convert/batch/预览链路。2.2.0 的外部分享、压缩包安全解析、DSH PTC 与 KV 缓存全部保留，完整版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2.2.0 更新要点
+### 2.3.0 更新要点
 
-- **外部分享会话化**：分享页同时选择角色与会话；已有会话追加文本/文件到草稿不自动发送；新会话按角色复用同一 pending conversationId，首次发送才落库；草稿持久化并在返回聊天页时合并新增附件。
-- **压缩包安全解析**：ZIP/TAR/GZIP 只输出有界条目清单与文本预览，危险路径、嵌套压缩、异常压缩比只标注不读取；原始字节不进入 prompt 或供应商请求。
-- **AgentLoop 对齐 DSH PTC**：稳定上下文、工具调用/结果按序成对回注、中间输出预算、重试只重放当前步骤、取消清理挂起工具、流式只提交一次。
-- **KV 前缀缓存**：稳定 system/工具 schema/历史前缀，易变信息放后缀；OpenAI `prompt_cache_key`/`X-Session-ID`、Claude `cache_control` 与各协议 cached tokens 解析。
-- **验证**：3 个 zip 一次发送请求体 83 KB，模型约 8 秒内响应；重生成请求 47 KB，usage 显示 17K+ cached tokens。
+- **日历删除与恢复**：新增 `calendar_delete` / `calendar_restore`，按 id 单删/批量删、范围精确匹配、只读日历拒绝、`dry_run`、乐观校验、重复日程 `single`/`all` 与删除前完整快照；前端显示「日历 · 删除日程」。
+- **译文 HTML**：译文区与原文共用 `RichTextContent`、UI 脚本样式与资源解析；结构化保真提示词带版本号；标签/class/占位符/数值单位校验，失败重试一次后降级为原文 HTML + 纯文本译文并列。
+- **UI 脚本管理**：系统分组新增 `ui_script_manage`，读写当前助手绑定的脚本，支持 `dry_run`、`expected_revision`、历史快照与回滚、资源分页检索；跨助手与只读脚本拒绝。
+- **启动检查更新**：镜像轮换 + GitHub 官网兜底，版本名与 versionCode 双比较，忽略版本、缓存 TTL；应用内下载支持进度/速度、断点续传、大小与 SHA-256 校验后调起安装器。
+- **PhotoCraft**：Craft 新增图片工具，`info` 读元信息与图层树、`layer.list` 压平图层、`convert`/`batch` 转换与批处理、`render`/`preview` 正文预览；后端目录可配置。
 
 ## 功能一览
 
 | 区域 | 当前能力 |
 |---|---|
-| **聊天与角色** | 流式聊天、RP 分析、RP 增强内部的 RP 回复去重（两阶段检测、向量复用、有限重写与实时流式正文）、思考与工具调用时间线、Markdown/代码块/表格/HTML 面板、CharX 设定卡与条件宏、角色卡 v2 / CharX 导入、世界书、预设、对话分支、消息编辑/重试/朗读/翻译、快捷消息。 |
+| **聊天与角色** | 流式聊天、RP 分析、RP 增强内部的 RP 回复去重（两阶段检测、向量复用、有限重写与实时流式正文）、思考与工具调用时间线、Markdown/代码块/表格/HTML 面板、译文 HTML 保真渲染、CharX 设定卡与条件宏、角色卡 v2 / CharX 导入、世界书、预设、对话分支、消息编辑/重试/朗读/翻译、快捷消息。 |
 | **模型与服务商** | 内置 STA1N API🍪、SSLL API、DeepSeek；支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini 等协议；多 API Key、每 Key 协议/并发/消费上限、拖拽轮换与本机消费估算；自定义供应商与默认模型跟随。 |
 | **双模式记忆** | RP 按会话保存逐轮总结与召回，NORMAL 按角色管理 Markdown 记忆与来源证据；整理、补录、召回测试、记忆引用角标与压缩记忆展开；RTK/Weave 上下文压缩。 |
 | **独立知识库** | 文档/PDF/图片 OCR 与多模态嵌入、后台代次索引、崩溃恢复、失败重试与库级诊断；`kb_import_file`、`kb_job_status`、`kb_item_chunks`、`kb_retry`、`kb_library_manage` 等 13 个知识库工具；嵌入模型校验/回退/自动预选。 |
 | **本地 Markdown 笔记** | 离线编辑和预览 Markdown，管理目录、标签、全文搜索、双链、反向链接、附件、撤销重做、修订与回收站；支持 Markdown 文件/文件夹导入以及 ZIP 备份和恢复。 |
-| **工作区与工具** | 工作区文件浏览、预览、分享与聊天内文件选择器（搜索/筛选/隐藏点文件/多选/直发）；文件变更卡片与“已交付”大卡片；7 个 Craft 离线创作工具；25 项本地工具与助手管理工具的内部 ID ↔ 前端展示名同源映射。 |
+| **工作区与工具** | 工作区文件浏览、预览、分享与聊天内文件选择器；文件变更卡片与“已交付”大卡片；7 个 Craft 离线创作工具（含 PhotoCraft）；日历删除/恢复；UI 脚本管理；本地工具与助手管理工具的内部 ID ↔ 前端展示名同源映射。 |
 | **画图与 B 站** | `draw_image` 生成图片，`draw_image_show` 由模型显式嵌入正文（支持替代文本与图注）；B 站只读视频/字幕/评论/弹幕/搜索，以及动态、Opus 图文、专栏正文、配图多模态读取。 |
 | **外部文件分享** | 从其他 Android 应用分享单个或多个文件/压缩包，先暂存到私有目录；分享页可选角色与会话，已有会话追加草稿、不自动发送，新会话按角色复用同一 pending 槽位；支持泛化 MIME、失败原因与重试、按来源去重与连续分享。 |
 | **上下文缓存** | 同一会话跨步骤稳定 system、工具 schema 与追加式历史；OpenAI `prompt_cache_key`/`X-Session-ID`、Claude `cache_control` 稳定断点，解析各协议 cached tokens 并在界面显示“已缓存”。 |
 | **Agent 工作状态** | 内置目标、计划与待办工具（`goal_*`、`plan_*`、`todo_*`），按会话保存；聊天底部显示摘要并打开完整面板。 |
-| **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统）、阿里巴巴普惠体、自定义主题构建工具、品牌开屏动画、括号高亮、聊天背景与用户短气泡自适应。 |
+| **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统）、阿里巴巴普惠体、自定义主题构建工具、品牌开屏动画、括号高亮、聊天背景与用户短气泡自适应、启动检查更新与应用内下载。 |
 | **数据与安全** | 数据默认保存在本机应用私有空间；API Key 与 Authorization 脱敏；HTML 面板 WebView 沙箱；不可信外部内容隔离；仅用户主动发起的快照/备份导入。 |
 
 ## 聊天与角色
@@ -92,7 +92,7 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 - **工作区**：支持工作目录管理、文件浏览/预览/分享、终端与工作目录选择；鹿溪固定绑定“鹿溪的工作区”且界面不可改绑。工作区工具与聊天文件操作受工作区边界与角色开关约束。
 - **聊天文件选择器**：聊天“+”抽屉默认只显示一行“浏览工作区文件 · 共 N 项 · /workspace”；点击进入二级面板，可逐层浏览目录、按文件名搜索、按类型筛选、切换隐藏点文件、多选后添加至对话或直接添加单个文件。
 - **文件卡片**：工作区写入/编辑使用文件变更卡片；`present_file`、字幕导出等交付统一聚合为“已交付 N 个文件”大方框卡片（折叠/展开、预览、保存、分享），不再在消息底部堆叠绿色小气泡。
-- **Craft 离线创作**：提供 GridCraft（表格）、WordCraft（文档）、PdfCraft（PDF）、DeckCraft（演示）、PhotoCraft（实验，图片）、FilmCraft（视频）与 SoundCraft（音频）7 个工具；安装到应用私有目录并只读挂载，升级失败回滚；默认关闭、按角色手动启用。
+- **Craft 离线创作**：提供 GridCraft（表格）、WordCraft（文档）、PdfCraft（PDF）、DeckCraft（演示）、PhotoCraft（图片）、FilmCraft（视频）与 SoundCraft（音频）7 个工具；安装到应用私有目录并只读挂载，升级失败回滚；默认关闭、按角色手动启用。
 - **Agent 工作状态**：目标、计划、待办工具按会话保存在应用私有 `agent-work/`，聊天底部显示当前摘要并可打开完整面板。
 
 ## 画图与 B 站
@@ -130,10 +130,10 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 ## 下载
 
-当前版本为 **2.2.0，versionCode 203**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
+当前版本为 **2.3.0，versionCode 204**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
 
-- APK 大小：109,397,610 字节（约 104.3 MB）
-- SHA-256：`03099C804CB042E51B1A5093341F4CE0565215FB067A0A319B1E5D5476F4E9B0`
+- APK 大小：109,772,492 字节（约 104.7 MB）
+- SHA-256：`061C30B44628014A7C1B2D4CD35BB7860E6265B13E0D460EA156AB9E63354091`
 
 最低系统版本为 Android 8.0（API 26）。
 

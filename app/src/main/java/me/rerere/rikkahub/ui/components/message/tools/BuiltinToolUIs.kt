@@ -599,6 +599,26 @@ object CalendarCreateToolUI : ToolUIRenderer {
     }
 }
 
+object CalendarDeleteToolUI : ToolUIRenderer {
+    override val toolName: String = "calendar_delete"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Calendar03
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        stringResource(R.string.luzzy_calendar_tool_delete_display_name)
+}
+
+object CalendarRestoreToolUI : ToolUIRenderer {
+    override val toolName: String = "calendar_restore"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.CalendarAdd01
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        stringResource(R.string.luzzy_calendar_tool_restore_display_name)
+}
+
 object ChartDisplayToolUI : ToolUIRenderer {
     override val toolName: String = "chart_display"
 

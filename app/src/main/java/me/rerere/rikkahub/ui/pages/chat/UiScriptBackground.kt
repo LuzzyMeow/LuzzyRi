@@ -63,63 +63,70 @@ fun UiScriptBackground(
     if (scripts.isEmpty()) return
     if (!settings.enableBackgroundEmbed && !settings.enableAudioAssets) return
     val context = LocalContext.current
-    // 资源可能是从 CharX 包里现解出来的，解压不能在组合（主线程）里做
-    val backgroundImage by produceState<String?>(null, scripts) {
-        value = withContext(Dispatchers.IO) {
-            scripts.firstNotNullOfOrNull { script ->
-                script.backgroundImageNames().firstNotNullOfOrNull { name ->
-                    script.assetFile(context, name)?.absolutePath
-                }
-            }
-        }
-    }
-    // 同一时刻只播一个脚本的一条音频：取第一个声明了 {{audio::}} 的脚本
-    val audioFile by produceState<String?>(null, scripts, settings.enableAudioAssets) {
-        value = if (!settings.enableAudioAssets) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                scripts.firstNotNullOfOrNull { script ->
-                    script.backgroundAudioNames().firstNotNullOfOrNull { name ->
-                        script.assetFile(context, name)?.absolutePath
-                    }
-                }
-            }
-        }
-    }
     val scriptVars = LocalUiScriptVariables.current
     val screenWidth = LocalConfiguration.current.screenWidthDp
-    val html by produceState("", scripts, settings.enableBackgroundEmbed, scriptVars, screenWidth) {
-        value = if (!settings.enableBackgroundEmbed) {
-            ""
-        } else {
-            withContext(Dispatchers.IO) {
-                scripts.joinToString("\n") { script ->
-                    script.expandAssetMacros(
-                        context,
-                        RisuMacros.expand(script.backgroundHtml, scriptVars, screenWidth),
-                    )
+    // 资源可能是从 CharX 包里现解出来的，解压不能在组合（主线程）里做。
+    // 变量宏必须先展开再找 {{bg::}}/{{audio::}}，否则按变量切换的背景与音乐会停留在旧资源。
+    val backgroundState by produceState(
+        initialValue = UiScriptBackgroundState(),
+        scripts,
+        settings.enableBackgroundEmbed,
+        settings.enableAudioAssets,
+        scriptVars,
+        screenWidth,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val htmlParts = mutableListOf<String>()
+            var imagePath: String? = null
+            var audioPath: String? = null
+            for (script in scripts) {
+                val expandedVariables = RisuMacros.expand(
+                    script.backgroundHtml,
+                    scriptVars,
+                    screenWidth,
+                )
+                if (settings.enableBackgroundEmbed && imagePath == null) {
+                    imagePath = script.backgroundImageNames(expandedVariables)
+                        .firstNotNullOfOrNull { name -> script.assetFile(context, name)?.absolutePath }
+                }
+                if (settings.enableAudioAssets && audioPath == null) {
+                    audioPath = script.backgroundAudioNames(expandedVariables)
+                        .firstNotNullOfOrNull { name -> script.assetFile(context, name)?.absolutePath }
+                }
+                if (settings.enableBackgroundEmbed) {
+                    htmlParts += script.expandAssetMacros(context, expandedVariables)
                 }
             }
+            UiScriptBackgroundState(
+                html = htmlParts.joinToString("\n"),
+                imagePath = imagePath,
+                audioPath = audioPath,
+            )
         }
     }
 
-    UiScriptAudio(file = audioFile)
+    UiScriptAudio(file = backgroundState.audioPath)
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (backgroundImage != null) {
+        if (settings.enableBackgroundEmbed && backgroundState.imagePath != null) {
             AsyncImage(
-                model = backgroundImage,
+                model = backgroundState.imagePath,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (html.isNotBlank()) {
-            BackgroundHtmlPanel(html = html, scripts = scripts)
+        if (backgroundState.html.isNotBlank()) {
+            BackgroundHtmlPanel(html = backgroundState.html, scripts = scripts)
         }
     }
 }
+
+private data class UiScriptBackgroundState(
+    val html: String = "",
+    val imagePath: String? = null,
+    val audioPath: String? = null,
+)
 
 @Composable
 private fun UiScriptAudio(file: String?) {

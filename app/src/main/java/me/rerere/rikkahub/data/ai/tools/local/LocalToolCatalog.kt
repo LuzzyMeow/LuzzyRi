@@ -99,6 +99,12 @@ object LocalToolCatalog {
             LocalToolCategory.SYSTEM,
         ),
         LocalToolSpec(
+            LocalToolOption.UiScriptManagement,
+            R.string.ui_script_management_title,
+            R.string.ui_script_management_desc,
+            LocalToolCategory.SYSTEM,
+        ),
+        LocalToolSpec(
             LocalToolOption.JavascriptEngine,
             R.string.assistant_page_local_tools_javascript_engine_title,
             R.string.assistant_page_local_tools_javascript_engine_desc,

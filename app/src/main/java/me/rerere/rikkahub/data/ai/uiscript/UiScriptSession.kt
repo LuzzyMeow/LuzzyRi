@@ -1,15 +1,14 @@
 package me.rerere.rikkahub.data.ai.uiscript
 
 import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.rikkahub.data.model.UiScript
 import me.rerere.rikkahub.data.model.UiScriptRegexType
 import java.io.File
@@ -48,6 +47,8 @@ class UiScriptSession(
     // Lua 在 Default 线程写、组合在主线程序列化读，必须用并发容器避免 CME 与撕裂读
     private val vars = ConcurrentHashMap<String, String>()
     private val varsMutex = Mutex()
+    private val startMutex = Mutex()
+    private val buttonMutex = Mutex()
     private val transforming = java.util.concurrent.atomic.AtomicBoolean(false)
     private var started = false
     private var varsStamp = 0L
@@ -60,11 +61,30 @@ class UiScriptSession(
 
     suspend fun ensureStarted() {
         if (started) return
-        started = true
-        withContext(Dispatchers.IO) { loadVars() }
-        seedDefaults()
-        if (!luaEnabled) return
-        for (script in scripts) startEngine(script)
+        startMutex.withLock {
+            if (started) return@withLock
+            withContext(Dispatchers.IO) {
+                // 变量文件可能正被变量分析/另一条 Lua 写入，读也必须走同一把锁
+                UiScriptFolders.varsMutex.withLock {
+                    val persisted = readUiScriptVariables(varsFile)
+                    if (persisted == null) {
+                        Log.w("UiScriptSession", "UI 脚本变量文件损坏，保留默认值")
+                        val merged = mergeUiScriptVariables(emptyMap(), scripts)
+                        vars.clear()
+                        vars.putAll(merged)
+                    } else {
+                        val merged = mergeUiScriptVariables(persisted, scripts)
+                        vars.clear()
+                        vars.putAll(merged)
+                    }
+                    varsStamp = currentVarsStamp()
+                }
+            }
+            if (luaEnabled) {
+                for (script in scripts) startEngine(script)
+            }
+            started = true
+        }
     }
 
     /** 脚本列表变化时原地同步，避免整会话重建把 Lua 状态与变量全部丢掉。 */
@@ -114,6 +134,12 @@ class UiScriptSession(
         if (!transforming.compareAndSet(false, true)) return text
         try {
             return computeDisplay(messageId, text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // 单个脚本的资源/宏异常不能把整条消息的显示链路打断
+            Log.w("UiScriptSession", "UI 脚本显示转换失败", e)
+            return text
         } finally {
             transforming.set(false)
         }
@@ -150,7 +176,9 @@ class UiScriptSession(
             lastMessageId = lastMessageId,
         )
         for (script in scripts) {
-            current = script.expandAssetMacros(context, current)
+            current = runCatching { script.expandAssetMacros(context, current) }
+                .onFailure { Log.w("UiScriptSession", "UI 脚本资源宏展开失败：${script.id}", it) }
+                .getOrDefault(current)
         }
         return current
     }
@@ -163,11 +191,17 @@ class UiScriptSession(
     }
 
     suspend fun onButtonClick(buttonId: String) {
-        ensureStarted()
-        for (engine in engines.values) {
-            engine.runButtonClick(triggerId, buttonId)
+        // 面板连点会重复提交，同一个会话同一时刻只跑一次按钮回调
+        if (!buttonMutex.tryLock()) return
+        try {
+            ensureStarted()
+            for (engine in engines.values) {
+                engine.runButtonClick(triggerId, buttonId)
+            }
+            host.reloadDisplay()
+        } finally {
+            buttonMutex.unlock()
         }
-        host.reloadDisplay()
     }
 
     fun close() {
@@ -182,7 +216,7 @@ class UiScriptSession(
             vars[key] = value
             scope.launch {
                 UiScriptVariableEngine.persist(context, conversationId, mapOf(key to value))
-                varsStamp = runCatching { varsFile.lastModified() }.getOrDefault(varsStamp)
+                varsStamp = currentVarsStamp()
             }
         }
 
@@ -212,16 +246,19 @@ class UiScriptSession(
     // 只在一个地方整体替换变量表，读完文件再一次性换内容，避免读到半张表
     private suspend fun refreshVarsIfChanged() {
         varsMutex.withLock {
-            val stamp = runCatching { varsFile.lastModified() }.getOrDefault(0L)
+            val stamp = currentVarsStamp()
             if (stamp == varsStamp) return@withLock
-            varsStamp = stamp
-            val loaded = LinkedHashMap<String, String>()
-            loadVars(loaded)
-            for (script in scripts) {
-                for ((key, value) in script.defaultVariables) loaded.putIfAbsent(key, value)
+            UiScriptFolders.varsMutex.withLock {
+                val loaded = readUiScriptVariables(varsFile)
+                if (loaded == null) {
+                    Log.w("UiScriptSession", "UI 脚本变量文件损坏，保留当前内存值")
+                    return@withLock
+                }
+                val merged = mergeUiScriptVariables(loaded, scripts)
+                vars.clear()
+                vars.putAll(merged)
+                varsStamp = stamp
             }
-            vars.clear()
-            vars.putAll(loaded)
         }
     }
 
@@ -231,14 +268,13 @@ class UiScriptSession(
         }
     }
 
-    private fun loadVars(target: MutableMap<String, String> = vars) {
+    private fun currentVarsStamp(): Long {
         val file = varsFile
-        if (!file.isFile) return
-        runCatching {
-            val element = Json.parseToJsonElement(file.readText())
-            (element as? JsonObject)?.forEach { (key, value) ->
-                if (value is JsonPrimitive) target[key] = value.content
-            }
+        val fileStamp = if (file.isFile) {
+            (file.lastModified() * 31L) xor file.length()
+        } else {
+            0L
         }
+        return fileStamp xor (UiScriptVariableEngine.persistedVersion(conversationId) * 1_000_000_007L)
     }
 }

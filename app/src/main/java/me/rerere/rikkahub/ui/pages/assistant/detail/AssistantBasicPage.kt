@@ -301,6 +301,26 @@ internal fun AssistantBasicContent(
                 supportingContent = { Text(stringResource(R.string.assistant_page_stream_output_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_stream_output)) },
             )
+            formItem(
+                headlineContent = { Text(stringResource(R.string.luzzy_translation_render_html_assistant)) },
+                supportingContent = { Text(stringResource(R.string.luzzy_translation_render_html_assistant_desc)) },
+            ) {
+                Select(
+                    options = listOf<Boolean?>(null, true, false),
+                    selectedOption = assistant.translateRenderHtml,
+                    onOptionSelected = { value ->
+                        onUpdate(assistant.copy(translateRenderHtml = value))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    optionToString = { value ->
+                        when (value) {
+                            null -> stringResource(R.string.luzzy_translation_follow_global)
+                            true -> stringResource(R.string.luzzy_translation_render_html_on)
+                            false -> stringResource(R.string.luzzy_translation_render_html_off)
+                        }
+                    },
+                )
+            }
         }
 
         CardGroup {

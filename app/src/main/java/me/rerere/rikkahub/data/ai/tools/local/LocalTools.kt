@@ -52,6 +52,10 @@ class LocalTools(
 
     val calendarCreateTool by lazy { buildCalendarCreateTool(context) }
 
+    val calendarDeleteTool by lazy { buildCalendarDeleteTool(context) }
+
+    val calendarRestoreTool by lazy { buildCalendarRestoreTool(context) }
+
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
     val phoneUseTool by lazy {
@@ -302,6 +306,8 @@ class LocalTools(
         if (options.contains(LocalToolOption.Calendar)) {
             tools.add(calendarQueryTool)
             tools.add(calendarCreateTool)
+            tools.add(calendarDeleteTool)
+            tools.add(calendarRestoreTool)
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)

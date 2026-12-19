@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.tools.local.buildAssistantManagementTools
 import me.rerere.rikkahub.data.ai.tools.local.buildSelfBindingTools
 import me.rerere.rikkahub.data.ai.tools.local.buildSelfResourceTools
+import me.rerere.rikkahub.data.ai.tools.local.buildUiScriptManagementTools
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.craft.CraftTools
 import me.rerere.rikkahub.data.ai.tools.local.craftAppId
@@ -53,6 +54,17 @@ internal fun availableCraftAppIds(
     val availableIds = apps.filterNot { it.experimental }.mapTo(hashSetOf()) { it.id }
     return options.mapNotNull { it.craftAppId() }
         .filter { it in availableIds && isInstalled(it) }
+        .distinct()
+}
+
+/** 角色已启用的 Craft app（包含尚未安装的），用于让 craft_help 能报告“未安装”原因。 */
+internal fun enabledCraftAppIds(
+    options: List<me.rerere.rikkahub.data.ai.tools.local.LocalToolOption>,
+    apps: List<CraftApp>,
+): List<String> {
+    val availableIds = apps.filterNot { it.experimental }.mapTo(hashSetOf()) { it.id }
+    return options.mapNotNull { it.craftAppId() }
+        .filter { it in availableIds }
         .distinct()
 }
 
@@ -131,6 +143,9 @@ class ChatToolFactory(
                 )
             )
             val ownerId = assistant.id.toString()
+            if (LocalToolOption.UiScriptManagement in assistant.effectiveLocalTools) {
+                addAll(buildUiScriptManagementTools(context, settingsStore, ownerId))
+            }
             if (LocalToolOption.AssistantManagement in assistant.effectiveLocalTools) {
                 addAll(
                     buildAssistantManagementTools(
@@ -293,19 +308,18 @@ class ChatToolFactory(
      * 工作区在每次调用时再解析, 因此尚未安装 Rootfs 时工具仍然可见, 调用会返回可操作的错误。
      */
     private suspend fun createCraftToolsIfAvailable(assistant: Assistant): List<Tool> {
-        val installed = availableCraftAppIds(
+        val enabled = enabledCraftAppIds(
             options = assistant.localTools,
             apps = craftStore.manifest.value.apps,
-            isInstalled = craftStore.state.value::isInstalled,
         )
-        if (installed.isEmpty()) return emptyList()
+        if (enabled.isEmpty()) return emptyList()
         return CraftTools(
             store = craftStore,
             runner = craftRunner,
             catalog = craftCatalog,
             workspaceRepository = workspaceRepository,
             preferredWorkspaceId = assistant.workspaceId?.toString(),
-            enabledAppIds = installed,
+            enabledAppIds = enabled,
         ).build()
     }
 }

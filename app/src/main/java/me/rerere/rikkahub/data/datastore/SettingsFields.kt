@@ -2,10 +2,12 @@ package me.rerere.rikkahub.data.datastore
 
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.ai.mcp.McpSecretCodec
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.prompts.normalizeTranslationPrompt
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.reflect.KProperty1
 import kotlin.uuid.Uuid
@@ -93,6 +95,8 @@ private fun reasoningLevel(
     decode = { name -> ReasoningLevel.entries.find { it.name == name } ?: ReasoningLevel.AUTO },
 )
 
+private val TRANSLATE_RENDER_HTML = booleanPreferencesKey("translate_render_html")
+
 internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
     listOf(
         // UI设置
@@ -128,7 +132,15 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         uuid(IMAGE_GENERATION_MODEL, Settings::imageGenerationModelId) { copy(imageGenerationModelId = it) },
         plain(ENABLE_AUTO_TITLE, Settings::enableAutoTitle) { copy(enableAutoTitle = it) },
         plain(TITLE_PROMPT, Settings::titlePrompt) { copy(titlePrompt = it) },
-        plain(TRANSLATION_PROMPT, Settings::translatePrompt) { copy(translatePrompt = it) },
+        SettingsField(
+            TRANSLATION_PROMPT,
+            Settings::translatePrompt,
+            { copy(translatePrompt = it) },
+            encode = { it },
+            // 旧版本把默认提示词写进用户设置；只迁移仍等于旧默认值的项，自定义提示词原样保留
+            decode = { normalizeTranslationPrompt(it) },
+        ),
+        plain(TRANSLATE_RENDER_HTML, Settings::translateRenderHtml) { copy(translateRenderHtml = it) },
         plain(TRANSLATE_THINKING_BUDGET, Settings::translateThinkingBudget) { copy(translateThinkingBudget = it) },
         plain(TRANSLATE_TARGET_LANGUAGE, Settings::translateTargetLanguage) { copy(translateTargetLanguage = it) },
         plain(SUGGESTION_PROMPT, Settings::suggestionPrompt) { copy(suggestionPrompt = it) },

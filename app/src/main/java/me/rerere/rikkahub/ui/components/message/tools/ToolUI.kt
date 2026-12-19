@@ -101,6 +101,8 @@ object ToolUIRegistry {
         GetScreenTimeToolUI,
         CalendarQueryToolUI,
         CalendarCreateToolUI,
+        CalendarDeleteToolUI,
+        CalendarRestoreToolUI,
         ChartDisplayToolUI,
         UseSkillToolUI,
         RecentChatsToolUI,

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="luzzy_calendar_tool_delete_display_name">日历 · 删除日程</string>
+  <string name="luzzy_calendar_tool_restore_display_name">日历 · 恢复日程</string>
+</resources>
