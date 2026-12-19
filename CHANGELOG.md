@@ -45,8 +45,10 @@
 - 单元测试：`:app:testGithubDebugUnitTest` 共 1,529 项、0 失败、1 跳过；新增覆盖翻译结构校验/降级/提示词版本、日历删除参数与快照、UI 脚本管理差异与资源名校验、更新版本/缓存/URL/摘要策略、PhotoCraft convert/batch 参数与清单摘要。
 - 构建：`:app:assembleGithubDebug` 成功；`aapt2 dump badging` 确认 `versionCode=204`、`versionName=2.3.0`、native-code `arm64-v8a` `x86_64`。
 - 模拟器 `emulator-5554`（Android 35 x86_64）：本地日历写入 4 条日程，鹿溪会话查询后删除 3 条，Provider 只剩 1 条；按 `snapshot_id` 恢复 1 条并以新 ID 重新插入，二次查询显示 2 条。只读日历删除返回 `READ_ONLY_CALENDAR`，Provider 事件与 `deleted` 未变化。工具行显示「日历 · 删除日程」「日历 · 恢复日程」。
-- 译文实测：带 HTML 面板的消息可打开翻译目标选择，译文面板进入降级路径并显示原因；修复 ICU 正则与数值/单位误判后相关单测通过。完整成功路径的设备复验受模拟器 WebView/`libhwui` 原生崩溃阻塞，回装 2.2.0 APK 同样复现，判断为模拟器图形栈问题；真机复验标 `NOT_RUN`。
-- UI 脚本管理、启动更新、PhotoCraft 设备内端到端链路标 `NOT_RUN`；工具注册、权限、参数与策略由单测/静态审查覆盖，PhotoCraft CLI 契约由 Windows 0.24.3 真实命令核对。
+- 译文实测：带 HTML 卡片的消息翻译后保持价格行、`IN STOCK`/「有库存」角标、分隔线与图片占位；验证了结构不通过时的降级面板。修复 Android ICU 未转义 `}}` 崩溃与 `12.50 IN STOCK` 误判英寸。模拟器长时间运行后切换角色/加载脚本背景仍会遇到 `libhwui` RenderThread 原生崩溃（2.2.0 同样存在）；真机标 `NOT_RUN`。
+- UI 脚本管理：模拟器系统分组「UI Scripts」开关可启用；模型调用 `ui_script_manage` 将绑定脚本描述改为 `UI Tool Check 2.3.0`，修订号变为 2 并写入 `history/1.json`。第二次回滚请求被 RP 分析校验中止，设备回滚标 `NOT_RUN`；资源字节恢复由单测覆盖。
+- 启动更新：用 203/2.2.0 临时构建对真实 v2.3.0 Release 实测弹窗（版本、104.7 MiB、时间、正文、来源 `gh-proxy.com`）、忽略版本后不再提示、Update now 下载页进度/速度、Pause/Continue、强杀后 319→503 KiB 续传与取消清理 `.part`；完整 104 MiB 下载与哈希失败安装标 `NOT_RUN`。
+- PhotoCraft：Windows 0.24.3 真实 CLI 验证 `info`、`convert multi.psd → multi.png` 回读、`batch actions.json`；模拟器 Craft 卡片显示「Not installed · 198.5 MB」。模拟器 Rootfs 为 arm64 无法执行 x86_64 后端，安装后 PSD 预览标 `NOT_RUN`。
 
 ## 2.2.0 — 2026-12-18 · 外部分享会话化、压缩包安全解析与 KV 缓存（构建 203）
 

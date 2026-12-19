@@ -55,10 +55,10 @@
 - **单元测试**：`:app:testGithubDebugUnitTest` 共 1,529 项、0 失败、1 跳过。新增覆盖翻译结构校验/降级/提示词版本、日历删除参数与快照、UI 脚本管理差异与资源名校验、更新版本/缓存/URL/摘要策略、PhotoCraft convert/batch 参数与清单摘要。
 - **构建核对**：`:app:assembleGithubDebug` 成功；`aapt2 dump badging` 确认 `versionCode=204`、`versionName=2.3.0`、native-code `arm64-v8a` `x86_64`。
 - **日历实测**（模拟器 Android 35 x86_64）：本地日历写入 4 条日程后，在鹿溪会话中查询并删除 3 条，`calendar_delete` 成功返回快照，系统 CalendarProvider 中只保留 1 条；随后按 `snapshot_id` 恢复 1 条，重新插入为新 ID，二次查询显示 2 条。对只读日历执行删除返回 `READ_ONLY_CALENDAR`，Provider 中事件数量与 `deleted` 均未变化。工具行显示「日历 · 删除日程」「日历 · 恢复日程」。
-- **译文实测**：带 HTML 面板的消息打开翻译目标选择正常，译文面板进入降级路径并显示原因；修复 Android ICU 正则崩溃与数值/单位误判后，相关单测全部通过。完整成功路径的设备复验受模拟器 WebView 图形栈阻塞：同一次会话中 WebView/`libhwui` 原生崩溃，回装官方 2.2.0 APK 后同样复现，判断为模拟器环境问题；真机复验标 `NOT_RUN`。
-- **UI 脚本管理**：单测覆盖差异字段、资源名校验与分页夹取；工具注册、权限边界、`dry_run`/`expected_revision`/历史回滚与资源字节恢复由静态审查与代码路径检查覆盖。设备内端到端改写脚本标 `NOT_RUN`。
-- **启动更新**：版本名 + versionCode 比较、忽略版本、缓存 TTL、URL 白名单与摘要解析由单测覆盖；真实弹窗与下载安装链路标 `NOT_RUN`（需发布后以旧版本启动复验）。
-- **PhotoCraft**：GitHub API 核对 0.24.5 两个 Linux 资产的大小与 SHA-256；用 Windows 0.24.3 CLI 实跑 `--help`、`info`、`convert --help`、`batch --help`、`run --help`，确认真实子命令与 JSON 图层树；模拟器安装 208 MiB x86_64 后端并跑 PSD 预览标 `NOT_RUN`。
+- **译文实测**：带 HTML 卡片的消息（价格行 `USD 12.50`、`IN STOCK` 角标、分隔线与图片占位）翻译后保持同样版式与强调色，正文与角标正常译为「有库存」；另验证结构不通过时进入降级面板并显示原因。设备复测中发现并修复 Android ICU 不接受未转义 `}}` 的 `PatternSyntaxException`，以及 `12.50 IN STOCK` 被误判为英寸导致正常译文降级的问题。模拟器长时间运行后在切换角色/加载脚本背景时仍会遇到 `libhwui` RenderThread 原生崩溃（2.2.0 同样存在），真机 GPU 路径标 `NOT_RUN`。
+- **UI 脚本管理**：模拟器系统分组显示「UI Scripts」开关；启用后模型成功调用 `ui_script_manage` 把绑定脚本描述改为 `UI Tool Check 2.3.0`，设置中修订号变为 2，并生成 `history/1.json` 快照。模型第二次请求回滚时被 RP 分析校验中止（工具调用写进分析轮），回滚设备路径标 `NOT_RUN`；差异字段、资源名校验、分页夹取与资源字节恢复由单测覆盖，权限边界与回滚由静态审查覆盖。
+- **启动更新**：用 `versionCode 203 / 2.2.0` 的临时构建对真实 v2.3.0 Release 实测：弹窗显示版本 2.3.0、104.7 MiB、发布时间、Releases 正文与来源 `gh-proxy.com`；「Ignore this version」后重启不再提示；「Update now」打开下载页显示进度/速度、Pause/Continue，暂停并强杀进程后重新进入从 319 KiB 续传到 503 KiB，取消后 `.part` 文件被清理。完整 104 MiB 下载与哈希失败安装因镜像速度约 11 KiB/s 标 `NOT_RUN`。
+- **PhotoCraft**：GitHub API 核对 0.24.5 两个 Linux 资产的大小与 SHA-256；用 Windows 0.24.3 CLI 实跑 `--help`、`info`、`convert multi.psd → multi.png`、`batch actions.json`，输出可被 `info` 回读；模拟器 Craft 卡片显示 PhotoCraft「Not installed · 198.5 MB」。模拟器 Rootfs 为 arm64，无法直接运行 x86_64 后端，安装后 PSD 预览标 `NOT_RUN`。
 
 ## 说明与链接
 
