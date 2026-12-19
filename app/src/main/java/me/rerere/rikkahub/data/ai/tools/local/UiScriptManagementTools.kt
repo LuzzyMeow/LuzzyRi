@@ -33,6 +33,7 @@ import me.rerere.rikkahub.data.model.UiScript
 import me.rerere.rikkahub.data.model.UiScriptAsset
 import me.rerere.rikkahub.data.model.UiScriptRegexRule
 import me.rerere.rikkahub.data.model.UiScriptRegexType
+import me.rerere.rikkahub.data.model.UiScriptSettings
 import me.rerere.rikkahub.data.model.UiScriptVariableField
 import me.rerere.rikkahub.data.model.UiScriptVariableMode
 import java.io.File
@@ -287,7 +288,7 @@ private fun uiScriptGet(
                 }
             }
         }
-        put("runtime_settings", runtimeSettingsJson(settings))
+        put("runtime_settings", runtimeSettingsJson(settings.uiScriptSettings))
     }
     return uiScriptResult(payload)
 }
@@ -331,7 +332,13 @@ private suspend fun uiScriptUpdate(
                 putJsonArray("changed_fields") { changedFields.forEach { add(it) } }
                 put("before", scriptJson(script, settings))
                 put("after", scriptJson(after, settings))
-                put("runtime_settings", runtimeSettingsJson(settings))
+                put(
+                    "runtime_settings",
+                    runtimeSettingsJson(
+                        if (runtimePatch) applyRuntimePatch(settings.uiScriptSettings, params)
+                        else settings.uiScriptSettings,
+                    ),
+                )
             }
         )
     }
@@ -374,7 +381,13 @@ private suspend fun uiScriptUpdate(
             put("revision", final.revision)
             putJsonArray("changed_fields") { changedFields.forEach { add(it) } }
             put("script", scriptJson(final, settings))
-            put("runtime_settings", runtimeSettingsJson(settings))
+            put(
+                "runtime_settings",
+                runtimeSettingsJson(
+                    if (runtimePatch) applyRuntimePatch(settings.uiScriptSettings, params)
+                    else settings.uiScriptSettings,
+                ),
+            )
         }
     )
 }
@@ -877,6 +890,14 @@ private fun scriptSummaryJson(script: UiScript, settings: Settings): JsonObject 
     put("variable_count", script.defaultVariables.size)
     put("asset_count", script.assets.size)
     put("bound_assistant_count", settings.assistants.count { script.id in it.uiScriptIds })
+    putJsonArray("bound_assistants") {
+        settings.assistants.filter { script.id in it.uiScriptIds }.forEach { assistant ->
+            add(buildJsonObject {
+                put("id", assistant.id.toString())
+                put("name", assistant.name)
+            })
+        }
+    }
 }
 
 private fun scriptJson(script: UiScript, settings: Settings): JsonObject = buildJsonObject {
@@ -926,8 +947,7 @@ private fun scriptJson(script: UiScript, settings: Settings): JsonObject = build
     }
 }
 
-private fun runtimeSettingsJson(settings: Settings): JsonObject = buildJsonObject {
-    val current = settings.uiScriptSettings
+private fun runtimeSettingsJson(current: UiScriptSettings): JsonObject = buildJsonObject {
     put("scope", "global")
     put("variable_system_enabled", current.variableSystemEnabled)
     put("variable_mode", current.variableMode.name.lowercase())

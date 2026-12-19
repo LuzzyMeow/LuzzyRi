@@ -132,8 +132,8 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 当前版本为 **2.3.0，versionCode 204**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
 
-- APK 大小：109,772,492 字节（约 104.7 MB）
-- SHA-256：`061C30B44628014A7C1B2D4CD35BB7860E6265B13E0D460EA156AB9E63354091`
+- APK 大小：108,774,628 字节（约 103.7 MB）
+- SHA-256：`BDA354B27F2A90480F4E4AB2527593ADD77D1CD45EDC40D2C0F1EF8ACC3E0CEB`
 
 最低系统版本为 Android 8.0（API 26）。
 

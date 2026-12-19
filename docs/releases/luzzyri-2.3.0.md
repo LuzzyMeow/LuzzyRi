@@ -45,8 +45,8 @@
 | 版本 | 2.3.0（versionCode 204） |
 | 包名 | `com.luzzymeow.luzzyrp.rikkahub`（调试构建后缀 `.debug`） |
 | 最低系统 | Android 8.0（API 26），targetSdk 37 |
-| 文件大小 | 109,772,492 字节（约 104.7 MB） |
-| SHA-256 | `061c30b44628014a7c1b2d4cd35bb7860e6265b13e0d460ea156ab9e63354091` |
+| 文件大小 | 108,774,628 字节（约 103.7 MB） |
+| SHA-256 | `bda354b27f2a90480f4e4ab2527593add77d1cd45edc40d2c0f1ef8acc3e0ceb` |
 
 安装：下载 APK 后在 Android 设备上允许“安装未知应用”并安装。2.2.0 及更早版本可直接覆盖安装并保留本地数据，仍建议升级前自行备份。版本号由 2.2.0 升至 2.3.0（构建 204），数据格式与已有会话保持兼容。
 
@@ -57,7 +57,7 @@
 - **日历实测**（模拟器 Android 35 x86_64）：本地日历写入 4 条日程后，在鹿溪会话中查询并删除 3 条，`calendar_delete` 成功返回快照，系统 CalendarProvider 中只保留 1 条；随后按 `snapshot_id` 恢复 1 条，重新插入为新 ID，二次查询显示 2 条。对只读日历执行删除返回 `READ_ONLY_CALENDAR`，Provider 中事件数量与 `deleted` 均未变化。工具行显示「日历 · 删除日程」「日历 · 恢复日程」。
 - **译文实测**：带 HTML 卡片的消息（价格行 `USD 12.50`、`IN STOCK` 角标、分隔线与图片占位）翻译后保持同样版式与强调色，正文与角标正常译为「有库存」；另验证结构不通过时进入降级面板并显示原因。设备复测中发现并修复 Android ICU 不接受未转义 `}}` 的 `PatternSyntaxException`，以及 `12.50 IN STOCK` 被误判为英寸导致正常译文降级的问题。模拟器长时间运行后在切换角色/加载脚本背景时仍会遇到 `libhwui` RenderThread 原生崩溃（2.2.0 同样存在），真机 GPU 路径标 `NOT_RUN`。
 - **UI 脚本管理**：模拟器系统分组显示「UI Scripts」开关；启用后模型成功调用 `ui_script_manage` 把绑定脚本描述改为 `UI Tool Check 2.3.0`，设置中修订号变为 2，并生成 `history/1.json` 快照。模型第二次请求回滚时被 RP 分析校验中止（工具调用写进分析轮），回滚设备路径标 `NOT_RUN`；差异字段、资源名校验、分页夹取与资源字节恢复由单测覆盖，权限边界与回滚由静态审查覆盖。
-- **启动更新**：用 `versionCode 203 / 2.2.0` 的临时构建对真实 v2.3.0 Release 实测：弹窗显示版本 2.3.0、104.7 MiB、发布时间、Releases 正文与来源 `gh-proxy.com`；「Ignore this version」后重启不再提示；「Update now」打开下载页显示进度/速度、Pause/Continue，暂停并强杀进程后重新进入从 319 KiB 续传到 503 KiB，取消后 `.part` 文件被清理。完整 104 MiB 下载与哈希失败安装因镜像速度约 11 KiB/s 标 `NOT_RUN`。
+- **启动更新**：用 `versionCode 203 / 2.2.0` 的临时构建对真实 v2.3.0 Release 实测：弹窗显示版本 2.3.0、103.7 MiB、发布时间、Releases 正文与来源 `gh-proxy.com`；「Ignore this version」后重启不再提示；「Update now」打开下载页显示进度/速度、Pause/Continue，暂停并强杀进程后重新进入从 319 KiB 续传到 503 KiB，取消后 `.part` 文件被清理。完整 104 MiB 下载与哈希失败安装因镜像速度约 11 KiB/s 标 `NOT_RUN`。
 - **PhotoCraft**：GitHub API 核对 0.24.5 两个 Linux 资产的大小与 SHA-256；用 Windows 0.24.3 CLI 实跑 `--help`、`info`、`convert multi.psd → multi.png`、`batch actions.json`，输出可被 `info` 回读；模拟器 Craft 卡片显示 PhotoCraft「Not installed · 198.5 MB」。模拟器 Rootfs 为 arm64，无法直接运行 x86_64 后端，安装后 PSD 预览标 `NOT_RUN`。
 
 ## 说明与链接
