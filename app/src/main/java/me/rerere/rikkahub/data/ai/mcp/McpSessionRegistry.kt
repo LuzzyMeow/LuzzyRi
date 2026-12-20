@@ -6,6 +6,7 @@ import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.util.StringValues
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.SseClientTransport
+import io.modelcontextprotocol.kotlin.sdk.client.StdioClientTransport
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.shared.AbstractTransport
 import io.modelcontextprotocol.kotlin.sdk.shared.RequestOptions
@@ -34,10 +35,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.io.asSink
+import kotlinx.io.asSource
+import kotlinx.io.buffered
 import kotlinx.serialization.json.JsonObject
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
@@ -118,6 +124,8 @@ internal class McpSessionRegistry(
     private val statusStore: McpStatusStore,
 ) {
     private val sessions = ConcurrentHashMap<Uuid, McpSession>()
+    private val clientTransports = ConcurrentHashMap<Client, AbstractTransport>()
+    private val stdioProcesses = ConcurrentHashMap<AbstractTransport, Process>()
 
     fun getClient(configId: Uuid): Client? = sessions[configId]?.client
 
@@ -242,13 +250,17 @@ internal class McpSessionRegistry(
     suspend fun testConnection(input: McpServerConfig): McpConnectionTestResult = withContext(Dispatchers.IO) {
         val started = System.nanoTime()
         var sdkClient: Client? = null
+        var transport: AbstractTransport? = null
         val connectTimeout = (input.commonOptions.connectTimeoutSeconds ?: 20).coerceIn(1, 3600)
         val timeoutSeconds = (connectTimeout + 30).coerceAtMost(3900).toLong()
         try {
             val toolNames = withTimeout(timeoutSeconds.seconds) {
                 val client = createSdkClient(input)
                 sdkClient = client
-                client.connect(createTransport(input))
+                val createdTransport = createTransport(input)
+                transport = createdTransport
+                clientTransports[client] = createdTransport
+                client.connect(createdTransport)
                 client.listTools().tools.map { it.name }
             }
             McpConnectionTestResult(
@@ -272,7 +284,7 @@ internal class McpSessionRegistry(
             )
         } finally {
             if (sdkClient != null) {
-                runCatching { sdkClient?.close() }
+                runCatching { closeClient(sdkClient!!, input) }
                     .onFailure {
                         val safeMessage = McpSecretPolicy.redactConfigSecrets(
                             input,
@@ -281,6 +293,8 @@ internal class McpSessionRegistry(
                         )
                         Log.w(TAG, "Failed to close MCP test client for ${input.commonOptions.name}: $safeMessage")
                     }
+            } else {
+                destroyStdioProcess(transport)
             }
         }
     }
@@ -318,32 +332,37 @@ internal class McpSessionRegistry(
             session.connectedConfig = null
             oldClient?.let { closeClient(it, config) }
 
-            val sdkClient = createSdkClient(config)
-            val transport = createTransport(config)
-            installTransportCallbacks(config, sdkClient, transport)
-
+            var sdkClient: Client? = null
+            var transport: AbstractTransport? = null
             try {
-                sdkClient.connect(transport)
-                val syncedConfig = syncTools(session, sdkClient, config)
+                val createdClient = createSdkClient(config)
+                sdkClient = createdClient
+                val createdTransport = createTransport(config)
+                transport = createdTransport
+                clientTransports[createdClient] = createdTransport
+                installTransportCallbacks(config, createdClient, createdTransport)
+
+                createdClient.connect(createdTransport)
+                val syncedConfig = syncTools(session, createdClient, config)
                 if (sessions[config.id] !== session ||
                     !hasSameConnectionParameters(config, syncedConfig)
                 ) {
-                    closeClient(sdkClient, config)
+                    closeClient(createdClient, config)
                     return@withLock ConnectResult.Stale
                 }
 
                 session.config = syncedConfig
                 session.connectedConfig = syncedConfig
-                session.client = sdkClient
+                session.client = createdClient
                 session.reconnectAttempt = 0
                 statusStore.update(config.id, McpStatus.Connected)
                 Log.i(TAG, "Connected MCP server ${config.id} (${config.commonOptions.name})")
                 ConnectResult.Success
             } catch (e: CancellationException) {
-                closeClient(sdkClient, config)
+                cleanupFailedConnection(sdkClient, transport, config)
                 throw e
-            } catch (e: Exception) {
-                closeClient(sdkClient, config)
+            } catch (e: Throwable) {
+                cleanupFailedConnection(sdkClient, transport, config)
                 val safeMessage = McpSecretPolicy.redactConfigSecrets(
                     config,
                     e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
@@ -363,6 +382,18 @@ internal class McpSessionRegistry(
                     ConnectResult.Failed
                 }
             }
+        }
+    }
+
+    private suspend fun cleanupFailedConnection(
+        client: Client?,
+        transport: AbstractTransport?,
+        config: McpServerConfig,
+    ) {
+        if (client != null) {
+            closeClient(client, config)
+        } else {
+            destroyStdioProcess(transport)
         }
     }
 
@@ -530,6 +561,7 @@ internal class McpSessionRegistry(
     }
 
     private suspend fun closeClient(client: Client, config: McpServerConfig) {
+        val transport = clientTransports.remove(client)
         runCatching { client.close() }
             .onFailure {
                 val safeMessage = McpSecretPolicy.redactConfigSecrets(
@@ -538,6 +570,7 @@ internal class McpSessionRegistry(
                 )
                 Log.w(TAG, "Failed to close MCP client ${config.commonOptions.name}: $safeMessage")
             }
+        destroyStdioProcess(transport)
     }
 
     private fun createSdkClient(config: McpServerConfig): Client = Client(
@@ -558,6 +591,48 @@ internal class McpSessionRegistry(
             client = httpClientFor(safeConfig),
             requestBuilder = { appendResolvedHeaders(safeConfig) },
         )
+
+        is McpServerConfig.StdioTransportServer -> createStdioTransport(safeConfig)
+    }
+
+    private fun createStdioTransport(config: McpServerConfig.StdioTransportServer): AbstractTransport {
+        val command = config.command.trim()
+        require(command.isNotEmpty()) {
+            "stdio MCP server ${config.commonOptions.name.ifBlank { config.id.toString() }} has no command"
+        }
+        val builder = ProcessBuilder(listOf(command) + config.args)
+        config.cwd.trim().takeIf { it.isNotEmpty() }?.let { builder.directory(File(it)) }
+        config.env.forEach { (name, value) ->
+            if (name.isNotBlank()) builder.environment()[name] = value
+        }
+        builder.redirectErrorStream(false)
+        var process: Process? = null
+        return try {
+            val started = builder.start()
+            process = started
+            val transport = StdioClientTransport(
+                started.inputStream.asSource().buffered(),
+                started.outputStream.asSink().buffered(),
+                started.errorStream.asSource().buffered(),
+            )
+            stdioProcesses[transport] = started
+            transport
+        } catch (error: Throwable) {
+            process?.let { destroyProcess(it) }
+            throw error
+        }
+    }
+
+    private fun destroyStdioProcess(transport: AbstractTransport?) {
+        val process = transport?.let { stdioProcesses.remove(it) } ?: return
+        destroyProcess(process)
+    }
+
+    private fun destroyProcess(process: Process) {
+        runCatching { process.destroy() }
+        runCatching {
+            if (!process.waitFor(500, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+        }
     }
 
     private fun HttpRequestBuilder.appendResolvedHeaders(config: McpServerConfig) {
@@ -590,6 +665,10 @@ internal data class McpConnectionKey(
     val clientName: String,
     val headers: List<Pair<String, String>>,
     val policy: McpPolicyKey,
+    val command: String = "",
+    val args: List<String> = emptyList(),
+    val env: List<Pair<String, String>> = emptyList(),
+    val cwd: String = "",
 )
 
 internal data class McpPolicyKey(
@@ -607,6 +686,7 @@ internal fun McpServerConfig.connectionKey(): McpConnectionKey = McpConnectionKe
     transportType = when (this) {
         is McpServerConfig.SseTransportServer -> "sse"
         is McpServerConfig.StreamableHTTPServer -> "streamable_http"
+        is McpServerConfig.StdioTransportServer -> "stdio"
     },
     serverUrl = serverUrl,
     clientName = commonOptions.name,
@@ -621,6 +701,12 @@ internal fun McpServerConfig.connectionKey(): McpConnectionKey = McpConnectionKe
         reconnectMaxDelayMs = commonOptions.reconnectMaxDelayMs,
         followRedirects = commonOptions.followRedirects,
     ),
+    command = (this as? McpServerConfig.StdioTransportServer)?.command.orEmpty(),
+    args = (this as? McpServerConfig.StdioTransportServer)?.args.orEmpty(),
+    env = (this as? McpServerConfig.StdioTransportServer)?.env
+        ?.sortedWith(compareBy({ it.first }, { it.second }))
+        .orEmpty(),
+    cwd = (this as? McpServerConfig.StdioTransportServer)?.cwd.orEmpty(),
 )
 
 private fun hasSameConnectionParameters(

@@ -58,6 +58,76 @@ object NoteMarkdownParser {
             .sorted()
     }
 
+    /**
+     * 翻转正文中第 [taskOrdinal] 个任务列表项的勾选状态（从 0 开始）。
+     * 只处理代码围栏外的任务框，保持其它字符和换行不变；找不到时返回 null。
+     */
+    fun toggleTaskCheckbox(markdown: String, taskOrdinal: Int): String? {
+        if (taskOrdinal < 0) return null
+        val taskRegex = Regex("""^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\].*)$""")
+        val lines = markdown.split('\n')
+        var fenceChar: Char? = null
+        var fenceLength = 0
+        var seen = 0
+        var changed = false
+        val output = lines.map { rawLine ->
+            val line = rawLine.trimEnd('\r')
+            val carriage = if (rawLine.endsWith('\r')) "\r" else ""
+            val fence = leadingFenceRun(line)
+            if (fenceChar == null) {
+                if (fence != null) {
+                    fenceChar = fence.first
+                    fenceLength = fence.second
+                    return@map rawLine
+                }
+            } else {
+                if (isClosingFence(line, fenceChar, fenceLength)) {
+                    fenceChar = null
+                    fenceLength = 0
+                }
+                return@map rawLine
+            }
+            val match = taskRegex.matchEntire(line)
+            if (match == null) {
+                rawLine
+            } else if (seen++ == taskOrdinal) {
+                changed = true
+                val next = if (match.groupValues[2] == " ") "x" else " "
+                "${match.groupValues[1]}$next${match.groupValues[3]}$carriage"
+            } else {
+                rawLine
+            }
+        }
+        return if (changed) output.joinToString("\n") else null
+    }
+
+    /** 统计代码围栏外任务列表项的数量。 */
+    fun countTaskCheckboxes(markdown: String): Int {
+        val taskRegex = Regex("""^\s*(?:[-*+]|\d+\.)\s+\[[ xX]\]""")
+        var fenceChar: Char? = null
+        var fenceLength = 0
+        var count = 0
+        markdown.lineSequence().forEach { rawLine ->
+            val line = rawLine.trimEnd('\r')
+            val fence = leadingFenceRun(line)
+            if (fenceChar == null) {
+                if (fence != null) {
+                    fenceChar = fence.first
+                    fenceLength = fence.second
+                    return@forEach
+                }
+            } else {
+                if (isClosingFence(line, fenceChar, fenceLength)) {
+                    fenceChar = null
+                    fenceLength = 0
+                }
+                return@forEach
+            }
+            if (taskRegex.containsMatchIn(line)) count += 1
+        }
+        return count
+    }
+
     fun extractTags(markdown: String, explicitTags: Collection<String>): List<String> {
         val result = LinkedHashSet<String>()
         explicitTags.forEach { raw -> normalizeTag(raw)?.let(result::add) }

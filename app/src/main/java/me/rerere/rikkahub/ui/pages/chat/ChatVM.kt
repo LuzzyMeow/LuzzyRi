@@ -35,6 +35,7 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.ChatDraft
 import me.rerere.rikkahub.data.files.ChatDraftAttachment
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
 import me.rerere.rikkahub.data.files.appendDraftText
 import me.rerere.rikkahub.data.files.chatDraftStore
 import me.rerere.rikkahub.data.files.clearChatDraftContent
@@ -393,7 +394,13 @@ class ChatVM(
         val newAvatar = newSettings.displaySetting.userAvatar
 
         if (oldAvatar is Avatar.Image && oldAvatar != newAvatar) {
-            filesManager.deleteChatFiles(listOf(oldAvatar.url.toUri()))
+            if (filesManager.isProtectedMediaUrl(oldAvatar.url)) {
+                if (oldAvatar.url !in protectedMediaReferencedBySettings(newSettings)) {
+                    filesManager.deleteProtectedMedia(oldAvatar.url)
+                }
+            } else {
+                filesManager.deleteChatFiles(listOf(oldAvatar.url.toUri()))
+            }
         }
     }
 

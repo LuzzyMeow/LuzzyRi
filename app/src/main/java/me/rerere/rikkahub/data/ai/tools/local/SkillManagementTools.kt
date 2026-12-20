@@ -6,11 +6,15 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.Tool
@@ -22,15 +26,22 @@ import me.rerere.rikkahub.data.skills.SkillArchiveRecord
 import me.rerere.rikkahub.data.skills.SkillDocumentEditor
 import me.rerere.rikkahub.data.skills.SkillDocumentValidation
 import me.rerere.rikkahub.data.skills.SkillDocumentValidator
+import me.rerere.rikkahub.data.skills.SkillFileChange
+import me.rerere.rikkahub.data.skills.SkillFileChunk
+import me.rerere.rikkahub.data.skills.SkillFileEntry
 import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillPackageFiles
+import me.rerere.rikkahub.data.skills.SkillOrigins
 import me.rerere.rikkahub.data.skills.SkillPackageSaveResult
 import me.rerere.rikkahub.data.skills.SkillRevisionRecord
 import me.rerere.rikkahub.data.skills.SkillValidationIssue
 import me.rerere.rikkahub.data.skills.SkillValidationSeverity
 import me.rerere.rikkahub.data.skills.SkillValidator
+import me.rerere.rikkahub.data.skills.InlineSkillPackageLimits
+import me.rerere.rikkahub.data.skills.SKILL_INLINE_PACKAGE_MAX_FILES
+import me.rerere.rikkahub.data.skills.SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES
 import me.rerere.rikkahub.data.skills.sha256Hex
 
 private const val SKILL_PACKAGE_FORMAT = "luzzyri-skill-package-v1"
@@ -67,6 +78,81 @@ internal interface SkillToolBackend {
     fun discardArchive(archiveId: String): Boolean = false
     fun listArchives(): List<SkillArchiveRecord>
     fun readArchiveFiles(archiveId: String): Map<String, ByteArray>?
+
+    fun listFiles(skill: SkillMetadata): List<SkillFileEntry> =
+        readFiles(skill).map { (path, bytes) ->
+            SkillFileEntry(
+                relativePath = path,
+                size = bytes.size.toLong(),
+                isText = SkillPackageFiles.isTextPath(path),
+            )
+        }
+
+    fun readText(skill: SkillMetadata, relativePath: String, maxBytes: Int = 2 * 1024 * 1024): String? {
+        val path = runCatching { SkillPackageFiles.normalizePath(relativePath) }.getOrNull() ?: return null
+        if (!SkillPackageFiles.isTextPath(path)) return null
+        val bytes = readFiles(skill)[path] ?: return null
+        if (bytes.size > maxBytes) return null
+        return SkillPackageFiles.decodeUtf8Strict(bytes)
+    }
+
+    fun readFileChunk(
+        skill: SkillMetadata,
+        relativePath: String,
+        offset: Long,
+        maxBytes: Int,
+    ): SkillFileChunk? {
+        val path = runCatching { SkillPackageFiles.normalizePath(relativePath) }.getOrNull() ?: return null
+        val bytes = readFiles(skill)[path] ?: return null
+        val safeOffset = offset.coerceAtLeast(0).coerceAtMost(bytes.size.toLong())
+        val count = (bytes.size - safeOffset).coerceAtMost(maxBytes.coerceAtLeast(0).toLong()).toInt()
+        return SkillFileChunk(
+            relativePath = path,
+            size = bytes.size.toLong(),
+            offset = safeOffset,
+            bytes = bytes.copyOfRange(safeOffset.toInt(), safeOffset.toInt() + count),
+            truncated = safeOffset + count < bytes.size,
+        )
+    }
+
+    fun applyFileChanges(
+        skill: SkillMetadata,
+        changes: List<SkillFileChange>,
+        expectedRevision: String?,
+        reason: String,
+    ): SkillPackageSaveResult? {
+        val files = readFiles(skill).toMutableMap()
+        changes.forEach { change ->
+            if (change.delete) files.remove(change.path) else change.bytes?.let { files[change.path] = it }
+        }
+        return savePackage(
+            targetName = skill.name,
+            files = SkillPackageFiles.normalizeAndValidate(files),
+            replacing = skill,
+            reason = reason,
+            recordHistory = true,
+        )
+    }
+
+    fun copyPackage(
+        source: SkillMetadata,
+        targetName: String,
+        targetContent: String,
+        reason: String,
+        origin: String = SkillOrigins.USER,
+        sourceLabel: String? = null,
+    ): SkillPackageSaveResult? {
+        val files = readFiles(source).toMutableMap().apply {
+            put("SKILL.md", targetContent.toByteArray(Charsets.UTF_8))
+        }
+        return savePackage(
+            targetName = targetName,
+            files = SkillPackageFiles.normalizeAndValidate(files),
+            replacing = null,
+            reason = reason,
+            recordHistory = false,
+        )
+    }
 }
 
 internal class ManagerSkillToolBackend(
@@ -136,6 +222,42 @@ internal class ManagerSkillToolBackend(
 
     override fun readArchiveFiles(archiveId: String): Map<String, ByteArray>? =
         manager.readSkillArchiveFiles(archiveId)
+
+    override fun listFiles(skill: SkillMetadata): List<SkillFileEntry> = manager.listSkillFiles(skill)
+
+    override fun readText(skill: SkillMetadata, relativePath: String, maxBytes: Int): String? =
+        manager.readSkillText(skill, relativePath, maxBytes)
+
+    override fun readFileChunk(
+        skill: SkillMetadata,
+        relativePath: String,
+        offset: Long,
+        maxBytes: Int,
+    ): SkillFileChunk? = manager.readSkillFileChunk(skill, relativePath, offset, maxBytes)
+
+    override fun applyFileChanges(
+        skill: SkillMetadata,
+        changes: List<SkillFileChange>,
+        expectedRevision: String?,
+        reason: String,
+    ): SkillPackageSaveResult? = manager.applySkillFileChanges(skill, changes, expectedRevision, reason)
+
+    override fun copyPackage(
+        source: SkillMetadata,
+        targetName: String,
+        targetContent: String,
+        reason: String,
+        origin: String,
+        sourceLabel: String?,
+    ): SkillPackageSaveResult? = manager.copySkillPackageWithContent(
+        sourceName = source.name,
+        targetName = targetName,
+        targetContent = targetContent,
+        sourceLabel = sourceLabel,
+        origin = origin,
+        source = sourceLabel,
+        reason = reason,
+    )
 }
 
 internal fun skillTools(
@@ -169,7 +291,7 @@ internal fun skillTools(
     jsonTool(
         name = "skill_get",
         description = "读取当前角色已绑定 Skill 的完整清单详情：元数据、SKILL.md 全文、frontmatter、" +
-            "正文、校验结果、附属文件列表和版本历史数量。",
+            "正文、校验结果、附属文件列表和版本历史数量。只读取 SKILL.md 与文件元信息，不把全部附件载入内存。",
         properties = mapOf(
             "name" to strField("Skill 名称"),
             "include_content" to boolField("是否返回完整 SKILL.md，默认 true"),
@@ -178,8 +300,7 @@ internal fun skillTools(
         required = listOf("name"),
     ) { args ->
         val context = requireBoundSkillContext(scope, args, backend)
-        val files = backend.readFiles(context.skill)
-        val content = files["SKILL.md"]?.toString(Charsets.UTF_8)
+        val content = backend.readText(context.skill, "SKILL.md")
             ?: toolFailure("not_found", "Skill 缺少 SKILL.md")
         val validation = SkillDocumentValidator.inspect(content)
         val includeContent = args.boolFieldValue("include_content") ?: true
@@ -190,7 +311,7 @@ internal fun skillTools(
                 enabled = true,
                 content = if (includeContent) content else null,
                 validation = validation,
-                files = if (includeFiles) files else null,
+                includeFileList = includeFiles,
                 contentLength = content.length,
                 references = otherSkillReferences(context.settings, context.owner.id, context.skill.name),
             ),
@@ -199,12 +320,22 @@ internal fun skillTools(
     jsonTool(
         name = "skill_create",
         description = "新建用户 Skill 并默认绑定到当前角色。可直接给完整 SKILL.md，或给 description/body " +
-            "由工具组合 frontmatter。保存前校验 frontmatter 与字段格式；dry_run=true 只返回预览。",
+            "与 license/compatibility/category/tags/metadata 由工具组合 frontmatter；可同时附带 files 附属文件。" +
+            "保存前校验 frontmatter、metadata 类型/深度/大小与路径；dry_run=true 只返回预览。",
         properties = mapOf(
             "name" to strField("Skill 名称（将写入 frontmatter name 与目录名）"),
             "description" to strField("Skill 描述；不传 content 时必填"),
             "body" to strField("Markdown 正文；不传 content 时可选"),
-            "content" to strField("完整 SKILL.md 内容；提供后不再组合 description/body"),
+            "license" to strField("可选 license 字段"),
+            "compatibility" to strField("可选 compatibility 字段"),
+            "category" to strField("可选 category 字段"),
+            "tags" to arrayField("可选标签字符串数组", strField("标签")),
+            "metadata" to objectField("可选任意嵌套 metadata 对象；version 会作为 version 回退"),
+            "files" to arrayField(
+                "可选附属文件数组：{path, content, encoding?: utf8|base64}；路径必须为相对路径",
+                objectField("附属文件"),
+            ),
+            "content" to strField("完整 SKILL.md 内容；提供后不再组合其他 frontmatter 字段"),
             "enabled" to boolField("是否同时绑定到当前角色，默认 true"),
             "dry_run" to boolField("仅校验并预览，默认 false"),
         ),
@@ -215,7 +346,8 @@ internal fun skillTools(
     jsonTool(
         name = "skill_update",
         description = "对当前角色已绑定的用户 Skill 做字段级补丁：name（new_name）、description、body、" +
-            "完整 content、enabled。未传字段不变；content 与 description/body/new_name 互斥。" +
+            "license/compatibility/category/tags、metadata 深度合并（null 删除键）、replace_metadata 整块替换、" +
+            "完整 content、enabled。未传字段与未知顶层字段原样保留；content 与字段补丁互斥。" +
             "每次内容变更前归档版本；expected_revision 与当前修订不一致时返回 code=conflict。" +
             "dry_run=true 返回统一 diff 与校验结果。内置 Skill 只读。",
         properties = mapOf(
@@ -223,7 +355,13 @@ internal fun skillTools(
             "new_name" to strField("新的 Skill 名称（修改 frontmatter name 并同步绑定引用）"),
             "description" to strField("新的 description"),
             "body" to strField("新的 Markdown 正文，保留 frontmatter"),
-            "content" to strField("新的完整 SKILL.md（与 description/body/new_name 互斥）"),
+            "license" to strField("新的 license；空字符串表示删除"),
+            "compatibility" to strField("新的 compatibility；空字符串表示删除"),
+            "category" to strField("新的 category；空字符串表示删除"),
+            "tags" to arrayField("新的标签列表；空数组表示删除", strField("标签")),
+            "metadata" to objectField("metadata 深度合并补丁；键值为 null 时删除该键"),
+            "replace_metadata" to objectField("整块替换 metadata（不能与 metadata 同时使用）"),
+            "content" to strField("新的完整 SKILL.md（与字段补丁互斥）"),
             "enabled" to boolField("false 会解除当前角色绑定但保留文件；文件与绑定语义见返回说明"),
             "expected_revision" to strField("可选的当前修订哈希；与磁盘当前 revision 不一致时拒绝并返回 code=conflict"),
             "dry_run" to boolField("仅返回 diff 和校验预览，默认 false"),
@@ -282,9 +420,8 @@ internal fun skillTools(
     },
     jsonTool(
         name = "skill_set_enabled",
-        description = "兼容接口。当前版本的 Skill 没有独立的停用字段：绑定即启用。" +
-            "enabled=false 等同于解绑并保留文件；enabled=true 对已绑定 Skill 是幂等确认。" +
-            "未绑定 Skill 不在本工具权限范围内。",
+        description = "绑定即启用：enabled=true 可将任意已安装（含当前未绑定）Skill 绑定到当前角色，" +
+            "enabled=false 等同于解绑并保留文件。重复操作幂等，支持 dry_run 预览。",
         properties = mapOf(
             "name" to strField("Skill 名称"),
             "enabled" to boolField("true 保持绑定；false 解绑"),
@@ -292,76 +429,98 @@ internal fun skillTools(
         ),
         required = listOf("name", "enabled"),
     ) { args ->
-        val context = requireBoundSkillContext(scope, args, backend)
+        val name = args.requireSkillName("name")
+        val skill = backend.findSkill(name)
+            ?: toolFailure("not_found", "未找到 Skill", "name" to name)
         val enabled = args.boolFieldValue("enabled")
             ?: toolFailure("invalid_argument", "enabled 必填", "field" to "enabled")
         val dryRun = args.boolFieldValue("dry_run") ?: false
-        if (enabled) {
-            obj(
-                "dry_run" to dryRun,
-                "before_enabled" to true,
-                "enabled" to true,
-                "bound" to true,
-                "changed" to false,
-                "files_kept" to true,
-                "note" to "该 Skill 已绑定并启用；当前模型没有独立于绑定的停用字段。",
-            )
-        } else {
-            val affected = mutableListOf<JsonObject>()
-            if (!dryRun) {
-                scope.update { settings, owner ->
-                    requireSkillBound(owner, context.skill.name)
-                    affected += otherSkillReferences(settings, owner.id, context.skill.name)
-                    settings.copy(
-                        assistants = settings.assistants.map {
-                            if (it.id == owner.id) it.copy(enabledSkills = it.enabledSkills - context.skill.name) else it
-                        },
-                    )
-                }
-            } else {
-                affected += otherSkillReferences(scope.readSettings(), scope.ownerId, context.skill.name)
+        val settings = scope.readSettings()
+        val owner = scope.owner(settings)
+        val beforeBound = name in owner.enabledSkills
+        val willChange = beforeBound != enabled
+        if (!dryRun && willChange) {
+            scope.update { current, currentOwner ->
+                current.copy(
+                    assistants = current.assistants.map {
+                        if (it.id == currentOwner.id) {
+                            it.copy(
+                                enabledSkills = if (enabled) {
+                                    it.enabledSkills + name
+                                } else {
+                                    it.enabledSkills - name
+                                },
+                            )
+                        } else {
+                            it
+                        }
+                    },
+                )
             }
-            obj(
-                "dry_run" to dryRun,
-                "before_enabled" to true,
-                "enabled" to false,
-                "bound" to false,
-                "changed" to !dryRun,
-                "files_kept" to true,
-                "still_bound_to" to affected,
-                "note" to "停用采用“解绑但保留文件”语义；重新启用需由用户在角色 Skill 列表勾选。",
-            )
         }
+        val finalSettings = if (dryRun) settings else scope.readSettings()
+        val finalOwner = scope.owner(finalSettings)
+        val finalBound = name in finalOwner.enabledSkills
+        val displayedBound = if (dryRun) enabled else finalBound
+        val affected = if (!enabled || dryRun) {
+            otherSkillReferences(finalSettings, finalOwner.id, name)
+        } else {
+            emptyList()
+        }
+        obj(
+            "dry_run" to dryRun,
+            "name" to name,
+            "before_enabled" to beforeBound,
+            "before_bound" to beforeBound,
+            "enabled" to displayedBound,
+            "bound" to displayedBound,
+            "changed" to (willChange && !dryRun),
+            "would_change" to willChange,
+            "files_kept" to true,
+            "still_bound_to" to affected,
+            "skill" to skill.inventoryJson(bound = displayedBound, backend = backend, references = affected),
+            "note" to "绑定即启用；停用只解绑并保留文件。",
+        )
     },
     jsonTool(
         name = "skill_unbind",
-        description = "仅解除当前角色与 Skill 的绑定，不删除磁盘文件，也不影响其他角色绑定。",
+        description = "仅解除当前角色与已安装 Skill 的绑定，不删除磁盘文件，也不影响其他角色绑定；" +
+            "未绑定时幂等返回 changed=false，支持 dry_run。",
         properties = mapOf(
             "name" to strField("Skill 名称"),
             "dry_run" to boolField("仅预览，默认 false"),
         ),
         required = listOf("name"),
     ) { args ->
-        val context = requireBoundSkillContext(scope, args, backend)
+        val name = args.requireSkillName("name")
+        val skill = backend.findSkill(name)
+            ?: toolFailure("not_found", "未找到 Skill", "name" to name)
         val dryRun = args.boolFieldValue("dry_run") ?: false
-        val stillBound = otherSkillReferences(scope.readSettings(), scope.ownerId, context.skill.name)
-        if (!dryRun) {
-            scope.update { settings, owner ->
-                requireSkillBound(owner, context.skill.name)
-                settings.copy(
-                    assistants = settings.assistants.map {
-                        if (it.id == owner.id) it.copy(enabledSkills = it.enabledSkills - context.skill.name) else it
+        val settings = scope.readSettings()
+        val owner = scope.owner(settings)
+        val wasBound = name in owner.enabledSkills
+        if (!dryRun && wasBound) {
+            scope.update { current, currentOwner ->
+                current.copy(
+                    assistants = current.assistants.map {
+                        if (it.id == currentOwner.id) it.copy(enabledSkills = it.enabledSkills - name) else it
                     },
                 )
             }
         }
+        val finalSettings = if (dryRun) settings else scope.readSettings()
+        val finalOwner = scope.owner(finalSettings)
+        val stillBound = otherSkillReferences(finalSettings, finalOwner.id, name)
         obj(
             "dry_run" to dryRun,
-            "unbound" to !dryRun,
+            "unbound" to (wasBound && !dryRun),
+            "was_bound" to wasBound,
+            "would_unbind" to wasBound,
             "bound" to false,
+            "changed" to (wasBound && !dryRun),
             "files_kept" to true,
             "still_bound_to" to stillBound,
-            "skill" to context.skill.inventoryJson(bound = false, backend = backend, references = stillBound),
+            "skill" to skill.inventoryJson(bound = false, backend = backend, references = stillBound),
         )
     },
     jsonTool(
@@ -501,11 +660,18 @@ internal fun skillTools(
     jsonTool(
         name = "skill_copy",
         description = "复制当前角色已绑定的 Skill（包括内置只读 Skill 和全部附属文件）为新用户 Skill，" +
-            "可同时改写描述；副本会绑定到当前角色。dry_run=true 只预览。",
+            "可同时改写 description/license/compatibility/category/tags 与 metadata；副本会绑定到当前角色。" +
+            "大包通过流式目录复制保存，dry_run=true 只预览。",
         properties = mapOf(
             "source_name" to strField("源 Skill 名称（必须已绑定）"),
             "target_name" to strField("新 Skill 名称"),
             "description" to strField("可选的新描述"),
+            "license" to strField("可选的新 license；空字符串表示删除"),
+            "compatibility" to strField("可选的新 compatibility；空字符串表示删除"),
+            "category" to strField("可选的新 category；空字符串表示删除"),
+            "tags" to arrayField("可选的新标签列表；空数组表示删除", strField("标签")),
+            "metadata" to objectField("metadata 深度合并补丁；null 删除键"),
+            "replace_metadata" to objectField("整块替换 metadata"),
             "dry_run" to boolField("仅预览，默认 false"),
         ),
         required = listOf("source_name", "target_name"),
@@ -522,19 +688,28 @@ internal fun skillTools(
             val source = backend.findSkill(sourceName)
                 ?: toolFailure("not_found", "未找到源 Skill", "name" to sourceName)
             rejectExistingTarget(backend, targetName)
-            val sourceFiles = backend.readFiles(source)
-            val sourceContent = sourceFiles["SKILL.md"]?.toString(Charsets.UTF_8)
+            val sourceContent = backend.readText(source, "SKILL.md")
                 ?: toolFailure("not_found", "源 Skill 缺少 SKILL.md")
             val description = args.stringField("description")
+            val metadataPatch = args.jsonMapField("metadata")
+            val replaceMetadata = args.jsonMapField("replace_metadata")
+            if (metadataPatch != null && replaceMetadata != null) {
+                toolFailure("invalid_argument", "metadata 与 replace_metadata 不能同时使用")
+            }
             val targetContent = SkillDocumentEditor.patch(
                 content = sourceContent,
                 name = targetName,
                 description = description,
+                license = args.stringField("license"),
+                compatibility = args.stringField("compatibility"),
+                category = args.stringField("category"),
+                tags = args.stringListField("tags"),
+                metadataPatch = metadataPatch,
+                replaceMetadata = replaceMetadata,
             )
             val validation = SkillDocumentValidator.inspect(targetContent)
-            val targetFiles = sourceFiles.toMutableMap().apply {
-                put("SKILL.md", targetContent.toByteArray())
-            }
+            val sourceFilePaths = backend.listFiles(source).map { it.relativePath }
+            val targetFiles = (sourceFilePaths + "SKILL.md").distinct().sorted()
             val diff = SkillContentDiffCalculator.diff("", targetContent)
             val dryRun = args.boolFieldValue("dry_run") ?: false
             val baseResult = obj(
@@ -543,7 +718,7 @@ internal fun skillTools(
                 "target_name" to targetName,
                 "validation" to validation.toJson(),
                 "diff" to diff.toJson(),
-                "files" to targetFiles.keys.sorted(),
+                "files" to targetFiles,
             )
             if (dryRun) {
                 return@withSkillMutation if (validation.valid) {
@@ -553,12 +728,13 @@ internal fun skillTools(
                 }
             }
             requireValidSkill(validation)
-            val saved = backend.savePackage(
+            val saved = backend.copyPackage(
+                source = source,
                 targetName = targetName,
-                files = targetFiles,
-                replacing = null,
+                targetContent = targetContent,
                 reason = "copy:$sourceName",
-                recordHistory = false,
+                origin = SkillOrigins.USER,
+                sourceLabel = "copy:$sourceName",
             ) ?: toolFailure("operation_failed", "Skill 副本保存失败")
             try {
                 scope.update { current, currentOwner ->
@@ -584,7 +760,24 @@ internal fun skillTools(
                 baseResult +
                     ("saved" to JsonPrimitive(true)) +
                     ("bound" to JsonPrimitive(finalEnabled)) +
-                    ("changed_fields" to JsonArray(listOf("name", "description", "content", "files").map(::JsonPrimitive))) +
+                    (
+                        "changed_fields" to JsonArray(
+                            validation.let { after ->
+                                buildList {
+                                    add("name")
+                                    add("content")
+                                    add("files")
+                                    if (description != null) add("description")
+                                    if (args.stringField("license") != null) add("license")
+                                    if (args.stringField("compatibility") != null) add("compatibility")
+                                    if (args.stringField("category") != null) add("category")
+                                    if (args.stringListField("tags") != null) add("tags")
+                                    if (metadataPatch != null || replaceMetadata != null) add("metadata")
+                                    if (after.version != SkillDocumentValidator.inspect(sourceContent).version) add("version")
+                                }.map(::JsonPrimitive)
+                            }
+                        )
+                    ) +
                     ("before" to JsonNull) +
                     (
                         "after" to saved.skill.detailJson(
@@ -592,7 +785,7 @@ internal fun skillTools(
                             enabled = finalEnabled,
                             content = targetContent,
                             validation = validation,
-                            files = targetFiles,
+                            includeFileList = true,
                             references = references,
                         )
                     ) +
@@ -602,7 +795,7 @@ internal fun skillTools(
                             enabled = finalEnabled,
                             content = targetContent,
                             validation = validation,
-                            files = targetFiles,
+                            includeFileList = true,
                             references = references,
                         )
                     )
@@ -611,20 +804,47 @@ internal fun skillTools(
     },
     jsonTool(
         name = "skill_validate",
-        description = "校验一段 SKILL.md 内容，返回 frontmatter、必需字段、YAML 格式与名称规则的字段级错误及行号。",
-        properties = mapOf("content" to strField("完整 SKILL.md 内容")),
+        description = "校验一段 SKILL.md 内容，返回 frontmatter、必需字段、YAML 格式、metadata 限制与名称规则的字段级错误及行号。" +
+            "profile=luzzy-distill 时追加原生可复刻的蒸馏技能检查；Python 脚本不在此执行并标记 NOT_RUN。",
+        properties = mapOf(
+            "content" to strField("完整 SKILL.md 内容"),
+            "profile" to strField(
+                "校验配置，默认 default",
+                enumValues = listOf("default", "agent-skills", "luzzy-distill"),
+            ),
+        ),
         required = listOf("content"),
     ) { args ->
         val content = args.stringField("content")
             ?: toolFailure("invalid_argument", "content 必填", "field" to "content")
-        val validation = SkillDocumentValidator.inspect(content)
+        val profile = args.stringField("profile") ?: "default"
+        if (profile !in setOf("default", "agent-skills", "luzzy-distill")) {
+            toolFailure("invalid_argument", "不支持的 profile：$profile", "field" to "profile")
+        }
+        val baseValidation = SkillDocumentValidator.inspect(content)
+        val profileResult = validateSkillProfile(profile, content, baseValidation)
+        val allIssues = baseValidation.issues + profileResult.issues
+        val validation = baseValidation.copy(
+            valid = allIssues.none { it.severity == SkillValidationSeverity.ERROR },
+            issues = allIssues,
+        )
         obj(
             "valid" to validation.valid,
             "validation" to validation.toJson(),
+            "profile" to profile,
+            "profile_checks" to profileResult.checks,
             "name" to validation.name,
             "description" to validation.description,
             "version" to validation.version,
+            "license" to validation.license,
+            "compatibility" to validation.compatibility,
+            "category" to validation.category,
+            "tags" to validation.tags,
+            "metadata" to validation.metadata,
             "body_length" to validation.body.length,
+            "python_scripts_run" to false,
+            "python_scripts_status" to if (profile == "luzzy-distill") "NOT_RUN" else null,
+            "notes" to profileResult.notes,
         )
     },
     jsonTool(
@@ -770,7 +990,7 @@ internal fun skillTools(
     jsonTool(
         name = "skill_export",
         description = "导出当前角色可见 Skill 的完整包（SKILL.md + 附属文件，文本文件为 UTF-8，其余为 Base64），" +
-            "可直接交给 skill_import。",
+            "可直接交给 skill_import。超过内联包限额的大包返回 requires_file_api=true，改用 skill_file_list / skill_file_read 分页读取。",
         properties = mapOf(
             "name" to strField("Skill 名称"),
             "include_files" to boolField("是否包含 SKILL.md 之外的附属文件，默认 true"),
@@ -779,20 +999,55 @@ internal fun skillTools(
     ) { args ->
         val context = requireBoundSkillContext(scope, args, backend)
         val includeFiles = args.boolFieldValue("include_files") ?: true
-        val files = backend.readFiles(context.skill)
-        if ("SKILL.md" !in files) toolFailure("not_found", "Skill 缺少 SKILL.md")
-        obj(
-            "package" to context.skill.buildSkillPackageJson(files, includeFiles),
-        )
+        val entries = backend.listFiles(context.skill)
+        val totalBytes = entries.sumOf { it.size }
+        val inlineExceeded = includeFiles && (
+            entries.size > SKILL_INLINE_PACKAGE_MAX_FILES ||
+                totalBytes > SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES ||
+                entries.any { it.size > InlineSkillPackageLimits.maxFileBytes }
+            )
+        if (inlineExceeded) {
+            obj(
+                "name" to context.skill.name,
+                "exported" to false,
+                "requires_file_api" to true,
+                "file_count" to entries.size,
+                "total_bytes" to totalBytes,
+                "revision" to context.skill.revision,
+                "reason" to "Skill 包超过内联 JSON 包限额，直接内联会导致模型上下文超限",
+                "hint" to "请用 skill_file_list 分页列出文件，并用 skill_file_read 按路径/偏移读取；文件修改使用 skill_files_apply。",
+            )
+        } else {
+            val files = if (includeFiles) {
+                backend.readFiles(context.skill)
+            } else {
+                val skillMd = backend.readText(context.skill, "SKILL.md")
+                    ?: toolFailure("not_found", "Skill 缺少 SKILL.md")
+                mapOf("SKILL.md" to skillMd.toByteArray(Charsets.UTF_8))
+            }
+            if ("SKILL.md" !in files) toolFailure("not_found", "Skill 缺少 SKILL.md")
+            obj(
+                "name" to context.skill.name,
+                "exported" to true,
+                "requires_file_api" to false,
+                "package" to context.skill.buildSkillPackageJson(files, includeFiles),
+            )
+        }
     },
     jsonTool(
         name = "skill_import",
         description = "导入 skill_export 生成的 Skill 包（或等价 JSON 对象），校验全部相对路径、大小、" +
-            "frontmatter 与必需字段后原子写入用户 Skill 目录，并可绑定到当前角色。" +
+            "frontmatter（含 license/compatibility/tags/category/嵌套 metadata）与必需字段后原子写入用户 Skill 目录，并可绑定到当前角色。" +
             "bind=false 表示不新增绑定，不会自动解绑已有绑定，返回体始终报告实际绑定状态；重复附件路径会被拒绝。",
         properties = mapOf(
             "package" to objectField("skill_export 返回的 package 对象"),
             "target_name" to strField("可选，导入时重命名的目标 Skill 名称"),
+            "license" to strField("可选，导入时覆盖 license"),
+            "compatibility" to strField("可选，导入时覆盖 compatibility"),
+            "category" to strField("可选，导入时覆盖 category"),
+            "tags" to arrayField("可选，导入时覆盖 tags", strField("标签")),
+            "metadata" to objectField("可选，导入时深度合并 metadata；null 删除键"),
+            "replace_metadata" to objectField("可选，导入时整块替换 metadata"),
             "overwrite" to boolField("已存在同名用户 Skill 时是否覆盖，默认 false"),
             "bind" to boolField("导入后是否绑定到当前角色，默认 true"),
             "dry_run" to boolField("仅校验并预览，默认 false"),
@@ -1053,6 +1308,276 @@ internal fun skillTools(
             )
         }
     },
+    jsonTool(
+        name = "skill_file_list",
+        description = "分页列出当前角色已绑定 Skill 的附属文件元信息（不读取文件内容），支持按路径关键词检索。" +
+            "用于大型 Skill 包（数百/数千文件）浏览与导出定位。",
+        properties = mapOf(
+            "name" to strField("Skill 名称"),
+            "query" to strField("可选：按相对路径包含的关键词过滤"),
+            "offset" to intField("分页偏移，默认 0", minimum = 0),
+            "limit" to intField("每页数量 1-500，默认 100", minimum = 1, maximum = 500),
+        ),
+        required = listOf("name"),
+    ) { args ->
+        val context = requireBoundSkillContext(scope, args, backend)
+        val query = args.stringField("query").orEmpty().trim()
+        val offset = (args.intFieldValue("offset") ?: 0).coerceAtLeast(0)
+        val limit = (args.intFieldValue("limit") ?: 100).coerceIn(1, 500)
+        val all = backend.listFiles(context.skill).sortedBy { it.relativePath }
+        val filtered = if (query.isEmpty()) {
+            all
+        } else {
+            all.filter { it.relativePath.contains(query, ignoreCase = true) }
+        }
+        val page = filtered.drop(offset).take(limit)
+        obj(
+            "name" to context.skill.name,
+            "revision" to context.skill.revision,
+            "file_count" to all.size,
+            "total_bytes" to all.sumOf { it.size },
+            "matched_count" to filtered.size,
+            "offset" to offset,
+            "limit" to limit,
+            "has_more" to (offset + page.size < filtered.size),
+            "files" to page.map { entry ->
+                obj(
+                    "path" to entry.relativePath,
+                    "size" to entry.size,
+                    "is_text" to entry.isText,
+                )
+            },
+        )
+    },
+    jsonTool(
+        name = "skill_file_read",
+        description = "按路径读取当前角色已绑定 Skill 的单个文件，支持 offset/max_bytes 分片；" +
+            "文本按 UTF-8 返回，二进制按 Base64 返回。只读访问，不加载整个 Skill 包。",
+        properties = mapOf(
+            "name" to strField("Skill 名称"),
+            "path" to strField("Skill 内相对路径"),
+            "offset" to intField("起始字节偏移，默认 0", minimum = 0),
+            "max_bytes" to intField("本次最多读取字节数 1-262144，默认 65536", minimum = 1, maximum = 262144),
+        ),
+        required = listOf("name", "path"),
+    ) { args ->
+        val context = requireBoundSkillContext(scope, args, backend)
+        val rawPath = args.nonBlankStringField("path")
+            ?: toolFailure("invalid_argument", "path 必填", "field" to "path")
+        val path = runCatching { SkillPackageFiles.normalizePath(rawPath) }.getOrElse {
+            toolFailure("invalid_argument", it.message ?: "path 不合法", "field" to "path")
+        }
+        val offset = (args.intFieldValue("offset") ?: 0).coerceAtLeast(0).toLong()
+        val maxBytes = (args.intFieldValue("max_bytes") ?: 65_536).coerceIn(1, 262_144)
+        val chunk = backend.readFileChunk(context.skill, path, offset, maxBytes)
+            ?: toolFailure("not_found", "文件不存在：$path", "path" to path)
+        val strictText = if (SkillPackageFiles.isTextPath(path)) {
+            SkillPackageFiles.decodeUtf8Strict(chunk.bytes)
+        } else {
+            null
+        }
+        val isUtf8 = strictText != null || (SkillPackageFiles.isTextPath(path) && chunk.truncated)
+        val content = when {
+            strictText != null -> strictText
+            isUtf8 -> chunk.bytes.toString(Charsets.UTF_8)
+            else -> Base64.encode(chunk.bytes)
+        }
+        obj(
+            "name" to context.skill.name,
+            "revision" to context.skill.revision,
+            "path" to chunk.relativePath,
+            "size" to chunk.size,
+            "offset" to chunk.offset,
+            "next_offset" to (chunk.offset + chunk.bytes.size),
+            "returned_bytes" to chunk.bytes.size,
+            "truncated" to chunk.truncated,
+            "encoding" to if (isUtf8) "utf8" else "base64",
+            "content" to content,
+        )
+    },
+    jsonTool(
+        name = "skill_files_apply",
+        description = "对当前角色已绑定的用户 Skill 原子应用多项文件变更（写入/删除），支持 dry_run 预览、" +
+            "expected_revision 并发校验；修改前写入内容寻址历史快照，失败时自动回滚。" +
+            "SKILL.md 变更会做完整 frontmatter 校验；内置 Skill 只读。",
+        properties = mapOf(
+            "name" to strField("Skill 名称"),
+            "changes" to arrayField(
+                "变更数组：{path, content?, encoding?: utf8|base64, delete?: bool}",
+                objectField("文件变更"),
+            ),
+            "expected_revision" to strField("可选：当前 revision，不一致返回 code=conflict"),
+            "dry_run" to boolField("仅校验并预览，默认 false"),
+        ),
+        required = listOf("name", "changes"),
+    ) { args ->
+        withSkillMutation {
+            val context = requireBoundSkillContext(scope, args, backend)
+            if (context.skill.builtin) toolFailure("read_only", "内置 Skill 只读，不能修改文件")
+            val rawChanges = args["changes"] as? JsonArray
+                ?: toolFailure("invalid_argument", "changes 必须是数组", "field" to "changes")
+            if (rawChanges.isEmpty()) toolFailure("invalid_argument", "changes 不能为空", "field" to "changes")
+            val expectedRevision = parseSkillExpectedRevision(args)
+            if (expectedRevision != null && expectedRevision != context.skill.revision) {
+                toolFailure(
+                    "conflict",
+                    "Skill 已在读取后发生变化，请重新读取当前 revision 后再修改",
+                    "field" to "expected_revision",
+                    "expected_revision" to expectedRevision,
+                    "current_revision" to context.skill.revision,
+                )
+            }
+            val fileChanges = mutableListOf<SkillFileChange>()
+            val seen = mutableSetOf<String>()
+            rawChanges.forEachIndexed { index, element ->
+                val item = element as? JsonObject
+                    ?: toolFailure("invalid_argument", "changes[$index] 必须是对象", "field" to "changes[$index]")
+                val rawPath = item.nonBlankStringField("path")
+                    ?: toolFailure("invalid_argument", "changes[$index].path 必填", "field" to "changes[$index].path")
+                val path = runCatching { SkillPackageFiles.normalizePath(rawPath) }.getOrElse {
+                    toolFailure("invalid_argument", it.message ?: "changes[$index].path 不合法")
+                }
+                if (!seen.add(path)) {
+                    toolFailure("invalid_argument", "changes 存在重复路径：$path", "path" to path)
+                }
+                val delete = item.boolFieldValue("delete") ?: false
+                if (delete) {
+                    if (path == "SKILL.md") {
+                        toolFailure("invalid_argument", "changes 不能删除 SKILL.md", "path" to path)
+                    }
+                    fileChanges += SkillFileChange(path = path, bytes = null, delete = true)
+                } else {
+                    val encoded = item.stringField("content")
+                        ?: toolFailure("invalid_argument", "changes[$index].content 必填")
+                    val encoding = item.stringField("encoding")?.lowercase() ?: "utf8"
+                    val bytes = when (encoding) {
+                        "utf8", "text" -> encoded.toByteArray(Charsets.UTF_8)
+                        "base64" -> runCatching { Base64.decode(encoded) }.getOrElse {
+                            toolFailure("invalid_argument", "changes[$index].content 的 Base64 无效")
+                        }
+                        else -> toolFailure("invalid_argument", "不支持的 encoding：$encoding")
+                    }
+                    fileChanges += SkillFileChange(path = path, bytes = bytes, delete = false)
+                }
+            }
+
+            val entries = backend.listFiles(context.skill).associateBy { it.relativePath }
+            var nextCount = entries.size
+            var nextTotal = entries.values.sumOf { it.size }
+            fileChanges.forEach { change ->
+                val old = entries[change.path]
+                if (change.delete) {
+                    if (old != null) {
+                        nextCount--
+                        nextTotal -= old.size
+                    }
+                } else {
+                    val size = change.bytes!!.size.toLong()
+                    if (old == null) {
+                        nextCount++
+                        nextTotal += size
+                    } else {
+                        nextTotal += size - old.size
+                    }
+                }
+            }
+            if (nextCount <= 0 || "SKILL.md" !in entries && fileChanges.none { it.path == "SKILL.md" && !it.delete }) {
+                toolFailure("invalid_argument", "Skill 包必须保留 SKILL.md")
+            }
+            val beforeContent = backend.readText(context.skill, "SKILL.md").orEmpty()
+            var afterContent = beforeContent
+            var validation: SkillDocumentValidation? = null
+            fileChanges.firstOrNull { it.path == "SKILL.md" && !it.delete }?.let { change ->
+                val content = SkillPackageFiles.decodeUtf8Strict(change.bytes!!)
+                    ?: toolFailure("validation_failed", "SKILL.md 必须是有效 UTF-8 文本")
+                validation = SkillDocumentValidator.inspect(content)
+                if (!validation!!.valid || validation!!.name != context.skill.name) {
+                    toolFailure(
+                        "validation_failed",
+                        validation!!.issues.firstOrNull { it.severity == SkillValidationSeverity.ERROR }?.message
+                            ?: "SKILL.md 的 name 必须保持为 ${context.skill.name}",
+                        "validation" to validation!!.toJson(),
+                    )
+                }
+                afterContent = content
+            }
+            val dryRun = args.boolFieldValue("dry_run") ?: false
+            if (dryRun) {
+                return@withSkillMutation obj(
+                    "dry_run" to true,
+                    "applied" to false,
+                    "would_apply" to true,
+                    "valid" to true,
+                    "name" to context.skill.name,
+                    "current_revision" to context.skill.revision,
+                    "expected_revision" to expectedRevision,
+                    "file_count" to nextCount,
+                    "total_bytes" to nextTotal,
+                    "changed_files" to fileChanges.map { it.path }.sorted(),
+                    "changes" to fileChanges.map { change ->
+                        obj(
+                            "path" to change.path,
+                            "action" to when {
+                                change.delete -> "delete"
+                                change.path in entries -> "modify"
+                                else -> "add"
+                            },
+                            "size" to change.bytes?.size,
+                        )
+                    },
+                    "validation" to validation?.toJson(),
+                    "diff" to if (validation != null) {
+                        SkillContentDiffCalculator.diff(beforeContent, afterContent).toJson()
+                    } else {
+                        null
+                    },
+                )
+            }
+            val result = backend.applyFileChanges(
+                skill = context.skill,
+                changes = fileChanges,
+                expectedRevision = expectedRevision,
+                reason = "skill_files_apply",
+            ) ?: toolFailure("operation_failed", "Skill 文件变更保存失败")
+            val finalContent = backend.readText(result.skill, "SKILL.md").orEmpty()
+            val finalValidation = SkillDocumentValidator.inspect(finalContent)
+            val after = result.skill.detailJson(
+                backend = backend,
+                enabled = true,
+                content = finalContent,
+                validation = finalValidation,
+                includeFileList = true,
+                references = otherSkillReferences(
+                    scope.readSettings(),
+                    context.owner.id,
+                    context.skill.name,
+                ),
+            )
+            obj(
+                "dry_run" to false,
+                "applied" to true,
+                "would_apply" to false,
+                "name" to context.skill.name,
+                "current_revision" to context.skill.revision,
+                "expected_revision" to expectedRevision,
+                "saved_revision" to result.beforeRevision?.revision,
+                "new_revision" to result.skill.revision,
+                "changed_files" to result.changedFiles,
+                "validation" to finalValidation.toJson(),
+                "diff" to if (validation != null) {
+                    SkillContentDiffCalculator.diff(beforeContent, afterContent).toJson()
+                } else {
+                    null
+                },
+                "before" to context.skill.inventoryJson(
+                    bound = true,
+                    backend = backend,
+                ),
+                "after" to after,
+                "skill" to after,
+            )
+        }
+    },
 )
 
 private data class SkillContext(
@@ -1113,19 +1638,52 @@ private suspend fun createSkillLocked(
     val contentArg = args.stringField("content")
     val descriptionArg = args.stringField("description")
     val bodyArg = args.stringField("body")
+    val licenseArg = args.stringField("license")
+    val compatibilityArg = args.stringField("compatibility")
+    val categoryArg = args.stringField("category")
+    val tagsArg = args.stringListField("tags")
+    val metadataArg = args.jsonMapField("metadata")
     val content = if (contentArg != null) {
-        if (descriptionArg != null || bodyArg != null) {
-            toolFailure("invalid_argument", "content 不能与 description/body 同时使用")
+        if (
+            descriptionArg != null ||
+            bodyArg != null ||
+            licenseArg != null ||
+            compatibilityArg != null ||
+            categoryArg != null ||
+            tagsArg != null ||
+            metadataArg != null
+        ) {
+            toolFailure("invalid_argument", "content 不能与 description/body/元数据补丁同时使用")
         }
         contentArg
     } else {
         if (descriptionArg.isNullOrBlank()) {
             toolFailure("invalid_argument", "不提供 content 时 description 必填", "field" to "description")
         }
+        val frontmatter = linkedMapOf<String, Any?>(
+            "name" to name,
+            "description" to descriptionArg,
+        )
+        licenseArg?.takeIf { it.isNotBlank() }?.let { frontmatter["license"] = it }
+        compatibilityArg?.takeIf { it.isNotBlank() }?.let { frontmatter["compatibility"] = it }
+        categoryArg?.takeIf { it.isNotBlank() }?.let { frontmatter["category"] = it }
+        tagsArg?.map { it.trim() }?.filter(String::isNotEmpty)?.distinct()?.takeIf { it.isNotEmpty() }
+            ?.let { frontmatter["tags"] = it }
+        metadataArg?.takeIf { it.isNotEmpty() }?.let { frontmatter["metadata"] = it }
         SkillFrontmatterParser.compose(
-            mapOf("name" to name, "description" to descriptionArg),
+            frontmatter,
             bodyArg.orEmpty(),
         )
+    }
+    val attachments = parseInlineFileArray(args["files"], "files", existingPaths = setOf("SKILL.md"))
+    val rawFiles = linkedMapOf<String, ByteArray>().apply {
+        put("SKILL.md", content.toByteArray())
+        putAll(attachments)
+    }
+    val normalizedFiles = runCatching {
+        SkillPackageFiles.normalizeAndValidate(rawFiles, limits = InlineSkillPackageLimits)
+    }.getOrElse {
+        toolFailure("invalid_argument", it.message ?: "Skill 包路径或大小不合法")
     }
     val validation = SkillDocumentValidator.inspect(content)
     val nameMatchesTarget = validation.name == name
@@ -1141,6 +1699,7 @@ private suspend fun createSkillLocked(
         "name_matches_target" to nameMatchesTarget,
         "validation" to validation.toJson(),
         "diff" to diff.toJson(),
+        "files" to normalizedFiles.keys.sorted(),
     )
     if (dryRun) {
         val warnings = if (nameMatchesTarget) {
@@ -1155,6 +1714,13 @@ private suspend fun createSkillLocked(
                     "preview" to obj(
                         "name" to validation.name,
                         "description" to validation.description,
+                        "version" to validation.version,
+                        "license" to validation.license,
+                        "compatibility" to validation.compatibility,
+                        "category" to validation.category,
+                        "tags" to validation.tags,
+                        "metadata" to validation.metadata,
+                        "files" to normalizedFiles.keys.sorted(),
                         "content" to content,
                     )
                 ) +
@@ -1169,7 +1735,7 @@ private suspend fun createSkillLocked(
             "field" to "name",
         )
     }
-    val files = mapOf("SKILL.md" to content.toByteArray())
+    val files = normalizedFiles
     var saved: SkillPackageSaveResult? = null
     try {
         saved = backend.savePackage(
@@ -1273,17 +1839,51 @@ private suspend fun updateSkillLocked(
     }
     val description = args.stringField("description")
     val body = args.stringField("body")
+    val license = args.stringField("license")
+    val compatibility = args.stringField("compatibility")
+    val category = args.stringField("category")
+    val tags = args.stringListField("tags")
+    val metadataPatch = args.jsonMapField("metadata")
+    val replaceMetadata = args.jsonMapField("replace_metadata")
     val contentOverride = args.stringField("content")
     val enabledPatch = args.boolFieldValue("enabled")
     val dryRun = args.boolFieldValue("dry_run") ?: false
     val saveRevision = args.boolFieldValue("save_revision") ?: true
-    if (contentOverride != null && (newName != null || description != null || body != null)) {
+    if (metadataPatch != null && replaceMetadata != null) {
+        toolFailure("invalid_argument", "metadata 与 replace_metadata 不能同时使用")
+    }
+    if (
+        contentOverride != null &&
+        (
+            newName != null ||
+                description != null ||
+                body != null ||
+                license != null ||
+                compatibility != null ||
+                category != null ||
+                tags != null ||
+                metadataPatch != null ||
+                replaceMetadata != null
+            )
+    ) {
         toolFailure(
             "invalid_argument",
-            "content 为完整替换，不能与 new_name / description / body 同时使用",
+            "content 为完整替换，不能与字段级补丁同时使用",
         )
     }
-    if (newName == null && description == null && body == null && contentOverride == null && enabledPatch == null) {
+    if (
+        newName == null &&
+        description == null &&
+        body == null &&
+        license == null &&
+        compatibility == null &&
+        category == null &&
+        tags == null &&
+        metadataPatch == null &&
+        replaceMetadata == null &&
+        contentOverride == null &&
+        enabledPatch == null
+    ) {
         toolFailure("invalid_argument", "至少提供一个要修改的字段")
     }
     val beforeValidation = SkillDocumentValidator.inspect(beforeContent)
@@ -1294,6 +1894,12 @@ private suspend fun updateSkillLocked(
             name = newName,
             description = description,
             body = body,
+            license = license,
+            compatibility = compatibility,
+            category = category,
+            tags = tags,
+            metadataPatch = metadataPatch,
+            replaceMetadata = replaceMetadata,
         )
     }
     val validation = SkillDocumentValidator.inspect(afterContent)
@@ -1311,6 +1917,12 @@ private suspend fun updateSkillLocked(
         if (effectiveName != existing.name) add("name")
         if (validation.description != beforeValidation.description) add("description")
         if (validation.body != beforeValidation.body) add("body")
+        if (validation.license != beforeValidation.license) add("license")
+        if (validation.compatibility != beforeValidation.compatibility) add("compatibility")
+        if (validation.category != beforeValidation.category) add("category")
+        if (validation.tags != beforeValidation.tags) add("tags")
+        if (validation.metadata != beforeValidation.metadata) add("metadata")
+        if (validation.version != beforeValidation.version) add("version")
         if (contentOverride != null && contentChanged) add("content")
         if (bindingWillChange) add("enabled")
     }
@@ -1332,6 +1944,12 @@ private suspend fun updateSkillLocked(
             name = effectiveName,
             description = validation.description ?: existing.description,
             version = validation.version ?: existing.version,
+            license = validation.license,
+            compatibility = validation.compatibility,
+            category = validation.category,
+            tags = validation.tags,
+            metadata = validation.metadata,
+            frontmatter = validation.frontmatter,
         )
         val afterPreview = previewSkill.detailJson(
             backend = backend,
@@ -1357,6 +1975,11 @@ private suspend fun updateSkillLocked(
                 "name" to validation.name,
                 "description" to validation.description,
                 "version" to validation.version,
+                "license" to validation.license,
+                "compatibility" to validation.compatibility,
+                "category" to validation.category,
+                "tags" to validation.tags,
+                "metadata" to validation.metadata,
                 "content" to afterContent,
                 "enabled" to previewEnabled,
             ),
@@ -1520,8 +2143,37 @@ private suspend fun importSkillLocked(
     val skillMd = packageObject.stringField("skill_md")
         ?: packageObject.stringField("content")
         ?: toolFailure("invalid_argument", "package.skill_md 必填", "field" to "package.skill_md")
+    val metadataPatch = args.jsonMapField("metadata")
+    val replaceMetadata = args.jsonMapField("replace_metadata")
+    if (metadataPatch != null && replaceMetadata != null) {
+        toolFailure("invalid_argument", "metadata 与 replace_metadata 不能同时使用")
+    }
+    val patchedSkillMd = if (
+        args.stringField("license") != null ||
+        args.stringField("compatibility") != null ||
+        args.stringField("category") != null ||
+        args.stringListField("tags") != null ||
+        metadataPatch != null ||
+        replaceMetadata != null
+    ) {
+        runCatching {
+            SkillDocumentEditor.patch(
+                content = skillMd,
+                license = args.stringField("license"),
+                compatibility = args.stringField("compatibility"),
+                category = args.stringField("category"),
+                tags = args.stringListField("tags"),
+                metadataPatch = metadataPatch,
+                replaceMetadata = replaceMetadata,
+            )
+        }.getOrElse {
+            toolFailure("validation_failed", "无法把元数据覆盖应用到 SKILL.md：${it.message}")
+        }
+    } else {
+        skillMd
+    }
     val files = linkedMapOf<String, ByteArray>()
-    files["SKILL.md"] = skillMd.toByteArray()
+    files["SKILL.md"] = patchedSkillMd.toByteArray()
     val seenPaths = mutableSetOf("SKILL.md")
     val rawFiles = packageObject["files"]
     if (rawFiles != null && rawFiles !is JsonNull) {
@@ -1576,7 +2228,7 @@ private suspend fun importSkillLocked(
         toolFailure("invalid_argument", it.message ?: "Skill 包路径或大小不合法")
     }
     val providedName = packageObject.stringField("name")
-    val inspection = SkillDocumentValidator.inspect(skillMd)
+    val inspection = SkillDocumentValidator.inspect(patchedSkillMd)
     val targetName = args.nonBlankStringField("target_name")
         ?: inspection.name
         ?: providedName?.takeIf { it.isNotBlank() }
@@ -1585,9 +2237,9 @@ private suspend fun importSkillLocked(
         toolFailure("invalid_argument", "target_name 不合法", "field" to "target_name")
     }
     val contentWithName = if (inspection.name != targetName && inspection.frontmatter.isNotEmpty()) {
-        SkillDocumentEditor.patch(skillMd, name = targetName)
+        SkillDocumentEditor.patch(patchedSkillMd, name = targetName)
     } else {
-        skillMd
+        patchedSkillMd
     }
     val filesWithName = normalized.toMutableMap().apply {
         put("SKILL.md", contentWithName.toByteArray())
@@ -1638,6 +2290,12 @@ private suspend fun importSkillLocked(
         val previewSkill = existing?.copy(
             description = validation.description ?: existing.description,
             version = validation.version ?: existing.version,
+            license = validation.license,
+            compatibility = validation.compatibility,
+            category = validation.category,
+            tags = validation.tags,
+            metadata = validation.metadata,
+            frontmatter = validation.frontmatter,
         )
         return obj(
             "dry_run" to true,
@@ -1791,8 +2449,8 @@ private fun SkillMetadata.inventoryJson(
     backend: SkillToolBackend,
     references: List<JsonObject> = emptyList(),
 ): JsonObject {
-    val files = runCatching { backend.readFiles(this) }.getOrDefault(emptyMap())
-    val content = files["SKILL.md"]?.toString(Charsets.UTF_8).orEmpty()
+    val fileEntries = runCatching { backend.listFiles(this) }.getOrDefault(emptyList())
+    val content = runCatching { backend.readText(this, "SKILL.md") }.getOrNull().orEmpty()
     val validation = content.takeIf { it.isNotEmpty() }?.let(SkillDocumentValidator::inspect)
     return buildJsonObject {
         put("name", name)
@@ -1804,6 +2462,17 @@ private fun SkillMetadata.inventoryJson(
         put("shared", references.isNotEmpty())
         put("version", version)
         put("revision", revision)
+        put("package_digest", packageDigest.takeIf { it.isNotBlank() })
+        put("license", license)
+        put("category", category)
+        put("tags", JsonArray(tags.map(::JsonPrimitive)))
+        put("metadata", metadata.toJsonElementValue())
+        put("origin", origin)
+        put("source", source)
+        put("imported_at", importedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).toString() })
+        put("imported_at_ms", importedAt.takeIf { it > 0 })
+        put("prompt_description", promptDescription)
+        put("default_enabled_for_default_assistant", defaultEnabledForDefaultAssistant)
         put("updated_at", updatedAt.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).toString() })
         put("updated_at_ms", updatedAt.takeIf { it > 0 })
         put("editable", !builtin)
@@ -1811,7 +2480,8 @@ private fun SkillMetadata.inventoryJson(
         put("referenced_by", JsonArray(references))
         put("copyable", true)
         put("compatibility", compatibility)
-        put("file_count", files.size)
+        put("file_count", fileEntries.size.coerceAtLeast(fileCount))
+        put("total_bytes", fileEntries.sumOf { it.size }.coerceAtLeast(totalBytes))
         put("content_hash", content.takeIf { it.isNotEmpty() }?.let { sha256Hex(it.toByteArray()).take(12) })
         put("valid", validation?.valid ?: false)
     }
@@ -1823,11 +2493,11 @@ private fun SkillMetadata.detailJson(
     content: String? = null,
     validation: SkillDocumentValidation? = null,
     files: Map<String, ByteArray>? = null,
+    includeFileList: Boolean = false,
     contentLength: Int? = null,
     references: List<JsonObject> = emptyList(),
 ): JsonObject {
-    val actualFiles = files ?: runCatching { backend.readFiles(this) }.getOrDefault(emptyMap())
-    val actualContent = content ?: actualFiles["SKILL.md"]?.toString(Charsets.UTF_8)
+    val actualContent = content ?: runCatching { backend.readText(this, "SKILL.md") }.getOrNull()
     val actualValidation = validation ?: actualContent?.let(SkillDocumentValidator::inspect)
     val history = runCatching { backend.listHistory(name, 20) }.getOrDefault(emptyList())
     return buildJsonObject {
@@ -1845,8 +2515,26 @@ private fun SkillMetadata.detailJson(
             put(
                 "files",
                 JsonArray(
-                    actualFiles.toSortedMap().map { (path, bytes) ->
-                        obj("path" to path, "size" to bytes.size)
+                    files.toSortedMap().map { (path, bytes) ->
+                        obj(
+                            "path" to path,
+                            "size" to bytes.size,
+                            "is_text" to SkillPackageFiles.isTextPath(path),
+                        )
+                    },
+                ),
+            )
+        } else if (includeFileList) {
+            val fileEntries = runCatching { backend.listFiles(this@detailJson) }.getOrDefault(emptyList())
+            put(
+                "files",
+                JsonArray(
+                    fileEntries.sortedBy { it.relativePath }.map { entry ->
+                        obj(
+                            "path" to entry.relativePath,
+                            "size" to entry.size,
+                            "is_text" to entry.isText,
+                        )
                     },
                 ),
             )
@@ -1880,7 +2568,13 @@ private fun SkillMetadata.buildSkillPackageJson(
         "name" to name,
         "description" to description,
         "version" to version,
+        "license" to license,
+        "compatibility" to compatibility,
+        "category" to category,
+        "tags" to tags,
+        "metadata" to metadata.mapValues { it.value.toJsonFriendly() },
         "revision" to revision,
+        "package_digest" to packageDigest.takeIf { it.isNotBlank() },
         "skill_md" to skillMd,
         "files" to attachmentArray,
     )
@@ -1920,6 +2614,11 @@ private fun skillChangedFields(
     if (beforeFiles == null) {
         if (afterValidation?.name != null) changed += "name"
         if (!afterValidation?.description.isNullOrEmpty()) changed += "description"
+        if (!afterValidation?.license.isNullOrEmpty()) changed += "license"
+        if (!afterValidation?.compatibility.isNullOrEmpty()) changed += "compatibility"
+        if (!afterValidation?.category.isNullOrEmpty()) changed += "category"
+        if (!afterValidation?.tags.isNullOrEmpty()) changed += "tags"
+        if (!afterValidation?.metadata.isNullOrEmpty()) changed += "metadata"
         if (!afterValidation?.body.isNullOrEmpty()) changed += "body"
         if (afterFiles != null) {
             changed += "content"
@@ -1928,6 +2627,11 @@ private fun skillChangedFields(
     } else {
         if (beforeValidation?.name != afterValidation?.name) changed += "name"
         if (beforeValidation?.description != afterValidation?.description) changed += "description"
+        if (beforeValidation?.license != afterValidation?.license) changed += "license"
+        if (beforeValidation?.compatibility != afterValidation?.compatibility) changed += "compatibility"
+        if (beforeValidation?.category != afterValidation?.category) changed += "category"
+        if (beforeValidation?.tags != afterValidation?.tags) changed += "tags"
+        if (beforeValidation?.metadata != afterValidation?.metadata) changed += "metadata"
         if (beforeValidation?.body != afterValidation?.body) changed += "body"
         val beforeMd = beforeFiles["SKILL.md"]
         val afterMd = afterFiles?.get("SKILL.md")
@@ -1952,6 +2656,11 @@ private fun SkillDocumentValidation.toJson(): JsonObject = obj(
     "name" to name,
     "description" to description,
     "version" to version,
+    "license" to license,
+    "compatibility" to compatibility,
+    "category" to category,
+    "tags" to tags,
+    "metadata" to metadata.mapValues { it.value.toJsonFriendly() },
     "frontmatter" to frontmatter.mapValues { it.value.toJsonFriendly() },
     "frontmatter_lines" to frontmatterLines.mapValues { it.value },
     "issues" to issues.map { issue ->
@@ -1984,6 +2693,21 @@ private fun Any?.toJsonFriendly(): Any? = when (this) {
     else -> toString()
 }
 
+private fun Any?.toJsonElementValue(): JsonElement = when (this) {
+    null -> JsonNull
+    is JsonElement -> this
+    is String -> JsonPrimitive(this)
+    is Boolean -> JsonPrimitive(this)
+    is Number -> {
+        val double = toDouble()
+        if (double.isFinite()) JsonPrimitive(this) else JsonNull
+    }
+    is Map<*, *> -> JsonObject(entries.associate { (key, value) -> key.toString() to value.toJsonElementValue() })
+    is Iterable<*> -> JsonArray(map { it.toJsonElementValue() })
+    is Array<*> -> JsonArray(map { it.toJsonElementValue() })
+    else -> JsonPrimitive(toString())
+}
+
 private fun SkillContentDiff.toJson(): JsonObject {
     val text = unifiedDiff.take(MAX_SKILL_PATCH_REPORT_CHARS)
     return obj(
@@ -2003,6 +2727,7 @@ private fun SkillRevisionRecord.toJson(): JsonObject = obj(
     "reason" to reason,
     "version" to version,
     "revision_hash" to revision_hash,
+    "package_digest" to package_digest,
 )
 
 private fun SkillArchiveRecord.toJson(): JsonObject = obj(
@@ -2014,5 +2739,240 @@ private fun SkillArchiveRecord.toJson(): JsonObject = obj(
     "archived_at_ms" to archived_at,
     "reason" to reason,
     "bound_assistant_ids" to bound_assistant_ids,
+    "package_digest" to package_digest,
     "recoverable" to true,
 )
+
+private fun JsonObject.jsonMapField(key: String): Map<String, Any?>? {
+    if (!containsKey(key) || get(key) is JsonNull) return null
+    val value = get(key) as? JsonObject
+        ?: toolFailure("invalid_argument", "字段 $key 必须是对象", "field" to key)
+    return value.mapValues { it.value.jsonToMetadata() }
+}
+
+private fun JsonElement.jsonToMetadata(): Any? = when (this) {
+    is JsonNull -> null
+    is JsonObject -> mapValues { it.value.jsonToMetadata() }
+    is JsonArray -> map { it.jsonToMetadata() }
+    is JsonPrimitive -> when {
+        isString -> content
+        booleanOrNull != null -> booleanOrNull
+        longOrNull != null -> longOrNull
+        doubleOrNull != null -> doubleOrNull
+        else -> content
+    }
+}
+
+private fun parseInlineFileArray(
+    raw: JsonElement?,
+    fieldPrefix: String,
+    existingPaths: Set<String> = emptySet(),
+): LinkedHashMap<String, ByteArray> {
+    if (raw == null || raw is JsonNull) return linkedMapOf()
+    val array = raw as? JsonArray
+        ?: toolFailure("invalid_argument", "字段 $fieldPrefix 必须是数组", "field" to fieldPrefix)
+    val result = linkedMapOf<String, ByteArray>()
+    val seen = existingPaths.toMutableSet()
+    array.forEachIndexed { index, element ->
+        val item = element as? JsonObject
+            ?: toolFailure("invalid_argument", "$fieldPrefix[$index] 必须是对象", "field" to "$fieldPrefix[$index]")
+        val rawPath = item.nonBlankStringField("path")
+            ?: toolFailure(
+                "invalid_argument",
+                "$fieldPrefix[$index].path 必填",
+                "field" to "$fieldPrefix[$index].path",
+            )
+        val path = runCatching { SkillPackageFiles.normalizePath(rawPath) }.getOrElse { error ->
+            toolFailure(
+                "invalid_argument",
+                error.message ?: "$fieldPrefix[$index].path 不合法",
+                "field" to "$fieldPrefix[$index].path",
+            )
+        }
+        if (!seen.add(path)) {
+            toolFailure(
+                "invalid_argument",
+                "Skill 包存在重复附件路径：$path",
+                "field" to "$fieldPrefix[$index].path",
+                "path" to path,
+            )
+        }
+        val encoded = item.stringField("content")
+            ?: toolFailure(
+                "invalid_argument",
+                "$fieldPrefix[$index].content 必填",
+                "field" to "$fieldPrefix[$index].content",
+            )
+        val encoding = item.stringField("encoding")?.lowercase() ?: "utf8"
+        val bytes = when (encoding) {
+            "utf8", "text" -> encoded.toByteArray(Charsets.UTF_8)
+            "base64" -> runCatching { Base64.decode(encoded) }.getOrElse {
+                toolFailure("invalid_argument", "$fieldPrefix[$index] 的 Base64 内容无效")
+            }
+            else -> toolFailure(
+                "invalid_argument",
+                "不支持的编码：$encoding",
+                "field" to "$fieldPrefix[$index].encoding",
+            )
+        }
+        result[path] = bytes
+    }
+    return result
+}
+
+private data class ProfileValidationResult(
+    val issues: List<SkillValidationIssue>,
+    val checks: List<JsonObject>,
+    val notes: List<String>,
+)
+
+private fun validateSkillProfile(
+    profile: String,
+    content: String,
+    validation: SkillDocumentValidation,
+): ProfileValidationResult {
+    val issues = mutableListOf<SkillValidationIssue>()
+    val checks = mutableListOf<JsonObject>()
+    val notes = mutableListOf<String>()
+
+    fun check(id: String, passed: Boolean, detail: String, warning: Boolean = false) {
+        checks += obj(
+            "id" to id,
+            "status" to when {
+                passed -> "passed"
+                warning -> "warning"
+                else -> "failed"
+            },
+            "detail" to detail,
+        )
+    }
+
+    if (profile == "default" || profile == "agent-skills") {
+        check("frontmatter", validation.frontmatter.isNotEmpty(), "frontmatter 可解析且为 YAML 映射")
+        check(
+            "required_fields",
+            validation.name != null && validation.description != null,
+            "name / description 必需字段",
+        )
+        check(
+            "description_limit",
+            validation.description == null || validation.description.length <= SkillValidator.MAX_DESCRIPTION_LENGTH,
+            "description 建议不超过 ${SkillValidator.MAX_DESCRIPTION_LENGTH} 字符",
+            warning = true,
+        )
+        check(
+            "metadata_limits",
+            validation.issues.none { it.code.startsWith("metadata_") },
+            "metadata 深度、节点数与大小限制",
+        )
+        return ProfileValidationResult(issues, checks, notes)
+    }
+
+    val profilePrefix = "profile_luzzy_"
+    val kebab = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    val name = validation.name.orEmpty()
+    val nameKebab = kebab.matches(name)
+    if (!nameKebab) {
+        issues += SkillValidationIssue(
+            severity = SkillValidationSeverity.ERROR,
+            code = "${profilePrefix}name_not_kebab",
+            field = "name",
+            line = validation.frontmatterLines["name"],
+            message = "luzzy-distill profile 要求 name 使用 kebab-case",
+        )
+    }
+    check("name_kebab_case", nameKebab, "name 使用 kebab-case")
+
+    val lines = content.split('\n').map { it.removeSuffix("\r") }
+    var inFence = false
+    var fenceStart = 0
+    var fenceChar = ""
+    val absWin = Regex("""(?<![A-Za-z0-9_])[A-Za-z]:[\\/][A-Za-z0-9_.\-]""")
+    val absPosix = Regex("""(?<![\w.`])/(?:home|Users|root|mnt|media|opt|var|srv)/""")
+    val absUnc = Regex("""\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9_$-]+""")
+    val urlToken = Regex("""https?://[^\s>)\]]+""")
+    val quotedSpan = Regex("""`[^`]*`|"[^"]*"|「[^」]*」|『[^』]*』|“[^”]*”""")
+    val secretPatterns = listOf(
+        Regex("""gh[pousr]_[A-Za-z0-9]{20,}""") to "GitHub token",
+        Regex("""sk-[A-Za-z0-9]{20,}""") to "API key",
+        Regex("""AKIA[0-9A-Z]{16}""") to "AWS access key",
+        Regex("""-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----""") to "private key",
+    )
+    var absolutePathViolations = 0
+    var secretViolations = 0
+    lines.forEachIndexed { index, line ->
+        val trimmed = line.trim()
+        val fence = when {
+            trimmed.startsWith("```") -> "```"
+            trimmed.startsWith("~~~") -> "~~~"
+            else -> null
+        }
+        if (fence != null) {
+            if (!inFence) {
+                inFence = true
+                fenceStart = index + 1
+                fenceChar = fence
+            } else if (fence == fenceChar) {
+                inFence = false
+                fenceStart = 0
+            }
+            return@forEachIndexed
+        }
+        if (inFence) return@forEachIndexed
+        val sanitizedForPath = quotedSpan.replace(urlToken.replace(line, " "), "")
+        val pathLabel = when {
+            absWin.containsMatchIn(sanitizedForPath) -> "Windows 绝对路径"
+            absPosix.containsMatchIn(sanitizedForPath) -> "POSIX 绝对路径"
+            absUnc.containsMatchIn(sanitizedForPath) -> "UNC 路径"
+            else -> null
+        }
+        if (pathLabel != null) {
+            absolutePathViolations++
+            issues += SkillValidationIssue(
+                severity = SkillValidationSeverity.ERROR,
+                code = "${profilePrefix}absolute_path",
+                field = null,
+                line = index + 1,
+                message = "luzzy-distill profile 检测到$pathLabel",
+            )
+        }
+        secretPatterns.firstOrNull { (pattern, _) -> pattern.containsMatchIn(line) }?.let { (_, label) ->
+            secretViolations++
+            issues += SkillValidationIssue(
+                severity = SkillValidationSeverity.ERROR,
+                code = "${profilePrefix}possible_secret",
+                field = null,
+                line = index + 1,
+                message = "luzzy-distill profile 检测到可能的 $label",
+            )
+        }
+    }
+    if (inFence) {
+        issues += SkillValidationIssue(
+            severity = SkillValidationSeverity.ERROR,
+            code = "${profilePrefix}unclosed_code_fence",
+            field = null,
+            line = fenceStart.takeIf { it > 0 },
+            message = "luzzy-distill profile 检测到未闭合的代码围栏",
+        )
+    }
+    check("balanced_code_fences", !inFence, "Markdown 代码围栏闭合")
+    check("no_absolute_paths", absolutePathViolations == 0, "正文不含明显绝对路径")
+    check("no_secret_patterns", secretViolations == 0, "正文不含凭据模式")
+
+    val prerequisitePresent = lines.take(120).any { Regex("""^##\s*前置条件""").containsMatchIn(it.trim()) }
+    if (!prerequisitePresent) {
+        issues += SkillValidationIssue(
+            severity = SkillValidationSeverity.WARNING,
+            code = "${profilePrefix}missing_prerequisites_section",
+            field = null,
+            line = 1,
+            message = "建议在开头 120 行内提供“## 前置条件”章节",
+        )
+    }
+    check("prerequisites_section", prerequisitePresent, "前置条件章节", warning = true)
+
+    notes += "原生校验覆盖 name kebab-case、代码围栏、绝对路径、凭据模式与前置条件章节。"
+    notes += "scripts/*.py 与上游 Python 检查器未在 Android 内执行，python_scripts_run=false（NOT_RUN）。"
+    return ProfileValidationResult(issues, checks, notes)
+}

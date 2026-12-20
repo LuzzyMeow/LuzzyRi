@@ -23,8 +23,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
+import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.NarrativePerspective
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
+import org.koin.compose.koinInject
 
 @Composable
 fun UserSettingsDialog(
@@ -33,14 +37,28 @@ fun UserSettingsDialog(
     onSave: (DisplaySetting) -> Unit,
     firstSetup: Boolean = false,
 ) {
+    val filesManager: FilesManager = koinInject()
+    val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = koinInject()
     var avatar by remember(settings) { mutableStateOf(settings.userAvatar) }
     var nickname by remember(settings) { mutableStateOf(settings.userNickname) }
     var perspective by remember(settings) { mutableStateOf(settings.userNarrativePerspective) }
     var preferences by remember(settings) { mutableStateOf(settings.userPreferences) }
     var details by remember(settings) { mutableStateOf(settings.userDescription) }
 
+    fun cleanupUncommittedAvatar() {
+        val current = avatar
+        if (current is Avatar.Image && current != settings.userAvatar) {
+            filesManager.deleteProtectedMedia(current.url)
+        }
+    }
+
+    fun dismissWithCleanup() {
+        cleanupUncommittedAvatar()
+        onDismiss()
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismissWithCleanup,
         title = {
             Text(
                 stringResource(
@@ -69,7 +87,13 @@ fun UserSettingsDialog(
                 UIAvatar(
                     name = nickname.ifBlank { "User" },
                     value = avatar,
-                    onUpdate = { avatar = it },
+                    onUpdate = { next ->
+                        val previous = avatar
+                        if (previous != next && previous is Avatar.Image && previous != settings.userAvatar) {
+                            filesManager.deleteProtectedMedia(previous.url)
+                        }
+                        avatar = next
+                    },
                     modifier = Modifier.size(76.dp),
                 )
                 OutlinedTextField(
@@ -117,6 +141,17 @@ fun UserSettingsDialog(
         confirmButton = {
             TextButton(
                 onClick = {
+                    val previous = settings.userAvatar
+                    if (previous is Avatar.Image && previous != avatar) {
+                        val nextSettings = settingsStore.settingsFlow.value.copy(
+                            displaySetting = settingsStore.settingsFlow.value.displaySetting.copy(
+                                userAvatar = avatar,
+                            ),
+                        )
+                        if (previous.url !in protectedMediaReferencedBySettings(nextSettings)) {
+                            filesManager.deleteProtectedMedia(previous.url)
+                        }
+                    }
                     onSave(
                         settings.copy(
                             userAvatar = avatar,
@@ -132,7 +167,7 @@ fun UserSettingsDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = ::dismissWithCleanup) {
                 Text(stringResource(R.string.luzzy_user_settings_cancel))
             }
         },

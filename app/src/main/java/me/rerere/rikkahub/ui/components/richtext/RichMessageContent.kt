@@ -44,7 +44,10 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.withFrameNanos
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.uiscript.ASSET_URL_PREFIX
+import me.rerere.rikkahub.data.ai.uiscript.assetNameFromUrl
 import org.jsoup.Jsoup
+import java.io.FileInputStream
+import java.net.URLConnection
 import java.util.Locale
 
 /** 面板里 <button risu-btn> / data-luzzy-action 触发的动作，交给聊天页处理 */
@@ -187,6 +190,8 @@ fun RichTextContent(
     interactive: Boolean = false,
     enableBracketHighlight: Boolean = false,
     fillMaxWidth: Boolean = true,
+    imageAssets: Map<String, String> = emptyMap(),
+    imageFallback: String? = null,
 ) {
     val segments = remember(content, memoryLabels, memoryCitationsEnabled, streaming) {
         splitRichSegments(content).map { segment ->
@@ -212,6 +217,8 @@ fun RichTextContent(
                     onClickMemory = onClickMemory,
                     interactive = interactive,
                     streaming = streaming,
+                    imageAssets = imageAssets,
+                    imageFallback = imageFallback,
                 )
                 !segment.markdown.isNullOrBlank() -> MarkdownBlock(
                     content = segment.markdown,
@@ -243,6 +250,8 @@ private fun HtmlPanel(
     onClickMemory: (List<Int>) -> Unit,
     interactive: Boolean,
     streaming: Boolean,
+    imageAssets: Map<String, String>,
+    imageFallback: String?,
 ) {
     val safeHtml = remember(html, memoryLabels, memoryCitationsEnabled, interactive) {
         sanitizeHtml(attachScriptAssetUrls(html), interactive).let { sanitized ->
@@ -268,6 +277,8 @@ private fun HtmlPanel(
     val currentOnClickMemory by rememberUpdatedState(onClickMemory)
     val currentOnAction by rememberUpdatedState(LocalUiHtmlAction.current)
     val assetResolver by rememberUpdatedState(LocalUiAssetResolver.current)
+    val currentImageAssets by rememberUpdatedState(imageAssets)
+    val currentImageFallback by rememberUpdatedState(imageFallback)
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val textColorCss = String.format(Locale.US, "#%06X", textColor and 0xFFFFFF)
     val fontSize = LocalTextStyle.current.fontSize.value.takeIf { it > 0f } ?: 16f
@@ -420,7 +431,10 @@ private fun HtmlPanel(
                                     view.context.resources.openRawResource(R.font.alibaba_puhuiti_regular),
                                 )
                             }
-                            return assetResolver(url)
+                            assetResolver(url)?.let { return it }
+                            val name = assetNameFromUrl(url) ?: return null
+                            val cardUrl = currentImageAssets[name] ?: currentImageFallback ?: return null
+                            return localImageResponse(cardUrl)
                         }
 
                         override fun onPageFinished(view: WebView, url: String?) {
@@ -504,6 +518,15 @@ private class HtmlActionReporter(
 }
 
 // 角色卡的 <img="名称"> 占位符在面板里换成本地资源 URL，由 UI 脚本的资源解析器提供文件
+private fun localImageResponse(url: String): WebResourceResponse? {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+    if (uri.scheme != "file") return null
+    val file = uri.path?.let { java.io.File(it) } ?: return null
+    if (!file.isFile) return null
+    val mime = URLConnection.guessContentTypeFromName(file.name) ?: "image/*"
+    return runCatching { WebResourceResponse(mime, null, FileInputStream(file)) }.getOrNull()
+}
+
 internal fun attachScriptAssetUrls(html: String): String {
     if (!html.contains("<img")) return html
     return CARD_IMAGE_TAG.replace(html) { match ->

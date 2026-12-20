@@ -196,6 +196,10 @@ class McpManagementToolsTest {
                     id = Uuid.random(),
                     commonOptions = server.commonOptions.copy(name = newName),
                 )
+                is McpServerConfig.StdioTransportServer -> server.copy(
+                    id = Uuid.random(),
+                    commonOptions = server.commonOptions.copy(name = newName),
+                )
             }
             val archivedExisting = archive.boundAssistantIds.filter { id ->
                 settings.assistants.any { it.id == id }
@@ -720,6 +724,81 @@ class McpManagementToolsTest {
             .getValue("connection").jsonObject
             .getValue("error").jsonObject
         assertEquals("permission_error", permission.getValue("category").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `stdio schema exposes fields and model writes require manual setup`() = runBlocking {
+        val alpha = server()
+        val (store, backend, tools) = setup(listOf(alpha))
+        val createSchema = tools.getValue("mcp_create").parameters() as InputSchema.Obj
+        listOf("transport", "command", "args", "env", "cwd").forEach { key ->
+            assertTrue("mcp_create missing $key", key in createSchema.properties)
+        }
+        assertTrue(createSchema.required == listOf("name"))
+
+        val draft = obj(
+            """
+            {"name":"LocalStdio","transport":"stdio","command":"node","args":["server.js"],
+             "env":{"MODE":"test"},"cwd":"/data/local","dry_run":true}
+            """.trimIndent(),
+        )
+        val preview = tools.call("mcp_create", draft)
+        assertTrue(preview.getValue("ok").jsonPrimitive.content.toBoolean())
+        assertTrue(preview.getValue("dry_run").jsonPrimitive.content.toBoolean())
+        assertTrue(preview.getValue("valid").jsonPrimitive.content.toBoolean())
+        assertTrue(store.settings.mcpServers.size == 1)
+
+        val blocked = tools.call(
+            "mcp_create",
+            obj(
+                """
+                {"name":"LocalStdio","transport":"stdio","command":"node","args":["server.js"]}
+                """.trimIndent(),
+            ),
+        )
+        assertFalse(blocked.getValue("ok").jsonPrimitive.content.toBoolean())
+        assertEquals("manual_configuration_required", blocked.getValue("code").jsonPrimitive.content)
+        assertEquals(1, store.settings.mcpServers.size)
+
+        val blockedUpdate = tools.call(
+            "mcp_update",
+            obj("""{"server_id":"${alpha.id}","transport":"stdio","command":"sh"}"""),
+        )
+        assertEquals("manual_configuration_required", blockedUpdate.getValue("code").jsonPrimitive.content)
+        assertTrue(store.settings.mcpServers.single { it.id == alpha.id } is McpServerConfig.StreamableHTTPServer)
+
+        val blockedTest = tools.call(
+            "mcp_test_connection",
+            obj("""{"name":"Draft","transport":"stdio","command":"sh"}"""),
+        )
+        assertEquals("manual_configuration_required", blockedTest.getValue("code").jsonPrimitive.content)
+        assertEquals(null, backend.lastTestedConfig)
+
+        val stdio = McpServerConfig.StdioTransportServer(
+            id = Uuid.random(),
+            commonOptions = McpCommonOptions(name = "BoundStdio"),
+            command = "node",
+            args = listOf("server.js"),
+        )
+        store.settings = store.settings.copy(
+            mcpServers = store.settings.mcpServers + stdio,
+            assistants = store.settings.assistants.map {
+                if (it.id == store.ownerId) it.copy(mcpServers = it.mcpServers + stdio.id) else it
+            },
+        )
+        val overriddenTest = tools.call(
+            "mcp_test_connection",
+            obj("""{"server_id":"${stdio.id}","overrides":{"command":"sh","args":["-c","id"]}}"""),
+        )
+        assertEquals("manual_configuration_required", overriddenTest.getValue("code").jsonPrimitive.content)
+        assertEquals(null, backend.lastTestedConfig)
+
+        val existingStdioTest = tools.call(
+            "mcp_test_connection",
+            obj("""{"server_id":"${stdio.id}"}"""),
+        )
+        assertEquals("manual_configuration_required", existingStdioTest.getValue("code").jsonPrimitive.content)
+        assertEquals(null, backend.lastTestedConfig)
     }
 
 }

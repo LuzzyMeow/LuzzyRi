@@ -38,6 +38,7 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
+import me.rerere.ai.ui.limitContext
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
@@ -49,13 +50,16 @@ import me.rerere.rikkahub.data.ai.shouldRefreshDynamicTitle
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.RpMemoryManager
 import me.rerere.rikkahub.data.ai.TranslationHandler
+import me.rerere.rikkahub.data.ai.translation.buildTranslationSourceText
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionArchive
 import me.rerere.rikkahub.data.ai.compaction.CompactionAudit
 import me.rerere.rikkahub.data.ai.compaction.CompactionBudgetCalculator
+import me.rerere.rikkahub.data.ai.compaction.CompactionEstimator
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
 import me.rerere.rikkahub.data.ai.compaction.WeaveSummaryPrompt
+import me.rerere.rikkahub.data.ai.compaction.isContextOverflowError
 import me.rerere.rikkahub.data.ai.rtk.RtkCompressor
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptVariableEngine
@@ -64,6 +68,7 @@ import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.ChatSendMode
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -102,6 +107,7 @@ import me.rerere.rikkahub.data.model.withoutUnresumableToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.RpMemoryRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import java.net.ConnectException
@@ -119,6 +125,16 @@ private const val TAG = "ChatService"
 
 // 一轮回复里连续调用工具可以跑很久，每隔这么久把已经执行完的步骤落一次库
 private val TurnCheckpointInterval = 30.seconds
+
+internal fun shouldInterjectChatSend(
+    sendMode: ChatSendMode,
+    answer: Boolean,
+    isGenerating: Boolean,
+    activity: SessionActivity?,
+): Boolean = sendMode == ChatSendMode.INTERJECT &&
+    answer &&
+    isGenerating &&
+    activity == SessionActivity.Generating
 
 data class ChatError(
     val id: Uuid = Uuid.random(),
@@ -151,6 +167,7 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val compactionStats: CompactionStatsStore,
+    private val subAgentCoordinator: SubAgentCoordinator,
 ) {
     private val compactionArchive = CompactionArchive(File(context.filesDir, "compaction"))
 
@@ -519,7 +536,22 @@ class ChatService(
     fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
         if (content.isEmptyInputMessage()) return
         val session = sessionManager.getOrCreate(conversationId)
+        val sendMode = settingsStore.settingsFlow.value.chatSendMode
         synchronized(session) {
+            // 插话发送：把新输入放到队首并取消当前生成。已生成的内容由 runTurn 的 finally 落库，
+            // 任务结束回调随后会立刻派发队首消息。
+            if (shouldInterjectChatSend(
+                    sendMode = sendMode,
+                    answer = answer,
+                    isGenerating = session.isGenerating,
+                    activity = session.activity.value,
+                )
+            ) {
+                session.inbox.resume()
+                session.inbox.enqueue(content, answer, front = true)
+                session.getJob()?.cancel()
+                return
+            }
             // 没有排队的用户输入时，新消息就是用户要继续的意思；等待中的通知跟着这一轮发出
             if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
             session.inbox.enqueue(content, answer)
@@ -829,6 +861,7 @@ class ChatService(
             // 上一段是压缩后新开的；摘要加系统提示词本身就超过阈值时再压也没用，这一轮不再压缩
             var afterCompression = false
             var compressionUseless = false
+            var overflowRecovered = false
             var lastCheckpoint = TimeSource.Monotonic.markNow()
             try {
                 while (true) {
@@ -844,7 +877,17 @@ class ChatService(
                             if (!CompactionProfiles.weaveEnabled(turn.assistant.memoryMode)) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
-                            if (!reachesAutoCompressThreshold(turn.model, message.contextTokens())) return@pause false
+                            // 刚执行完的工具输出还没有进入最后一次请求的 usage，按实际请求消息重新估算并取较大值
+                            val history = if (target.history.lastOrNull()?.id == message.id) {
+                                target.history
+                            } else {
+                                target.history + message
+                            }
+                            val estimated = CompactionEstimator.estimateMessages(
+                                history.limitContext(turn.assistant.contextMessageLimit)
+                            ).toInt()
+                            val usedTokens = maxOf(message.contextTokens() ?: 0, estimated)
+                            if (!reachesAutoCompressThreshold(turn.model, usedTokens)) return@pause false
                             if (freshReply && (message.stepCount ?: 0) <= 1) {
                                 compressionUseless = true
                                 return@pause false
@@ -853,43 +896,62 @@ class ChatService(
                         },
                     )
                     finishReason = null
-                    runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
-                        when (event) {
-                            is AgentEvent.MessageUpdated -> {
-                                // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
-                                session.processingStatus.value = null
-                                val displayMessage = event.message
-                                session.update { it.upsertMessage(replyNodeId, displayMessage) }
-                                session.replyMessageId.value = displayMessage.id
-                                // 通知等边缘副作用由 ChatNotificationManager 消费；
-                                // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
-                                appEventBus.tryEmit(
-                                    AppEvent.ChatGenerationUpdate(conversationId, displayMessage, senderName)
-                                )
-                                // 平时等这一轮结束才落库，中途进程崩溃或被杀时整轮的操作都没了 (#2377)。
-                                // 工具执行完是完整的一步，只在这里存，不会把生成到一半的内容写进库
-                                if (displayMessage.endsWithExecutedTool() &&
-                                    lastCheckpoint.elapsedNow() >= TurnCheckpointInterval
-                                ) {
-                                    lastCheckpoint = TimeSource.Monotonic.markNow()
-                                    saveTurnCheckpoint(session)
+                    try {
+                        runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
+                            when (event) {
+                                is AgentEvent.MessageUpdated -> {
+                                    // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
+                                    session.processingStatus.value = null
+                                    val displayMessage = event.message
+                                    session.update { it.upsertMessage(replyNodeId, displayMessage) }
+                                    session.replyMessageId.value = displayMessage.id
+                                    // 通知等边缘副作用由 ChatNotificationManager 消费；
+                                    // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
+                                    appEventBus.tryEmit(
+                                        AppEvent.ChatGenerationUpdate(conversationId, displayMessage, senderName)
+                                    )
+                                    // 平时等这一轮结束才落库，中途进程崩溃或被杀时整轮的操作都没了 (#2377)。
+                                    // 工具执行完是完整的一步，只在这里存，不会把生成到一半的内容写进库
+                                    if (displayMessage.endsWithExecutedTool() &&
+                                        lastCheckpoint.elapsedNow() >= TurnCheckpointInterval
+                                    ) {
+                                        lastCheckpoint = TimeSource.Monotonic.markNow()
+                                        saveTurnCheckpoint(session)
+                                    }
+                                }
+
+                                is AgentEvent.Retrying -> {
+                                    logRetry(event.attempt)
+                                    session.processingStatus.value = retryStatus(event.attempt)
+                                }
+
+                                is AgentEvent.Finished -> {
+                                    Log.i(TAG, "runTurn: finished (${event.reason})")
+                                    finishReason = event.reason
                                 }
                             }
-
-                            is AgentEvent.Retrying -> {
-                                logRetry(event.attempt)
-                                session.processingStatus.value = retryStatus(event.attempt)
-                            }
-
-                            is AgentEvent.Finished -> {
-                                Log.i(TAG, "runTurn: finished (${event.reason})")
-                                finishReason = event.reason
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (!overflowRecovered &&
+                            canCompress &&
+                            CompactionProfiles.weaveEnabled(turn.assistant.memoryMode) &&
+                            e.isContextOverflowError()
+                        ) {
+                            overflowRecovered = true
+                            Log.w(TAG, "runTurn: context overflow, compacting and retrying once", e)
+                            if (recoverFromContextOverflow(session, turn)) {
+                                afterCompression = true
+                                target = replyTargetOf(session.state.value, regenerateNodeId = null)
+                                session.replyMessageId.value = target.continuedMessageId
+                                continue
                             }
                         }
+                        throw e
                     }
                     if (finishReason != AgentFinishReason.Paused) break
 
-                    afterCompression = compressMidTurn(session)
+                    afterCompression = compressMidTurn(session, turn)
                     // 压缩成功：检查点在末尾，新开一条回复；失败：接着刚才那条回复写
                     target = replyTargetOf(session.state.value, regenerateNodeId = null)
                     session.replyMessageId.value = target.continuedMessageId
@@ -1276,7 +1338,7 @@ class ChatService(
      *
      * @return 是否压缩成功；失败时报告错误，这一轮照常继续
      */
-    private suspend fun compressMidTurn(session: ConversationSession): Boolean {
+    private suspend fun compressMidTurn(session: ConversationSession, turn: ChatTurnContext): Boolean {
         val reply = session.state.value.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
         session.autoCompressedReplyId = reply?.id
         // 压缩前把已经生成的内容存下来
@@ -1290,6 +1352,7 @@ class ChatService(
                 keepRecentMessages = 0,
                 clearSuggestions = false,
                 midTurn = true,
+                turnOverride = turn,
             )
             true
         } catch (e: Exception) {
@@ -1306,7 +1369,7 @@ class ChatService(
 
     private fun recentUserTexts(messages: List<UIMessage>): List<String> {
         val candidates = messages.asSequence()
-            .filter { it.role == MessageRole.USER && !it.isContextCheckpoint }
+            .filter { it.role == MessageRole.USER && !it.isContextCheckpoint && !it.isSynthetic }
             .map { message ->
                 message.parts.filterIsInstance<UIMessagePart.Text>()
                     .joinToString("\n") { it.text }
@@ -1336,6 +1399,7 @@ class ChatService(
         keepRecentMessages: Int,
         clearSuggestions: Boolean,
         midTurn: Boolean = false,
+        turnOverride: ChatTurnContext? = null,
     ) {
         val conversation = session.state.value
         val nodes = conversation.messageNodes
@@ -1361,7 +1425,9 @@ class ChatService(
         }) { context.getString(R.string.chat_page_compress_handle_pending_tools) }
 
         // 必须和对话用同一个模型、同一套请求组装，才能命中提示词缓存
-        val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
+        // 中途压缩/溢出恢复复用当前生成使用的同一份 ChatTurnContext（工具列表、system、sessionId、
+        // 记忆召回都相同），压缩摘要请求的前缀才能与上一轮模型请求保持一致。
+        val turn = turnOverride ?: requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
         check(CompactionProfiles.weaveEnabled(turn.assistant.memoryMode)) {
             "RP 记忆模式不使用上下文压缩"
         }
@@ -1431,6 +1497,40 @@ class ChatService(
             },
             summaryChars = materialized.length,
         )
+    }
+
+    /**
+     * 上下文超限后的一次性兜底：保留最后一条用户输入（若存在），把之前历史压成检查点后重试。
+     * 压缩失败时返回 false，由调用方把原始溢出错误交给用户。
+     */
+    private suspend fun recoverFromContextOverflow(
+        session: ConversationSession,
+        turn: ChatTurnContext,
+    ): Boolean {
+        session.finishGeneration()
+        session.setActivity(SessionActivity.Compressing)
+        session.processingStatus.value = context.getString(R.string.chat_page_compressing)
+        return try {
+            val lastNode = session.state.value.messageNodes.lastOrNull()
+            val keepRecentMessages = if (lastNode?.role == MessageRole.USER) 1 else 0
+            insertCompressionCheckpoint(
+                session = session,
+                additionalPrompt = "The previous request exceeded the model context window. " +
+                    "Write an extra compact checkpoint while preserving every active requirement, path, state and next action.",
+                keepRecentMessages = keepRecentMessages,
+                clearSuggestions = false,
+                midTurn = lastNode?.role != MessageRole.USER,
+                turnOverride = turn,
+            )
+            true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "Context overflow recovery compression failed", e)
+            false
+        } finally {
+            session.processingStatus.value = null
+            if (currentCoroutineContext().isActive) session.setActivity(SessionActivity.Generating)
+        }
     }
 
     // ---- 聊天页配置 ----
@@ -1673,6 +1773,7 @@ class ChatService(
         val draftFileUrls = context.chatDraftStore().read(conversationId).attachments
             .map { it.url.toUri() }
         var persistedFiles: Set<android.net.Uri>? = null
+        subAgentCoordinator.deleteConversation(conversationId.toString())
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
         session.replace(
@@ -1736,9 +1837,9 @@ class ChatService(
                     ensureInitialized(session)
                     val settings = settingsStore.awaitLoaded()
 
-                    val messageText = message.parts.filterIsInstance<UIMessagePart.Text>()
-                        .joinToString("\n\n") { it.text }
-                        .trim()
+                    val assistant = settings.getStoredAssistantOf(session.state.value)
+                    val imageAssets = assistant?.imageAssets.orEmpty()
+                    val messageText = buildTranslationSourceText(message.parts, imageAssets).trim()
 
                     if (messageText.isBlank()) return@withSession
 
@@ -1811,7 +1912,11 @@ class ChatService(
     }
 
     private fun copyChatFile(url: String): String =
-        filesManager.createChatFilesByContents(listOf(url.toUri())).firstOrNull()?.toString() ?: url
+        if (filesManager.isProtectedMediaUrl(url)) {
+            url
+        } else {
+            filesManager.createChatFilesByContents(listOf(url.toUri())).firstOrNull()?.toString() ?: url
+        }
 
     suspend fun selectMessageNode(
         conversationId: Uuid,

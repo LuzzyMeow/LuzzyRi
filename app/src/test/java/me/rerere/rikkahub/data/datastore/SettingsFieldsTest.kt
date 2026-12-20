@@ -326,7 +326,8 @@ private val SAMPLE = Settings(
         enableInteractiveHtml = false,
     ),
     backupReminderConfig = BackupReminderConfig(enabled = true),
-    sponsorAlertDismissedAt = 7,
+    requestLoggingEnabled = false,
+    chatSendMode = ChatSendMode.INTERJECT,
 )
 
 private val STORED_KEYS = setOf(
@@ -388,5 +389,6 @@ private val STORED_KEYS = setOf(
     "ui_scripts",
     "ui_script_settings",
     "backup_reminder_config",
-    "sponsor_alert_dismissed_at",
+    "chat_send_mode",
+    "request_logging_enabled",
 )

@@ -54,22 +54,22 @@ interface ConversationDAO {
     suspend fun getRecentConversationsOfAssistant(assistantId: String, limit: Int): List<ConversationEntity>
 
     @Query(
-        "SELECT * FROM conversationentity WHERE title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT * FROM conversationentity WHERE title LIKE :searchText ESCAPE '\\' ORDER BY is_pinned DESC, update_at DESC"
     )
     fun searchConversations(searchText: String): Flow<List<ConversationEntity>>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE title LIKE :searchText ESCAPE '\\' ORDER BY is_pinned DESC, update_at DESC"
     )
     fun searchConversationsPaging(searchText: String): PagingSource<Int, LightConversationEntity>
 
     @Query(
-        "SELECT * FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT * FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE :searchText ESCAPE '\\' ORDER BY is_pinned DESC, update_at DESC"
     )
     fun searchConversationsOfAssistant(assistantId: String, searchText: String): Flow<List<ConversationEntity>>
 
     @Query(
-        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE '%' || :searchText || '%' ORDER BY is_pinned DESC, update_at DESC"
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND title LIKE :searchText ESCAPE '\\' ORDER BY is_pinned DESC, update_at DESC"
     )
     fun searchConversationsOfAssistantPaging(
         assistantId: String,

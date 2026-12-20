@@ -559,43 +559,39 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         promptCaching: Boolean,
         promptCacheTtl: ClaudePromptCacheTtl
-    ) = buildJsonArray {
-        messages
-            .filter { it.isValidToUpload() && it.role != MessageRole.SYSTEM }
-            .forEach { message ->
-                if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantMessage(message)
-                } else {
-                    addUserMessage(message)
+    ): JsonArray {
+        // 记录真实用户消息在输出 JSON 数组中的下标。合成提醒（时间/工作区/压缩指令等）
+        // 不能成为缓存断点，否则每个请求都会落在变动位置，破坏前缀复用。
+        val realUserIndices = mutableListOf<Int>()
+        var outputIndex = 0
+        val messagesArray = buildJsonArray {
+            messages
+                .filter { it.isValidToUpload() && it.role != MessageRole.SYSTEM }
+                .forEach { message ->
+                    if (message.role == MessageRole.ASSISTANT) {
+                        outputIndex += addAssistantMessage(message)
+                    } else {
+                        if (message.role == MessageRole.USER && !message.isSynthetic) {
+                            realUserIndices += outputIndex
+                        }
+                        addUserMessage(message)
+                        outputIndex++
+                    }
                 }
-            }
-    }.let { messagesArray ->
-        if (!promptCaching) return@let messagesArray
-        insertMessagesCacheControl(messagesArray, promptCacheTtl)
+        }
+        if (!promptCaching) return messagesArray
+        return insertMessagesCacheControl(messagesArray, promptCacheTtl, realUserIndices)
     }
 
     /**
-     * 在倒数第二条非 tool_result 的 user message 的最后一个 content block 上插入 cache_control
+     * 在倒数第二条非 tool_result 的真实 user message 的最后一个 content block 上插入 cache_control
      */
     private fun insertMessagesCacheControl(
         messages: JsonArray,
-        promptCacheTtl: ClaudePromptCacheTtl
+        promptCacheTtl: ClaudePromptCacheTtl,
+        realUserIndices: List<Int>,
     ): JsonArray {
-        // 找出所有非 tool_result 的 user message 的索引
-        val realUserIndices = messages.mapIndexedNotNull { index, msg ->
-            val obj = msg.jsonObject
-            if (obj["role"]?.jsonPrimitive?.contentOrNull == "user") {
-                val content = obj["content"]?.jsonArray
-                val isToolResult = content?.any {
-                    it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "tool_result"
-                } == true
-                if (!isToolResult) index else null
-            } else {
-                null
-            }
-        }
-
-        // 取倒数第二条
+        // 取倒数第二条真实 user message
         val targetIndex = if (realUserIndices.size >= 2) {
             realUserIndices[realUserIndices.size - 2]
         } else {
@@ -623,9 +619,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         })
     }
 
-    private fun JsonArrayBuilder.addAssistantMessage(message: UIMessage) {
+    private fun JsonArrayBuilder.addAssistantMessage(message: UIMessage): Int {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<JsonObject>()
+        var added = 0
 
         for (group in groups) {
             when (group) {
@@ -651,6 +648,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                             group.tools.forEach { add(it.toToolResultBlock()) }
                         }
                     })
+                    added += 2
                 }
             }
         }
@@ -661,7 +659,9 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                 put("role", "assistant")
                 putJsonArray("content") { contentBuffer.forEach { add(it) } }
             })
+            added++
         }
+        return added
     }
 
     private fun JsonArrayBuilder.addUserMessage(message: UIMessage) {
@@ -940,6 +940,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             completionTokens = completionTokens,
             totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
+            cacheWriteTokens = cachedCreationTokens,
         )
     }
 }

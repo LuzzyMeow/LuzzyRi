@@ -37,6 +37,23 @@ class WorkspaceLayoutTest {
     }
 
     @Test
+    fun relativeToWorkspaceNormalizesEquivalentPaths() {
+        val layout = WorkspaceLayout(
+            workspaceDir = "/workspace",
+            writableRoots = listOf("/workspace"),
+        )
+
+        assertEquals("", layout.relativeToWorkspace("/workspace"))
+        assertEquals("", layout.relativeToWorkspace("/workspace/"))
+        assertEquals("", layout.relativeToWorkspace("/workspace/."))
+        assertEquals("sub/dir", layout.relativeToWorkspace("/workspace/sub/dir"))
+        assertEquals("sub/dir", layout.relativeToWorkspace("sub/dir"))
+        assertEquals("sub/dir", layout.relativeToWorkspace("/workspace/sub/dir/"))
+        assertEquals("sub/dir", layout.relativeToWorkspace("/workspace/./sub/../sub/dir"))
+        assertEquals("/tmp/other", layout.relativeToWorkspace("/tmp/other"))
+    }
+
+    @Test
     fun dotSegmentsCannotEscapeWritableRoots() {
         val layout = WorkspaceLayout(
             workspaceDir = "/workspace",

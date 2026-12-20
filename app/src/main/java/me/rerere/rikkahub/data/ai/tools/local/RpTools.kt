@@ -30,6 +30,19 @@ internal class RpGrepContext {
     var resultCount: Int = RP_GREP_DEFAULT_LIMIT
 }
 
+/** 每个请求/工具实例使用独立上下文，避免多个会话并发时互相覆盖用户名、角色名或历史消息。 */
+internal fun buildRpGrepTool(
+    userName: String,
+    characterName: String,
+    resultCount: Int,
+): Tool = buildRpGrepTool(
+    RpGrepContext().apply {
+        this.userName = userName.ifBlank { "用户" }
+        this.characterName = characterName.ifBlank { "角色卡" }
+        this.resultCount = resultCount
+    }
+)
+
 internal fun buildRpGrepTool(context: RpGrepContext): Tool = Tool(
     name = "tool_grep",
     description = "按关键词检索当前对话历史原文，返回命中轮次、说话方和对话片段。适合查台词、名称、物品、地点及前文细节；query 使用原文可能出现的词，同一信息点的同义词或别名可一起查询。不联网，不能查不存在于本地历史的信息。",

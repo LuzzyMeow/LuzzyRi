@@ -7,6 +7,8 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -35,6 +38,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -65,9 +69,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
@@ -104,12 +111,15 @@ import me.rerere.rikkahub.data.db.entity.NoteAttachmentEntity
 import me.rerere.rikkahub.data.db.entity.NoteEntity
 import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
 import me.rerere.rikkahub.data.notes.NoteMarkdownParser
+import me.rerere.rikkahub.data.notes.NoteMarkdownBlock
+import me.rerere.rikkahub.data.notes.NoteMarkdownBlockKind
 import me.rerere.rikkahub.data.notes.NoteOutlineHeading
 import me.rerere.rikkahub.data.notes.NoteRevision
 import me.rerere.rikkahub.data.notes.NoteRevisionSummary
 import me.rerere.rikkahub.data.notes.buildNotePreviewSections
 import me.rerere.rikkahub.data.notes.decodeWikiPreviewDestination
 import me.rerere.rikkahub.data.notes.extractNoteOutline
+import me.rerere.rikkahub.data.notes.splitNoteMarkdownBlocks
 import me.rerere.rikkahub.data.repository.NoteRepository
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
@@ -154,12 +164,14 @@ fun NoteEditorPage(
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val noteColors = rememberAntheiaNoteColors()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val focusRequester = remember { FocusRequester() }
     val bodyState = remember(noteId) { TextFieldState() }
     val history = remember(noteId) { MarkdownEditHistory() }
     val undoExpectations = remember(noteId) { ArrayDeque<String>() }
     val previewListState = rememberLazyListState()
+    val liveEditorState = remember(noteId) { NoteLiveEditorState() }
 
     var currentNoteId by rememberSaveable(noteId) { mutableStateOf(noteId) }
     var title by rememberSaveable(noteId, initialTitle) { mutableStateOf(initialTitle.orEmpty()) }
@@ -170,6 +182,11 @@ fun NoteEditorPage(
         mutableStateOf(NoteEditorSnapshot(initialTitle.orEmpty(), "", "", folderId))
     }
     var previewMode by rememberSaveable { mutableStateOf(false) }
+    var splitMode by rememberSaveable { mutableStateOf(false) }
+    var liveMode by rememberSaveable { mutableStateOf(true) }
+    val configuration = LocalConfiguration.current
+    val wideScreen = configuration.screenWidthDp >= 720 && configuration.screenHeightDp >= 480
+    val showSplit = splitMode && wideScreen
     var saving by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
@@ -257,7 +274,17 @@ fun NoteEditorPage(
     val body = bodyState.text.toString()
     val currentSnapshot = NoteEditorSnapshot(title.trim(), body, tagInput.trim(), selectedFolderId)
     val dirty = loaded && snapshot != currentSnapshot
-    val headingLevel = markdownHeadingLevelAt(body, bodyState.selection.start)
+    val liveEditing = liveMode && !previewMode && !splitMode
+    val activeLiveText = if (liveEditing && liveEditorState.isEditing) {
+        liveEditorState.fieldState.text.toString()
+    } else {
+        null
+    }
+    val headingLevel = if (activeLiveText != null) {
+        markdownHeadingLevelAt(activeLiveText, liveEditorState.fieldState.selection.start)
+    } else {
+        markdownHeadingLevelAt(body, bodyState.selection.start)
+    }
     val outline = remember(body) { extractNoteOutline(body) }
     val wikiContext = if (bodyState.selection.start == bodyState.selection.end) {
         NoteMarkdownParser.wikiCompletionContext(body, bodyState.selection.start)
@@ -281,16 +308,31 @@ fun NoteEditorPage(
     }
     val untitledText = stringResource(R.string.note_untitled)
     val savedText = stringResource(R.string.note_saved)
-    val previewMarkdown = remember(body, attachments, context) {
+    val resolveAttachmentMarkdown: (String) -> String = remember(attachments, context, repository) {
         val byId = attachments.associateBy { it.id }
-        Regex("""luzzi-note://attachment/([A-Za-z0-9-]+)""").replace(body) { match ->
-            val attachment = byId[match.groupValues[1]] ?: return@replace match.value
-            val file = repository.resolveAttachmentFile(attachment) ?: return@replace match.value
-            val providerUri = runCatching {
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            }.getOrNull()
-            (providerUri ?: Uri.fromFile(file)).toString()
+        val pattern = Regex("""luzzi-note://attachment/([A-Za-z0-9-]+)""")
+        val resolver: (String) -> String = { markdown: String ->
+            pattern.replace(markdown) { match ->
+                val attachment = byId[match.groupValues[1]]
+                if (attachment == null) {
+                    match.value
+                } else {
+                    val file = repository.resolveAttachmentFile(attachment)
+                    if (file == null) {
+                        match.value
+                    } else {
+                        val providerUri = runCatching {
+                            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        }.getOrNull()
+                        (providerUri ?: Uri.fromFile(file)).toString()
+                    }
+                }
+            }
         }
+        resolver
+    }
+    val previewMarkdown = remember(body, resolveAttachmentMarkdown) {
+        resolveAttachmentMarkdown(body)
     }
     val previewSections = remember(previewMarkdown) {
         buildNotePreviewSections(previewMarkdown)
@@ -305,12 +347,129 @@ fun NoteEditorPage(
         bodyState.edit {
             selection = TextRange(heading.offset.coerceIn(0, bodyState.text.length))
         }
-        runCatching { focusRequester.requestFocus() }
+        if (liveEditing) {
+            val blocks = splitNoteMarkdownBlocks(bodyState.text.toString())
+            val target = blocks.lastOrNull { it.start <= heading.offset } ?: blocks.firstOrNull()
+            if (target != null) {
+                liveEditorState.begin(target.start, target.end, target.text)
+            }
+        } else {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    fun commitLiveEditing() {
+        if (!liveEditorState.isEditing) return
+        val current = bodyState.text.toString()
+        val start = liveEditorState.activeStart.coerceIn(0, current.length)
+        val end = liveEditorState.activeEnd.coerceIn(start, current.length)
+        val replacement = liveEditorState.fieldState.text.toString()
+        val selectionStart = liveEditorState.fieldState.selection.start.coerceIn(0, replacement.length)
+        val selectionEnd = liveEditorState.fieldState.selection.end.coerceIn(0, replacement.length)
+        if (current.substring(start, end) != replacement) {
+            val newLength = start + replacement.length + (current.length - end)
+            val mappedStart = (start + selectionStart).coerceIn(0, newLength)
+            val mappedEnd = (start + selectionEnd).coerceIn(0, newLength)
+            bodyState.edit {
+                replace(start, end, replacement)
+                selection = TextRange(mappedStart, mappedEnd)
+            }
+        }
+        liveEditorState.updateEnd(start + replacement.length)
+    }
+
+    fun beginLiveEditing(
+        start: Int,
+        end: Int,
+        text: String,
+        @Suppress("UNUSED_PARAMETER") kind: NoteMarkdownBlockKind,
+    ) {
+        commitLiveEditing()
+        val current = bodyState.text.toString()
+        val exact = start >= 0 && end <= current.length && start <= end &&
+            current.substring(start, end) == text
+        val resolvedStart = if (exact || text.isEmpty()) {
+            start.coerceIn(0, current.length)
+        } else {
+            var search = current.indexOf(text)
+            var best = -1
+            while (search >= 0) {
+                if (best < 0 || kotlin.math.abs(search - start) < kotlin.math.abs(best - start)) {
+                    best = search
+                }
+                search = current.indexOf(text, search + 1)
+            }
+            if (best >= 0) best else start.coerceIn(0, current.length)
+        }
+        if (!exact && text.isNotEmpty() && current.substring(resolvedStart).startsWith(text)) {
+            liveEditorState.begin(resolvedStart, resolvedStart + text.length, text)
+        } else if (text.isEmpty()) {
+            liveEditorState.begin(resolvedStart, resolvedStart, text)
+        } else {
+            val safeEnd = (resolvedStart + text.length).coerceAtMost(current.length)
+            liveEditorState.begin(
+                resolvedStart,
+                safeEnd,
+                current.substring(resolvedStart, safeEnd),
+            )
+        }
+    }
+
+    fun finishLiveEditing() {
+        commitLiveEditing()
+        liveEditorState.clear()
+    }
+
+    fun beginLiveEditingAtOffset(text: String, offset: Int) {
+        finishLiveEditing()
+        val safeOffset = offset.coerceIn(0, text.length)
+        val blocks = splitNoteMarkdownBlocks(text)
+        val target = blocks.lastOrNull { it.start <= safeOffset } ?: blocks.firstOrNull()
+        if (target != null) {
+            liveEditorState.begin(target.start, target.end, target.text)
+        } else {
+            liveEditorState.begin(0, text.length, text)
+        }
+    }
+
+    fun ensureLiveEditingAtCursor() {
+        if (liveEditorState.isEditing) return
+        beginLiveEditingAtOffset(bodyState.text.toString(), bodyState.selection.start)
+    }
+
+    LaunchedEffect(liveEditing, liveEditorState.session) {
+        if (!liveEditing || !liveEditorState.isEditing) return@LaunchedEffect
+        snapshotFlow {
+            liveEditorState.fieldState.text.toString() to liveEditorState.fieldState.selection
+        }.collect { (fieldText, fieldSelection) ->
+            if (!liveEditorState.isEditing) return@collect
+            val current = bodyState.text.toString()
+            val start = liveEditorState.activeStart.coerceIn(0, current.length)
+            val end = liveEditorState.activeEnd.coerceIn(start, current.length)
+            val newLength = start + fieldText.length + (current.length - end)
+            val mappedStart = (start + fieldSelection.start).coerceIn(0, newLength)
+            val mappedEnd = (start + fieldSelection.end).coerceIn(0, newLength)
+            if (current.substring(start, end) != fieldText) {
+                bodyState.edit {
+                    replace(start, end, fieldText)
+                    selection = TextRange(mappedStart, mappedEnd)
+                }
+                liveEditorState.updateEnd(start + fieldText.length)
+            } else if (bodyState.selection.start != mappedStart ||
+                bodyState.selection.end != mappedEnd
+            ) {
+                bodyState.edit {
+                    selection = TextRange(mappedStart, mappedEnd)
+                }
+            }
+        }
     }
 
     fun save(closeAfter: Boolean = false) {
         if (saving || !loaded) return
-        if (body.length > NoteEntity.MAX_MARKDOWN_LENGTH) {
+        commitLiveEditing()
+        val latestBody = bodyState.text.toString()
+        if (latestBody.length > NoteEntity.MAX_MARKDOWN_LENGTH) {
             scope.launch {
                 snackbarHostState.showSnackbar(
                     context.getString(R.string.note_too_long, NoteEntity.MAX_MARKDOWN_LENGTH)
@@ -328,14 +487,14 @@ fun NoteEditorPage(
                     noteId = currentNoteId,
                     folderId = selectedFolderId,
                     title = normalizedTitle,
-                    markdown = body,
+                    markdown = latestBody,
                     explicitTags = explicitTags,
                 )
             }.onSuccess { savedId ->
                 currentNoteId = savedId
                 title = normalizedTitle
                 tagInput = normalizedTags
-                snapshot = NoteEditorSnapshot(normalizedTitle, body, normalizedTags, selectedFolderId)
+                snapshot = NoteEditorSnapshot(normalizedTitle, latestBody, normalizedTags, selectedFolderId)
                 if (closeAfter) {
                     navController.popBackStack()
                 } else {
@@ -423,6 +582,7 @@ fun NoteEditorPage(
                     title = note.title
                     tagInput = restored.explicitTags
                     selectedFolderId = note.folderId
+                    liveEditorState.clear()
                     bodyState.setTextAndPlaceCursorAtEnd(note.markdown)
                     snapshot = NoteEditorSnapshot(
                         title = note.title,
@@ -447,32 +607,79 @@ fun NoteEditorPage(
 
     fun applyWikiSuggestion(targetTitle: String) {
         val completion = wikiContext ?: return
+        finishLiveEditing()
         val edit = NoteMarkdownParser.completeWikiLink(body, completion, targetTitle)
         bodyState.setTextAndPlaceCursorAtEnd(edit.text)
         bodyState.edit {
             selection = TextRange(edit.cursor.coerceIn(0, edit.text.length))
         }
-        focusRequester.requestFocus()
+        if (liveEditing) {
+            beginLiveEditingAtOffset(edit.text, edit.cursor)
+        } else {
+            focusRequester.requestFocus()
+        }
     }
 
     fun selectOutlineHeading(headingIndex: Int, heading: NoteOutlineHeading) {
         showOutlineSheet = false
-        if (previewMode) {
+        if (previewMode || showSplit) {
             val sectionIndex = previewSections.indexOfFirst { it.headingIndex == headingIndex }
             if (sectionIndex >= 0) {
                 scope.launch { previewListState.animateScrollToItem(sectionIndex) }
             }
-        } else {
+        }
+        if (!previewMode) {
             bodyState.edit {
                 selection = TextRange(heading.offset.coerceIn(0, bodyState.text.length))
             }
-            focusRequester.requestFocus()
+            if (liveEditing) {
+                val blocks = splitNoteMarkdownBlocks(bodyState.text.toString())
+                val blockIndex = blocks.indexOfLast { it.start <= heading.offset }.coerceAtLeast(0)
+                val target = blocks.getOrNull(blockIndex)
+                if (target != null) {
+                    beginLiveEditing(target.start, target.end, target.text, target.kind)
+                    scope.launch { previewListState.animateScrollToItem(blockIndex) }
+                }
+            } else if (!showSplit) {
+                focusRequester.requestFocus()
+            }
+        }
+    }
+
+    fun togglePreviewTask(sectionIndex: Int, ordinal: Int) {
+        if (sectionIndex !in previewSections.indices) return
+        val preceding = if (sectionIndex > 0) {
+            previewSections.take(sectionIndex).sumOf { NoteMarkdownParser.countTaskCheckboxes(it.markdown) }
+        } else {
+            0
+        }
+        val updated = NoteMarkdownParser.toggleTaskCheckbox(body, preceding + ordinal) ?: return
+        val selectionStart = bodyState.selection.start.coerceAtMost(updated.length)
+        val selectionEnd = bodyState.selection.end.coerceAtMost(updated.length)
+        bodyState.edit {
+            replace(0, length, updated)
+            selection = TextRange(selectionStart, selectionEnd)
+        }
+    }
+
+    fun toggleLiveTask(block: NoteMarkdownBlock, ordinal: Int) {
+        finishLiveEditing()
+        val updated = NoteMarkdownParser.toggleTaskCheckbox(block.text, ordinal) ?: return
+        val current = bodyState.text.toString()
+        val directMatch = block.end <= current.length &&
+            block.start <= block.end &&
+            current.substring(block.start, block.end) == block.text
+        val start = if (directMatch) block.start else current.indexOf(block.text)
+        if (start < 0) return
+        val end = (start + block.text.length).coerceAtMost(current.length)
+        bodyState.edit {
+            replace(start, end, updated)
         }
     }
 
     fun openWikiTarget(targetTitle: String, targetHeading: String?) {
         if (targetTitle.equals(title.trim(), ignoreCase = true)) {
-            if (previewMode) {
+            if (previewMode || showSplit) {
                 val headingIndex = if (targetHeading == null) {
                     -1
                 } else {
@@ -486,14 +693,26 @@ fun NoteEditorPage(
                 if (sectionIndex >= 0) {
                     scope.launch { previewListState.animateScrollToItem(sectionIndex) }
                 }
-            } else {
+            }
+            if (!previewMode) {
                 val heading = targetHeading?.let { expected ->
                     outline.firstOrNull { it.title.equals(expected, ignoreCase = true) }
                 }
+                val offset = (heading?.offset ?: 0).coerceIn(0, bodyState.text.length)
                 bodyState.edit {
-                    selection = TextRange((heading?.offset ?: 0).coerceIn(0, bodyState.text.length))
+                    selection = TextRange(offset)
                 }
-                focusRequester.requestFocus()
+                if (liveEditing) {
+                    val blocks = splitNoteMarkdownBlocks(bodyState.text.toString())
+                    val blockIndex = blocks.indexOfLast { it.start <= offset }.coerceAtLeast(0)
+                    val target = blocks.getOrNull(blockIndex)
+                    if (target != null) {
+                        beginLiveEditing(target.start, target.end, target.text, target.kind)
+                        scope.launch { previewListState.animateScrollToItem(blockIndex) }
+                    }
+                } else if (!showSplit) {
+                    focusRequester.requestFocus()
+                }
             }
             return
         }
@@ -600,7 +819,8 @@ fun NoteEditorPage(
                         onClick = { handleBack() },
                         shapes = IconButtonDefaults.shapes(),
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            containerColor = noteColors.surfaceAlt,
+                            contentColor = noteColors.text,
                         ),
                     ) {
                         Icon(
@@ -610,7 +830,23 @@ fun NoteEditorPage(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { previewMode = !previewMode }) {
+                    if (liveEditing && liveEditorState.isEditing) {
+                        TextButton(onClick = { finishLiveEditing() }) {
+                            Text(stringResource(R.string.note_live_done))
+                        }
+                    }
+                    IconButton(onClick = {
+                        if (previewMode) {
+                            previewMode = false
+                            splitMode = false
+                            liveMode = true
+                        } else {
+                            finishLiveEditing()
+                            previewMode = true
+                            splitMode = false
+                            liveMode = false
+                        }
+                    }) {
                         Icon(
                             imageVector = if (previewMode) HugeIcons.Edit01 else HugeIcons.Eye,
                             contentDescription = stringResource(R.string.note_preview_toggle),
@@ -640,6 +876,13 @@ fun NoteEditorPage(
                     )
                     Button(
                         modifier = Modifier.padding(end = 8.dp),
+                        shape = RoundedCornerShape(7.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = noteColors.accent,
+                            contentColor = noteColors.bg,
+                            disabledContainerColor = noteColors.surfaceAlt,
+                            disabledContentColor = noteColors.textFaint,
+                        ),
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         enabled = loaded && !saving && (dirty || currentNoteId == null),
                         onClick = { save() },
@@ -649,14 +892,17 @@ fun NoteEditorPage(
                 },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = noteColors.surface,
+                    scrolledContainerColor = noteColors.surfaceAlt,
+                    titleContentColor = noteColors.text,
+                    navigationIconContentColor = noteColors.textMuted,
+                    actionIconContentColor = noteColors.textMuted,
                 ),
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = noteColors.bg,
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -666,15 +912,16 @@ fun NoteEditorPage(
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val colors = MaterialTheme.colorScheme
             val titleLabel = stringResource(R.string.note_title_label)
             val tagsLabel = stringResource(R.string.note_tags_label)
-            Column(Modifier.widthIn(max = 800.dp).fillMaxWidth().padding(horizontal = 20.dp)) {
+            Column(Modifier.widthIn(max = 768.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
                 if (previewMode) {
                     Text(
                         title.ifBlank { stringResource(R.string.note_untitled) },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            color = noteColors.heading,
+                            fontWeight = FontWeight.Bold,
+                        ),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(vertical = 12.dp),
@@ -685,16 +932,16 @@ fun NoteEditorPage(
                         onValueChange = { title = it },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = titleLabel },
-                        cursorBrush = SolidColor(colors.primary),
+                        cursorBrush = SolidColor(noteColors.accent),
                         textStyle = MaterialTheme.typography.headlineSmall.copy(
-                            color = colors.onSurface,
-                            fontWeight = FontWeight.SemiBold,
+                            color = noteColors.heading,
+                            fontWeight = FontWeight.Bold,
                         ),
                         decorationBox = { input ->
                             Box(Modifier.heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
                                 if (title.isEmpty()) {
                                     Text(titleLabel, style = MaterialTheme.typography.headlineSmall,
-                                        color = colors.onSurfaceVariant)
+                                        color = noteColors.textFaint)
                                 }
                                 input()
                             }
@@ -707,8 +954,9 @@ fun NoteEditorPage(
                     ) {
                         Surface(
                             onClick = { showFolderPicker = true },
-                            shape = MaterialTheme.shapes.medium,
-                            color = colors.primaryContainer,
+                            shape = RoundedCornerShape(7.dp),
+                            color = noteColors.surfaceAlt,
+                            border = BorderStroke(1.dp, noteColors.border),
                             modifier = Modifier.weight(0.42f, fill = false),
                         ) {
                             Row(
@@ -716,9 +964,15 @@ fun NoteEditorPage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(HugeIcons.FolderOpen, stringResource(R.string.note_folder_choose), Modifier.size(16.dp))
+                                Icon(
+                                    HugeIcons.FolderOpen,
+                                    stringResource(R.string.note_folder_choose),
+                                    Modifier.size(16.dp),
+                                    tint = noteColors.accentMuted,
+                                )
                                 Text(folderName ?: stringResource(R.string.note_uncategorized),
                                     style = MaterialTheme.typography.labelMedium,
+                                    color = noteColors.text,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -727,15 +981,15 @@ fun NoteEditorPage(
                             onValueChange = { tagInput = it },
                             singleLine = true,
                             modifier = Modifier.weight(0.58f).semantics { contentDescription = tagsLabel },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.tertiary),
-                            cursorBrush = SolidColor(colors.primary),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = noteColors.info),
+                            cursorBrush = SolidColor(noteColors.accent),
                             decorationBox = { input ->
                                 Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
                                     if (tagInput.isEmpty()) {
                                         Text(stringResource(R.string.note_tags_placeholder),
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            color = colors.onSurfaceVariant)
+                                            color = noteColors.textFaint)
                                     }
                                     input()
                                 }
@@ -743,10 +997,151 @@ fun NoteEditorPage(
                         )
                     }
                 }
-                HorizontalDivider(color = colors.outlineVariant)
+                NoteViewModeTabs(
+                    previewMode = previewMode,
+                    splitMode = showSplit,
+                    showSplit = wideScreen,
+                    liveMode = liveEditing,
+                    onLive = {
+                        finishLiveEditing()
+                        previewMode = false
+                        splitMode = false
+                        liveMode = true
+                    },
+                    onSource = {
+                        finishLiveEditing()
+                        previewMode = false
+                        splitMode = false
+                        liveMode = false
+                    },
+                    onSplit = {
+                        finishLiveEditing()
+                        previewMode = false
+                        splitMode = true
+                        liveMode = false
+                    },
+                    onPreview = {
+                        finishLiveEditing()
+                        previewMode = true
+                        splitMode = false
+                        liveMode = false
+                    },
+                )
+                HorizontalDivider(color = noteColors.border)
             }
 
-            if (previewMode) {
+            val cursorOffset = bodyState.selection.start.coerceIn(0, body.length)
+            val beforeCursor = body.substring(0, cursorOffset)
+            val cursorLine = beforeCursor.count { it == '\n' } + 1
+            val cursorColumn = beforeCursor.length - beforeCursor.lastIndexOf('\n')
+            val lineEnding = if (body.contains("\r\n")) "CRLF" else "LF"
+            val statusText = stringResource(
+                R.string.note_status_bar,
+                body.count { !it.isWhitespace() },
+                cursorLine,
+                cursorColumn,
+                lineEnding,
+            )
+            val editorToolbar: @Composable () -> Unit = {
+                MarkdownToolbar(
+                    canUndo = canUndo,
+                    canRedo = canRedo,
+                    headingLevel = headingLevel,
+                    noteColors = noteColors,
+                    onAction = { action ->
+                        if (liveEditing) {
+                            ensureLiveEditingAtCursor()
+                            applyMarkdownAction(liveEditorState.fieldState, action)
+                            runCatching { liveEditorState.focusRequester.requestFocus() }
+                        } else {
+                            applyMarkdownAction(bodyState, action)
+                            focusRequester.requestFocus()
+                        }
+                    },
+                    onHeadingLevel = { level ->
+                        if (liveEditing) {
+                            ensureLiveEditingAtCursor()
+                            applyMarkdownHeadingLevel(liveEditorState.fieldState, level)
+                            runCatching { liveEditorState.focusRequester.requestFocus() }
+                        } else {
+                            applyMarkdownHeadingLevel(bodyState, level)
+                            focusRequester.requestFocus()
+                        }
+                    },
+                    onUndo = {
+                        finishLiveEditing()
+                        history.undo(bodyState.text.toString())?.let { previous ->
+                            undoExpectations.addLast(previous)
+                            bodyState.setTextAndPlaceCursorAtEnd(previous)
+                            canUndo = history.canUndo
+                            canRedo = history.canRedo
+                            if (!liveEditing) focusRequester.requestFocus()
+                        }
+                    },
+                    onRedo = {
+                        finishLiveEditing()
+                        history.redo(bodyState.text.toString())?.let { next ->
+                            undoExpectations.addLast(next)
+                            bodyState.setTextAndPlaceCursorAtEnd(next)
+                            canUndo = history.canUndo
+                            canRedo = history.canRedo
+                            if (!liveEditing) focusRequester.requestFocus()
+                        }
+                    },
+                )
+            }
+            if (showSplit) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        NoteMarkdownEditArea(
+                            state = bodyState,
+                            focusRequester = focusRequester,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                        if (wikiContext != null) {
+                            NoteWikiSuggestionStrip(
+                                suggestions = wikiSuggestions,
+                                onSelect = { target -> applyWikiSuggestion(target.title) },
+                            )
+                        }
+                        editorToolbar()
+                    }
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(noteColors.border))
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Text(
+                            title.ifBlank { stringResource(R.string.note_untitled) },
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                color = noteColors.heading,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                        if (body.isBlank()) {
+                            Box(Modifier.weight(1f).fillMaxWidth().padding(16.dp)) {
+                                Text(
+                                    text = stringResource(R.string.note_preview_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = noteColors.textMuted,
+                                )
+                            }
+                        } else {
+                            NotePreviewList(
+                                sections = previewSections,
+                                listState = previewListState,
+                                onLinkClick = { url -> handlePreviewLink(url) },
+                                onToggleTask = { sectionIndex, ordinal ->
+                                    togglePreviewTask(sectionIndex, ordinal)
+                                },
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            } else if (previewMode) {
                 if (body.isBlank()) {
                     Box(
                         modifier = Modifier
@@ -757,7 +1152,7 @@ fun NoteEditorPage(
                         Text(
                             text = stringResource(R.string.note_preview_empty),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = noteColors.textMuted,
                         )
                     }
                 } else {
@@ -765,16 +1160,26 @@ fun NoteEditorPage(
                         sections = previewSections,
                         listState = previewListState,
                         onLinkClick = { url -> handlePreviewLink(url) },
-                        modifier = Modifier.widthIn(max = 800.dp).weight(1f).fillMaxWidth(),
+                        onToggleTask = { sectionIndex, ordinal ->
+                            togglePreviewTask(sectionIndex, ordinal)
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
                 }
-            } else {
-                NoteMarkdownEditArea(
-                    state = bodyState,
-                    focusRequester = focusRequester,
-                    modifier = Modifier
-                        .weight(1f)
-                        .widthIn(max = 800.dp),
+            } else if (liveEditing) {
+                NoteLiveMarkdownEditor(
+                    source = body,
+                    state = liveEditorState,
+                    resolveMarkdown = resolveAttachmentMarkdown,
+                    onBeginEdit = { start, end, text, kind ->
+                        beginLiveEditing(start, end, text, kind)
+                    },
+                    onToggleTask = { block, ordinal ->
+                        toggleLiveTask(block, ordinal)
+                    },
+                    onLinkClick = { url -> handlePreviewLink(url) },
+                    listState = previewListState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
                 if (wikiContext != null) {
                     NoteWikiSuggestionStrip(
@@ -782,38 +1187,24 @@ fun NoteEditorPage(
                         onSelect = { target -> applyWikiSuggestion(target.title) },
                     )
                 }
-                MarkdownToolbar(
-                    canUndo = canUndo,
-                    canRedo = canRedo,
-                    headingLevel = headingLevel,
-                    onAction = { action ->
-                        applyMarkdownAction(bodyState, action)
-                        focusRequester.requestFocus()
-                    },
-                    onHeadingLevel = { level ->
-                        applyMarkdownHeadingLevel(bodyState, level)
-                        focusRequester.requestFocus()
-                    },
-                    onUndo = {
-                        history.undo(bodyState.text.toString())?.let { previous ->
-                            undoExpectations.addLast(previous)
-                            bodyState.setTextAndPlaceCursorAtEnd(previous)
-                            canUndo = history.canUndo
-                            canRedo = history.canRedo
-                            focusRequester.requestFocus()
-                        }
-                    },
-                    onRedo = {
-                        history.redo(bodyState.text.toString())?.let { next ->
-                            undoExpectations.addLast(next)
-                            bodyState.setTextAndPlaceCursorAtEnd(next)
-                            canUndo = history.canUndo
-                            canRedo = history.canRedo
-                            focusRequester.requestFocus()
-                        }
-                    },
+                editorToolbar()
+            } else {
+                NoteMarkdownEditArea(
+                    state = bodyState,
+                    focusRequester = focusRequester,
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 768.dp),
                 )
+                if (wikiContext != null) {
+                    NoteWikiSuggestionStrip(
+                        suggestions = wikiSuggestions,
+                        onSelect = { target -> applyWikiSuggestion(target.title) },
+                    )
+                }
+                editorToolbar()
             }
+            NoteEditorStatusBar(text = statusText, colors = noteColors)
         }
     }
 
@@ -838,8 +1229,11 @@ fun NoteEditorPage(
             repository = repository,
             onDismiss = { showMetaSheet = false },
             onInsertReference = { attachment ->
+                finishLiveEditing()
                 appendAttachmentReference(bodyState, attachment)
                 previewMode = false
+                splitMode = false
+                liveMode = true
             },
             onOpenNote = { id ->
                 showMetaSheet = false
@@ -893,6 +1287,117 @@ fun NoteEditorPage(
         onDismiss = { confirmDiscard = false },
     ) {
         Text(stringResource(R.string.note_discard_title))
+    }
+}
+
+@Composable
+private fun NoteViewModeTabs(
+    previewMode: Boolean,
+    splitMode: Boolean,
+    showSplit: Boolean,
+    liveMode: Boolean,
+    onLive: () -> Unit,
+    onSource: () -> Unit,
+    onSplit: () -> Unit,
+    onPreview: () -> Unit,
+) {
+    val colors = rememberAntheiaNoteColors()
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(7.dp),
+            color = colors.surfaceAlt,
+            border = BorderStroke(1.dp, colors.border),
+        ) {
+            Row(
+                modifier = Modifier.padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                NoteModeTab(
+                    labelRes = R.string.note_mode_edit,
+                    selected = liveMode && !previewMode && !splitMode,
+                    onClick = onLive,
+                    colors = colors,
+                )
+                NoteModeTab(
+                    labelRes = R.string.note_mode_source,
+                    selected = !previewMode && !liveMode && !splitMode,
+                    onClick = onSource,
+                    colors = colors,
+                )
+                if (showSplit) {
+                    NoteModeTab(
+                        labelRes = R.string.note_mode_split,
+                        selected = splitMode,
+                        onClick = onSplit,
+                        colors = colors,
+                    )
+                }
+                NoteModeTab(
+                    labelRes = R.string.note_mode_preview,
+                    selected = previewMode,
+                    onClick = onPreview,
+                    colors = colors,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteModeTab(
+    labelRes: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    colors: AntheiaNoteColors,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(5.dp),
+        color = if (selected) colors.bg else Color.Transparent,
+        contentColor = if (selected) colors.text else colors.textMuted,
+        border = if (selected) BorderStroke(1.dp, colors.border) else null,
+        modifier = Modifier.heightIn(min = 38.dp),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(labelRes),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoteEditorStatusBar(
+    text: String,
+    colors: AntheiaNoteColors,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = colors.border)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.surface)
+                .padding(horizontal = 16.dp, vertical = 5.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 14.sp),
+                color = colors.textFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1550,15 +2055,21 @@ private fun NoteMarkdownEditArea(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
+    val colors = rememberAntheiaNoteColors()
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(
+        color = colors.text,
+        fontSize = AntheiaNoteMetrics.bodySize,
+        lineHeight = AntheiaNoteMetrics.bodyLineHeight,
+    )
     Box(
         modifier = modifier
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         if (state.text.isEmpty()) {
             Text(
                 text = stringResource(R.string.note_body_placeholder),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = textStyle,
+                color = colors.textFaint,
             )
         }
         BasicTextField(
@@ -1566,11 +2077,9 @@ private fun NoteMarkdownEditArea(
             modifier = Modifier
                 .fillMaxSize()
                 .focusRequester(focusRequester),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onSurface,
-            ),
+            textStyle = textStyle,
             lineLimits = TextFieldLineLimits.MultiLine(),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            cursorBrush = SolidColor(colors.accent),
         )
     }
 }

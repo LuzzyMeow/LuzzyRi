@@ -46,7 +46,7 @@ class WorkspaceReminderTransformer(
                 RemoteEnvironment(shell = workspaceRepository.shell(workspaceId), distro = readDistroName(workspaceId))
             }.getOrElse { e ->
                 Log.w("WorkspaceReminder", "Workspace unreachable: $workspaceId", e)
-                return messages.withPrompt(buildUnreachablePrompt(workspace, layout, e))
+                return messages.withWorkspacePrompt(buildUnreachablePrompt(workspace, layout, e))
             }
             buildSshWorkspacePrompt(workspace, layout, environment.shell, environment.distro)
         } else {
@@ -56,32 +56,14 @@ class WorkspaceReminderTransformer(
                 distro = readDistroName(workspaceId),
             ) + buildStaticAgentsPrompt(workspaceId)
         }
-        val withStatic = messages.withPrompt(prompt)
+        val withStatic = messages.withWorkspacePrompt(prompt)
         // 当前目录和该目录下的 AGENTS.md 会随目录切换变化，放到消息尾部而不是改动 system 前缀，
         // 避免同一会话在提示词缓存中从头失效。
         val cwdContext = buildWorkspaceCwdContext(
             workspaceId = if (workspace.isSsh()) null else workspaceId,
             cwd = ctx.workspaceCwd,
         )
-        return if (cwdContext == null) {
-            withStatic
-        } else {
-            withStatic + UIMessage.user(cwdContext).copy(isSynthetic = true)
-        }
-    }
-
-    // 追加到第一条 system 消息; 若不存在则插入一条
-    private fun List<UIMessage>.withPrompt(prompt: String): List<UIMessage> {
-        val systemIndex = indexOfFirst { it.role == MessageRole.SYSTEM }
-        return if (systemIndex >= 0) {
-            toMutableList().apply {
-                this[systemIndex] = this[systemIndex]
-                    .appendText("\n\n$prompt")
-                    .copy(isSynthetic = true)
-            }
-        } else {
-            listOf(UIMessage.system(prompt).copy(isSynthetic = true)) + this
-        }
+        return withStatic.withWorkspaceCwdReminder(cwdContext)
     }
 
     private suspend fun buildStaticAgentsPrompt(workspaceId: String): String {
@@ -148,6 +130,42 @@ class WorkspaceReminderTransformer(
         )
     }
 }
+
+// 追加到第一条 system 消息; 若不存在则插入一条。重复调用同一份提醒时不叠加。
+internal fun List<UIMessage>.withWorkspacePrompt(prompt: String): List<UIMessage> {
+    if (prompt.isBlank()) return this
+    val systemIndex = indexOfFirst { it.role == MessageRole.SYSTEM }
+    if (systemIndex >= 0) {
+        val system = this[systemIndex]
+        val existing = system.parts
+            .filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n\n") { it.text }
+        if (existing.contains(prompt)) return this
+        return toMutableList().apply {
+            this[systemIndex] = system
+                .appendText("\n\n$prompt")
+                .copy(isSynthetic = true)
+        }
+    }
+    return listOf(UIMessage.system(prompt).copy(isSynthetic = true)) + this
+}
+
+// 易变提醒固定放在消息列表末尾并去重：同内容不追加第二条，换了目录/内容就替换旧的尾巴。
+internal fun List<UIMessage>.withWorkspaceCwdReminder(cwdContext: String?): List<UIMessage> {
+    if (cwdContext.isNullOrBlank()) return this
+    val last = lastOrNull()
+    if (last != null && last.isWorkspaceCwdReminder() && last.cwdReminderText() == cwdContext.trim()) {
+        return this
+    }
+    return filterNot { it.isWorkspaceCwdReminder() } + UIMessage.user(cwdContext).copy(isSynthetic = true)
+}
+
+private fun UIMessage.isWorkspaceCwdReminder(): Boolean =
+    role == MessageRole.USER && isSynthetic &&
+        parts.any { it is UIMessagePart.Text && it.text.trimStart().startsWith("<workspace_cwd>") }
+
+private fun UIMessage.cwdReminderText(): String =
+    parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim()
 
 /** 远程工作区提示词里描述的执行环境 */
 internal data class RemoteEnvironment(val shell: String, val distro: String?)

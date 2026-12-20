@@ -64,10 +64,19 @@ import me.rerere.rikkahub.data.db.entity.RpMemoryEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.subagents.SubAgentMessageEntity
+import me.rerere.rikkahub.data.subagents.SubAgentRunEntity
+import me.rerere.rikkahub.data.subagents.SubAgentTaskEntity
+import me.rerere.rikkahub.data.subagents.SubAgentTeamEntity
+import me.rerere.rikkahub.data.subagents.SubAgentMessageDao
+import me.rerere.rikkahub.data.subagents.SubAgentRunDao
+import me.rerere.rikkahub.data.subagents.SubAgentTaskDao
+import me.rerere.rikkahub.data.subagents.SubAgentTeamDao
 import me.rerere.rikkahub.data.db.migrations.Migration_16_17
 import me.rerere.rikkahub.data.db.migrations.Migration_22_23
 import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
+import me.rerere.rikkahub.data.db.migrations.Migration_45_46
 import me.rerere.rikkahub.utils.JsonInstant
 
 @Database(
@@ -104,8 +113,12 @@ import me.rerere.rikkahub.utils.JsonInstant
         NoteTagEntity::class,
         NoteLinkEntity::class,
         NoteAttachmentEntity::class,
+        SubAgentTeamEntity::class,
+        SubAgentRunEntity::class,
+        SubAgentMessageEntity::class,
+        SubAgentTaskEntity::class,
     ],
-    version = 45,
+    version = 46,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -197,6 +210,11 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun importBatchDao(): ImportBatchDAO
 
     abstract fun noteDao(): NoteDao
+
+    abstract fun subAgentTeamDao(): SubAgentTeamDao
+    abstract fun subAgentRunDao(): SubAgentRunDao
+    abstract fun subAgentMessageDao(): SubAgentMessageDao
+    abstract fun subAgentTaskDao(): SubAgentTaskDao
 }
 
 object TokenUsageConverter {

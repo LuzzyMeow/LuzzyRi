@@ -38,7 +38,10 @@ fun createSkillTools(
                         appendLine("  <skill>")
                         // 技能可能来自第三方导入，转义并限长，防止 name/description 闭合标签注入任意系统提示
                         appendLine("    <name>${skill.name.escapeXml()}</name>")
-                        appendLine("    <description>${skill.description.take(MAX_SKILL_DESCRIPTION_LENGTH).escapeXml()}</description>")
+                        val promptDescription = skill.promptDescription
+                            ?.take(MAX_SKILL_DESCRIPTION_LENGTH)
+                            ?: skill.description.take(MAX_SKILL_DESCRIPTION_LENGTH)
+                        appendLine("    <description>${promptDescription.escapeXml()}</description>")
                         appendLine("  </skill>")
                     }
                     append("</available_skills>")
@@ -77,6 +80,9 @@ fun createSkillTools(
                     val target = SkillPaths.resolveSkillFile(skill.skillDir, path)
                         ?: error("Path '$path' is outside the skill directory")
                     require(target.exists()) { "File '$path' not found in skill '$name'" }
+                    require(me.rerere.rikkahub.data.skills.SkillPackageFiles.isTextPath(path)) {
+                        "File '$path' is binary; use the skill file tools to inspect it"
+                    }
                     target.readText()
                 }
                 listOf(UIMessagePart.Text(content))

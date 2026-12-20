@@ -68,6 +68,7 @@ data class Settings(
     // 回复结束后上下文占用达到聊天模型上下文窗口的 autoCompressThreshold 时自动压缩历史
     val enableAutoCompress: Boolean = true,
     val autoCompressThreshold: Float = 0.8f,
+    val chatSendMode: ChatSendMode = ChatSendMode.QUEUE,
     // 为空时跟随全局聊天模型
     val ocrModelId: Uuid? = null,
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
@@ -104,7 +105,7 @@ data class Settings(
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
-    val sponsorAlertDismissedAt: Int = 0,
+    val requestLoggingEnabled: Boolean = true,
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储
@@ -152,6 +153,15 @@ enum class ConversationSortOrder {
 
     @SerialName("create_time")
     CREATE_TIME,
+}
+
+@Serializable
+enum class ChatSendMode {
+    @SerialName("queue")
+    QUEUE,
+
+    @SerialName("interject")
+    INTERJECT,
 }
 
 @Serializable

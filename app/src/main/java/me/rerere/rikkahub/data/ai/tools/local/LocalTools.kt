@@ -56,6 +56,8 @@ class LocalTools(
 
     val calendarRestoreTool by lazy { buildCalendarRestoreTool(context) }
 
+    val locationTool by lazy { buildLocationTool(context) }
+
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
     val phoneUseTool by lazy {
@@ -73,10 +75,6 @@ class LocalTools(
             },
         )
     }
-
-    private val rpGrepContext = RpGrepContext()
-
-    val rpGrepTool by lazy { buildRpGrepTool(rpGrepContext) }
 
     val rpRandomTool by lazy { buildRpRandomTool() }
 
@@ -280,10 +278,10 @@ class LocalTools(
         assistantId: String = "",
         workspaceRepository: WorkspaceRepository? = null,
         preferredWorkspaceId: String? = null,
+        conversationId: String = "",
+        conversationImages: suspend () -> List<String> = { emptyList() },
+        conversationReferencedImages: suspend () -> Set<String> = { emptySet() },
     ): List<Tool> {
-        rpGrepContext.userName = userName.ifBlank { "用户" }
-        rpGrepContext.characterName = characterName.ifBlank { "角色卡" }
-        rpGrepContext.resultCount = rpGrepResultCount
         val tools = mutableListOf<Tool>()
         if (options.contains(LocalToolOption.JavascriptEngine)) {
             tools.add(javascriptTool)
@@ -309,6 +307,9 @@ class LocalTools(
             tools.add(calendarDeleteTool)
             tools.add(calendarRestoreTool)
         }
+        if (options.contains(LocalToolOption.Location)) {
+            tools.add(locationTool)
+        }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)
         }
@@ -317,7 +318,7 @@ class LocalTools(
             tools.add(phoneUseTool)
         }
         if (options.contains(LocalToolOption.RpGrep)) {
-            tools.add(rpGrepTool)
+            tools.add(buildRpGrepTool(userName, characterName, rpGrepResultCount))
         }
         if (options.contains(LocalToolOption.RpRandom)) {
             tools.add(rpRandomTool)
@@ -336,7 +337,15 @@ class LocalTools(
         }
         if (assistantId.isNotBlank()) {
             if (LocalToolOption.ThemeBuild in options) tools += buildThemeTools(settingsStore, assistantId)
-            if (LocalToolOption.Drawing in options) tools += buildDrawingTools(settingsStore, providerManager, filesManager, assistantId)
+            if (LocalToolOption.Drawing in options) tools += buildDrawingTools(
+                store = settingsStore,
+                providers = providerManager,
+                files = filesManager,
+                ownerId = assistantId,
+                conversationId = conversationId,
+                conversationImages = conversationImages,
+                conversationReferencedImages = conversationReferencedImages,
+            )
         }
         return tools
     }

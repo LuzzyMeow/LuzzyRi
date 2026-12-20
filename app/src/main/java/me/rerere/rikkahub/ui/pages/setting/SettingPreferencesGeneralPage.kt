@@ -26,6 +26,7 @@ import kotlin.math.roundToInt
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
+import me.rerere.rikkahub.data.datastore.ChatSendMode
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -87,6 +88,45 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_send_on_enter_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_send_on_enter_title)) },
                     )
+                }
+            }
+
+            item {
+                CardGroup {
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_chat_send_mode_title)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_chat_send_mode_desc)) },
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = ChatSendMode.entries,
+                            selected = settings.chatSendMode,
+                            onSelect = { mode ->
+                                vm.updateSettings { it.copy(chatSendMode = mode) }
+                            },
+                        ) { mode, selected ->
+                            ConnectedChoiceLabel(
+                                text = when (mode) {
+                                    ChatSendMode.QUEUE ->
+                                        stringResource(R.string.setting_display_page_chat_send_mode_queue)
+                                    ChatSendMode.INTERJECT ->
+                                        stringResource(R.string.setting_display_page_chat_send_mode_interject)
+                                },
+                                selected = selected,
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                when (settings.chatSendMode) {
+                                    ChatSendMode.QUEUE ->
+                                        R.string.setting_display_page_chat_send_mode_queue_desc
+                                    ChatSendMode.INTERJECT ->
+                                        R.string.setting_display_page_chat_send_mode_interject_desc
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 

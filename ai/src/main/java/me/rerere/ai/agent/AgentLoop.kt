@@ -20,6 +20,8 @@ import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.finishReasoning
+import me.rerere.ai.ui.toolStepIndexOrNull
+import me.rerere.ai.ui.withToolBatchMetadata
 import me.rerere.ai.util.json
 import java.io.File
 import java.net.URI
@@ -42,6 +44,7 @@ internal class AgentLoop(
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
+    private var totalToolCalls = 0
 
     init {
         val last = request.messages.lastOrNull()
@@ -130,7 +133,11 @@ internal class AgentLoop(
             // 成功 HTTP 却没有任何文本/思考/工具调用（例如只收到 Finish 的空流）不能静默当完成
             throw IllegalStateException("Empty model response: no visible content or tool call in this step")
         }
-        update(hooks.finishStep(generated, newPartsFrom = newPartsFrom).copy(finishedAt = now()))
+        update(
+            hooks.finishStep(generated, newPartsFrom = newPartsFrom)
+                .tagNewToolBatch(newPartsFrom)
+                .copy(finishedAt = now())
+        )
     }
 
     // 续写普通回复时最后一个 part 不是执行完的工具或通知，这时追加会把续写变成新的一轮
@@ -216,8 +223,29 @@ internal class AgentLoop(
             partsLeft = request.maxToolOutputNonTextParts,
             bytesLeft = request.maxToolOutputNonTextBytes,
         )
+        var stepToolCalls = 0
         for (tool in tools) {
             currentCoroutineContext().ensureActive()
+            val nextStepCall = stepToolCalls + 1
+            val nextTurnCall = totalToolCalls + 1
+            if (nextStepCall > request.maxToolCallsPerStep || nextTurnCall > request.maxToolCallsPerTurn) {
+                val limit = if (nextStepCall > request.maxToolCallsPerStep) {
+                    "per-step limit ${request.maxToolCallsPerStep}"
+                } else {
+                    "per-turn limit ${request.maxToolCallsPerTurn}"
+                }
+                updateTool(tool.toolCallId) {
+                    it.copy(
+                        output = errorOutput(
+                            "Tool call budget exceeded ($limit); this call was not executed."
+                        ),
+                        finishedAt = it.finishedAt,
+                    )
+                }
+                continue
+            }
+            stepToolCalls = nextStepCall
+            totalToolCalls = nextTurnCall
             // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
@@ -288,6 +316,26 @@ internal class AgentLoop(
     private suspend fun finish(reason: AgentFinishReason) {
         events.emit(AgentEvent.Finished(checkNotNull(message), reason))
     }
+}
+
+private fun UIMessage.tagNewToolBatch(newPartsFrom: Int): UIMessage {
+    val newTools = parts.drop(newPartsFrom).filterIsInstance<UIMessagePart.Tool>()
+    if (newTools.isEmpty()) return this
+    val nextStep = (parts.take(newPartsFrom)
+        .filterIsInstance<UIMessagePart.Tool>()
+        .mapNotNull { it.toolStepIndexOrNull() }
+        .maxOrNull() ?: 0) + 1
+    val batchId = "$id:$nextStep"
+    var changed = false
+    val updatedParts = parts.mapIndexed { index, part ->
+        if (index >= newPartsFrom && part is UIMessagePart.Tool) {
+            changed = true
+            part.withToolBatchMetadata(batchId = batchId, stepIndex = nextStep)
+        } else {
+            part
+        }
+    }
+    return if (changed) copy(parts = updatedParts) else this
 }
 
 private fun UIMessagePart?.isModelsTurn() =

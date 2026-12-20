@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.ai.uiscript.activeUiScriptsOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.flowOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import me.rerere.ui.components.RikkaConfirmDialog
@@ -87,6 +88,7 @@ import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Share04
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
@@ -97,6 +99,8 @@ import me.rerere.rikkahub.data.files.ChatFileCopy
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
+import me.rerere.rikkahub.data.model.effectiveLocalTools
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
@@ -122,6 +126,14 @@ import me.rerere.rikkahub.utils.navigateToChatPage
 import java.io.File
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import me.rerere.rikkahub.data.subagents.MessageChannel
+import me.rerere.rikkahub.data.subagents.SUB_AGENT_LEAD_RUN_ID
+import me.rerere.rikkahub.data.subagents.SendAgentMessageRequest
+import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
+import me.rerere.rikkahub.data.subagents.TaskCreateRequest
+import me.rerere.rikkahub.data.subagents.TaskUpdateRequest
+import me.rerere.rikkahub.ui.components.subagent.SubAgentTeamPanel
+import me.rerere.rikkahub.ui.components.subagent.SubAgentTeamSummaryBar
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.tools.AgentWorkState
 import me.rerere.rikkahub.data.ai.tools.AgentWorkStore
@@ -537,6 +549,7 @@ private fun ChatPageContent(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val workspaceRepository: WorkspaceRepository = koinInject()
+    val subAgentCoordinator: SubAgentCoordinator = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
 
     var previewMode by rememberSaveable { mutableStateOf(false) }
@@ -544,6 +557,20 @@ private fun ChatPageContent(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
+    var showNotePicker by remember { mutableStateOf(false) }
+    val subAgentTeam by remember(conversation.id) {
+        subAgentCoordinator.observeTeam(conversation.id.toString())
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val subAgentRuns by remember(subAgentTeam?.id) {
+        subAgentTeam?.id?.let { subAgentCoordinator.observeRuns(it) } ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val subAgentMessages by remember(subAgentTeam?.id) {
+        subAgentTeam?.id?.let { subAgentCoordinator.observeMessages(it) } ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val subAgentTasks by remember(subAgentTeam?.id) {
+        subAgentTeam?.id?.let { subAgentCoordinator.observeTaskViews(it) } ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var showSubAgentTeamPanel by rememberSaveable(conversation.id) { mutableStateOf(false) }
     val agentWorkStore: AgentWorkStore = koinInject()
     val agentWork by remember(conversation.id) {
         agentWorkStore.observe(conversation.id.toString())
@@ -628,6 +655,9 @@ private fun ChatPageContent(
                     drawerState = drawerState,
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
+                    showTeamEntry = subAgentTeam != null ||
+                        LocalToolOption.AgentTeam in setting.getStoredAssistantOf(conversation).effectiveLocalTools,
+                    onOpenTeam = { showSubAgentTeamPanel = true },
                     onNewChat = {
                         navigateToChatPage(navController)
                     },
@@ -665,6 +695,18 @@ private fun ChatPageContent(
                         state = agentWork,
                         onClick = { showAgentWorkSheet = true },
                     )
+                    if (subAgentRuns.isNotEmpty() || subAgentTasks.isNotEmpty() || subAgentMessages.isNotEmpty()) {
+                        SubAgentTeamSummaryBar(
+                            runs = subAgentRuns,
+                            tasks = subAgentTasks,
+                            unreadMessages = subAgentMessages.count { message ->
+                                message.senderRunId != "lead" &&
+                                    message.channel != MessageChannel.COMPLETION &&
+                                    message.readAt == null
+                            },
+                            onClick = { showSubAgentTeamPanel = true },
+                        )
+                    }
                     ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
@@ -855,7 +897,20 @@ private fun ChatPageContent(
                 vm = vm,
                 attachmentPickerActions = attachmentPickerActions,
                 onStartVoiceMode = onStartVoiceMode,
+                onOpenNotePicker = {
+                    showFilesSheet = false
+                    showNotePicker = true
+                },
                 onDismiss = { showFilesSheet = false },
+            )
+        }
+
+        if (showNotePicker) {
+            NoteChatPickerSheet(
+                conversationId = conversation.id,
+                inputState = inputState,
+                onDismiss = { showNotePicker = false },
+                onApplied = { vm.flushDraft() },
             )
         }
 
@@ -863,6 +918,112 @@ private fun ChatPageContent(
             AgentWorkSheet(
                 state = agentWork,
                 onDismiss = { showAgentWorkSheet = false },
+            )
+        }
+
+        if (showSubAgentTeamPanel) {
+            SubAgentTeamPanel(
+                runs = subAgentRuns,
+                messages = subAgentMessages,
+                tasks = subAgentTasks,
+                onDismiss = { showSubAgentTeamPanel = false },
+                onSendMessage = { text, targetRunId ->
+                    val team = subAgentCoordinator.ensureTeam(
+                        conversation.id.toString(),
+                        conversation.assistantId.toString(),
+                    )
+                    subAgentCoordinator.sendMessage(
+                        SendAgentMessageRequest(
+                            teamId = team.id,
+                            senderRunId = SUB_AGENT_LEAD_RUN_ID,
+                            targetRunId = targetRunId,
+                            channel = if (targetRunId == null) {
+                                MessageChannel.BROADCAST
+                            } else {
+                                MessageChannel.DIRECT
+                            },
+                            content = text,
+                        )
+                    )
+                },
+                onInterrupt = { runId ->
+                    subAgentTeam?.id?.let { teamId -> subAgentCoordinator.interrupt(teamId, runId) }
+                },
+                onCreateTask = { subject, description, scopes ->
+                    val team = subAgentCoordinator.ensureTeam(
+                        conversation.id.toString(),
+                        conversation.assistantId.toString(),
+                    )
+                    subAgentCoordinator.createTask(
+                        TaskCreateRequest(
+                            teamId = team.id,
+                            createdByRunId = SUB_AGENT_LEAD_RUN_ID,
+                            subject = subject,
+                            description = description,
+                            writeScopes = scopes,
+                        )
+                    )
+                },
+                onTaskAction = { view, action ->
+                    if (view.task.teamId == subAgentTeam?.id) {
+                        subAgentCoordinator.updateTask(
+                            TaskUpdateRequest(
+                                taskId = view.task.id,
+                                expectedRevision = view.task.revision,
+                                action = action,
+                                teamId = subAgentTeam?.id,
+                                actorRunId = SUB_AGENT_LEAD_RUN_ID,
+                            )
+                        )
+                    }
+                },
+                onTaskEdit = { view, subject, description, scopes ->
+                    if (view.task.teamId == subAgentTeam?.id) {
+                        subAgentCoordinator.updateTask(
+                            TaskUpdateRequest(
+                                taskId = view.task.id,
+                                expectedRevision = view.task.revision,
+                                action = "edit",
+                                teamId = subAgentTeam?.id,
+                                subject = subject,
+                                description = description,
+                                writeScopes = scopes,
+                                actorRunId = SUB_AGENT_LEAD_RUN_ID,
+                            )
+                        )
+                    }
+                },
+                onTaskDependencies = { view, blockedBy ->
+                    if (view.task.teamId == subAgentTeam?.id) {
+                        subAgentCoordinator.updateTask(
+                            TaskUpdateRequest(
+                                taskId = view.task.id,
+                                expectedRevision = view.task.revision,
+                                action = "set_dependencies",
+                                teamId = subAgentTeam?.id,
+                                blockedBy = blockedBy,
+                                actorRunId = SUB_AGENT_LEAD_RUN_ID,
+                            )
+                        )
+                    }
+                },
+                onTaskReassign = { view, ownerRunId ->
+                    if (view.task.teamId == subAgentTeam?.id && ownerRunId != null) {
+                        subAgentCoordinator.updateTask(
+                            TaskUpdateRequest(
+                                taskId = view.task.id,
+                                expectedRevision = view.task.revision,
+                                action = "reassign",
+                                teamId = subAgentTeam?.id,
+                                ownerRunId = ownerRunId,
+                                actorRunId = SUB_AGENT_LEAD_RUN_ID,
+                            )
+                        )
+                    }
+                },
+                onMarkRead = {
+                    subAgentTeam?.id?.let { subAgentCoordinator.markTeamMessagesRead(it) }
+                },
             )
         }
 
@@ -881,6 +1042,7 @@ private fun ChatFilesPickerSheet(
     vm: ChatVM,
     attachmentPickerActions: ChatAttachmentPickerActions,
     onStartVoiceMode: () -> Unit,
+    onOpenNotePicker: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
@@ -901,6 +1063,13 @@ private fun ChatFilesPickerSheet(
         sheetState = filesSheetState,
         onDismissRequest = { dismissAll() },
     ) {
+        NoteChatPickerEntryRow(
+            onClick = onOpenNotePicker,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 4.dp),
+        )
         FilesPicker(
             conversation = conversation,
             state = inputState,
@@ -944,6 +1113,8 @@ private fun TopBar(
     bigScreen: Boolean,
     hazeState: HazeState,
     showCapsuleBackground: Boolean,
+    showTeamEntry: Boolean,
+    onOpenTeam: () -> Unit,
     onNewChat: () -> Unit,
     onShowOverview: () -> Unit,
     onExport: () -> Unit,
@@ -1030,6 +1201,11 @@ private fun TopBar(
                     }
                 ) {
                     Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_chat))
+                }
+                if (showTeamEntry) {
+                    IconButton(onClick = onOpenTeam) {
+                        Icon(HugeIcons.UserGroup, stringResource(R.string.subagent_open_team))
+                    }
                 }
                 ChatPageMenu(
                     enabled = conversation.messageNodes.isNotEmpty(),

@@ -252,4 +252,14 @@ class ConversationInboxTest {
         assertTrue(removed is QueuedNotice)
         assertTrue(inbox.takeNotices().isEmpty())
     }
+
+    @Test
+    fun `front enqueue puts an interject message ahead of queued input`() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("queued"))
+        inbox.enqueue(text("interject"), front = true)
+
+        assertEquals(text("interject"), inbox.nextMessage()!!.parts)
+        assertEquals(text("queued"), inbox.nextMessage()!!.parts)
+    }
 }

@@ -8,6 +8,8 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.compaction.CompactionArchive
+import me.rerere.rikkahub.data.db.fts.MessageSearchResult
+import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.uuid.Uuid
@@ -19,20 +21,27 @@ suspend fun createHistoryToolsIfNeeded(
     conversationId: Uuid,
     conversationRepository: ConversationRepository,
     archive: CompactionArchive,
+): List<Tool> = createHistoryTools(
+    conversationId = conversationId,
+    archive = archive,
+    searchMessages = { query, id -> conversationRepository.searchMessages(query, id) },
+    findConversation = { id -> conversationRepository.getConversationById(id) },
+)
+
+internal fun createHistoryTools(
+    conversationId: Uuid,
+    archive: CompactionArchive,
+    searchMessages: suspend (String, Uuid) -> List<MessageSearchResult>,
+    findConversation: suspend (Uuid) -> Conversation?,
 ): List<Tool> {
-    val conversation = conversationRepository.getConversationById(conversationId) ?: return emptyList()
-    val hasCheckpoint = conversation.currentMessages.any { it.isContextCheckpoint }
-    val hasArchive = archive.list(conversationId.toString()).isNotEmpty()
-    val hasLargeToolOutput = conversation.currentMessages.any { message ->
-        message.getTools().any { tool ->
-            tool.output.filterIsInstance<UIMessagePart.Text>().any { it.text.length >= 4_000 }
-        }
-    }
-    if (!hasCheckpoint && !hasArchive && !hasLargeToolOutput) return emptyList()
+    // 工具 schema 必须随对话稳定存在：以前按“当前有没有 4000 字符工具输出”动态注册，
+    // 输出一长一短就会让工具列表在步骤之间变化，破坏提示词前缀缓存，也会让模型看到的
+    // [weave-mask ... call history_read(...)] 指引指向不存在的工具。NORMAL 记忆模式
+    // 下固定注册这三个只读历史工具，由 compaction 开关决定是否调用即可。
     return listOf(
         historyListTool(conversationId, archive),
-        historySearchTool(conversationId, conversationRepository, archive),
-        historyReadTool(conversationId, conversationRepository, archive),
+        historySearchTool(conversationId, archive, searchMessages),
+        historyReadTool(conversationId, archive, findConversation),
     )
 }
 
@@ -61,8 +70,8 @@ private fun historyListTool(conversationId: Uuid, archive: CompactionArchive): T
 
 private fun historySearchTool(
     conversationId: Uuid,
-    conversationRepository: ConversationRepository,
     archive: CompactionArchive,
+    searchMessages: suspend (String, Uuid) -> List<MessageSearchResult>,
 ): Tool = Tool(
     name = "history_search",
     description = "Search archived and current conversation history for exact text. Returns archiveId/messageId and physical [L#] line numbers; follow with history_read for full slices.",
@@ -92,12 +101,12 @@ private fun historySearchTool(
                 }
             }
             if (hits.size < HISTORY_SEARCH_LIMIT) {
-                conversationRepository.searchMessages(query, conversationId)
+                searchMessages(query, conversationId)
                     .take(HISTORY_SEARCH_LIMIT - hits.size)
                     .forEach { hit ->
                         hits += """{"messageId":"${hit.messageId}","nodeId":"${hit.nodeId}","text":${jsonEscape(hit.snippet)}}"""
                     }
-                }
+            }
             listOf(UIMessagePart.Text("""{"hits":[${hits.joinToString(",")}]}"""))
         }
     },
@@ -105,8 +114,8 @@ private fun historySearchTool(
 
 private fun historyReadTool(
     conversationId: Uuid,
-    conversationRepository: ConversationRepository,
     archive: CompactionArchive,
+    findConversation: suspend (Uuid) -> Conversation?,
 ): Tool = Tool(
     name = "history_read",
     description = "Read a slice of archived or current conversation history. Provide archiveId or messageId, optional lineStart/lineEnd (1-based), or pattern. Output lines are prefixed with physical [L#] numbers.",
@@ -131,7 +140,7 @@ private fun historyReadTool(
         val text = when {
             archiveId != null -> archive.lineText(conversationId.toString(), archiveId, pattern)
             messageId != null -> {
-                val conversation = conversationRepository.getConversationById(conversationId)
+                val conversation = findConversation(conversationId)
                 conversation?.messageNodes?.firstNotNullOfOrNull { node ->
                     node.messages.firstOrNull { it.id.toString() == messageId }
                 }?.parts?.flatMap { part ->

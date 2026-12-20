@@ -1,0 +1,8 @@
+<resources>
+    <string name="search_page_load_more">Load more</string>
+    <string name="search_page_loading_more">Loading…</string>
+    <string name="assistant_page_local_tools_semantic_search_title">Semantic search</string>
+    <string name="assistant_page_local_tools_semantic_search_desc">Search past conversations by meaning using the embedding model bound in Memory settings. Unavailable until an embedding model is bound.</string>
+    <string name="assistant_page_local_tools_semantic_search_unavailable">Currently unavailable: bind a valid embedding model in Memory settings and enable its provider.</string>
+    <string name="chat_message_tool_semantic_search">Semantic search: %1$s</string>
+</resources>

@@ -1,0 +1,32 @@
+<resources>
+    <string name="note_table_scroll_hint">Swipe horizontally to view the full table</string>
+    <string name="note_table_add_row">Add row</string>
+    <string name="note_table_add_column">Add column</string>
+    <string name="note_table_remove_row">Remove last row</string>
+    <string name="note_table_remove_column">Remove last column</string>
+    <string name="note_table_row_above">Insert row above</string>
+    <string name="note_table_row_below">Insert row below</string>
+    <string name="note_table_col_left">Insert column left</string>
+    <string name="note_table_col_right">Insert column right</string>
+    <string name="note_table_delete_row">Delete row</string>
+    <string name="note_table_delete_column">Delete column</string>
+    <string name="note_table_align_default">Align · default</string>
+    <string name="note_table_align_left">Align · left</string>
+    <string name="note_table_align_center">Align · center</string>
+    <string name="note_table_align_right">Align · right</string>
+    <string name="note_table_copy">Copy table</string>
+    <string name="note_table_export_csv">Export CSV</string>
+    <string name="note_table_csv_exported">CSV exported</string>
+    <string name="note_table_csv_failed">Failed to export CSV</string>
+    <string name="note_code_copy">Copy code</string>
+    <string name="note_image_description">Note image</string>
+    <string name="note_image_load_failed">Unable to load image</string>
+    <string name="mermaid_expand">Show full diagram</string>
+    <string name="mermaid_collapse">Collapse</string>
+    <string name="note_mode_edit">Edit</string>
+    <string name="note_mode_source">Source</string>
+    <string name="note_mode_split">Split</string>
+    <string name="note_mode_preview">Read</string>
+    <string name="note_live_done">Done</string>
+    <string name="note_status_bar">%1$d chars · line %2$d, col %3$d · UTF-8 · %4$s</string>
+</resources>

@@ -2,13 +2,12 @@ package me.rerere.rikkahub.data.ai.compaction
 
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.ai.rtk.RtkCompressor
 
 data class SnipResult(
     val messages: List<UIMessage>,
     val applied: Boolean,
     val savedTokens: Double,
+    val entries: List<MaskedTextEntry> = emptyList(),
 )
 
 object CompactionSnip {
@@ -20,9 +19,7 @@ object CompactionSnip {
         for (index in messages.indices.reversed()) {
             val message = messages[index]
             if (message.role == MessageRole.USER) turns++
-            tokens += message.parts.sumOf { part ->
-                if (part is UIMessagePart.Text) RtkCompressor.estimateTokens(part.text) else 0.0
-            }
+            tokens += CompactionEstimator.estimateMessage(message)
             if (turns > NativeCompactionDefaults.SNIP_KEEP_RECENT_TURNS &&
                 tokens > NativeCompactionDefaults.SNIP_KEEP_RECENT_TOKENS
             ) {
@@ -47,13 +44,9 @@ object CompactionSnip {
         if (saved < NativeCompactionDefaults.SNIP_MIN_SAVINGS_TOKENS) {
             return SnipResult(messages, false, 0.0)
         }
-        return SnipResult(masked.messages, true, saved)
+        return SnipResult(masked.messages, true, saved, masked.entries)
     }
 
     private fun estimate(messages: List<UIMessage>): Double =
-        messages.sumOf { message ->
-            message.parts.sumOf { part ->
-                if (part is UIMessagePart.Text) RtkCompressor.estimateTokens(part.text) else 0.0
-            }
-        }
+        CompactionEstimator.estimateMessages(messages)
 }

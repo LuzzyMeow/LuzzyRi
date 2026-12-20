@@ -53,14 +53,12 @@ class CraftStore private constructor(
     private val manifestLoader: () -> CraftManifest,
     private val providedAbi: String?,
     private val validateManifest: Boolean,
-    val photoCraftBackend: PhotoCraftBackendStore,
 ) {
     constructor(context: Context) : this(
         File(context.filesDir, DIR_NAME),
         { loadManifest(context) },
         null,
         true,
-        PhotoCraftBackendStore(context),
     )
 
     internal constructor(root: File, manifest: CraftManifest, abi: String) : this(
@@ -68,7 +66,6 @@ class CraftStore private constructor(
         { manifest },
         abi,
         false,
-        PhotoCraftBackendStore(),
     )
 
     private val stateFile = File(root, STATE_FILE)

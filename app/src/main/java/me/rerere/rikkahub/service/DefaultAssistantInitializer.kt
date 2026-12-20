@@ -9,13 +9,17 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.DefaultAssistant
 import me.rerere.rikkahub.data.ai.tools.WorkspaceToolDefaultApprovals
+import me.rerere.rikkahub.data.model.withEnabledSkillsAdded
 import me.rerere.rikkahub.data.model.WorkspaceStorageMount
 import me.rerere.rikkahub.data.model.sharedStorageRoot
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import java.io.File
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
+import org.koin.core.context.GlobalContext
+import kotlin.uuid.Uuid
 
 private const val DEFAULT_ROOTFS_URL =
     "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz"
@@ -38,7 +42,12 @@ class DefaultAssistantInitializer(
         DefaultAssistant.builtinSkillNames = withContext(Dispatchers.IO) {
             skillManager.listSkills().filter { it.builtin }.mapTo(hashSetOf()) { it.name }
         }
+        DefaultAssistant.defaultEnabledBuiltinSkillNames =
+            skillManager.builtinDefaultEnabledSkillNames()
         val settings = settingsStore.settingsFlow.first()
+        val previousDefaultAssistant = settings.assistants.firstOrNull { it.id == DefaultAssistant.id }
+        val newlyEnabledBuiltinSkills =
+            DefaultAssistant.defaultEnabledBuiltinSkillNames - previousDefaultAssistant?.builtInSkillsSeen.orEmpty()
         val embeddingModelId = settings.providers
             .flatMap { it.models }
             .firstOrNull { it.type == ModelType.EMBEDDING }
@@ -65,6 +74,28 @@ class DefaultAssistantInitializer(
                 assistants = listOf(builtIn) + others,
                 assistantId = if (current.assistants.isEmpty()) DefaultAssistant.id else current.assistantId,
             )
+        }
+        if (newlyEnabledBuiltinSkills.isNotEmpty() && previousDefaultAssistant != null) {
+            syncDefaultAssistantConversationSkills(newlyEnabledBuiltinSkills)
+        }
+    }
+
+    /**
+     * 升级后仅补齐一次老会话的 Skill 快照，幂等且不覆盖会话里的其他选择。
+     * 通过已启动的 Koin 获取仓库，避免改动构造签名与全局模块。
+     */
+    private suspend fun syncDefaultAssistantConversationSkills(skillNames: Set<String>) {
+        val repository = runCatching {
+            GlobalContext.get().get<ConversationRepository>()
+        }.getOrNull() ?: return
+        repository.getAllConversationIds().forEach { rawId ->
+            val id = runCatching { Uuid.parse(rawId) }.getOrNull() ?: return@forEach
+            val conversation = repository.getConversationById(id) ?: return@forEach
+            if (conversation.assistantId != DefaultAssistant.id) return@forEach
+            val updated = conversation.withEnabledSkillsAdded(skillNames)
+            if (updated != conversation) {
+                repository.updateConversationConfig(updated)
+            }
         }
     }
 

@@ -244,6 +244,29 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                     }
                                 )
                             }
+                            if (vm.hasMore) {
+                                item(key = "load_more") {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        TextButton(
+                                            onClick = { vm.loadMore() },
+                                            enabled = !vm.isLoadingMore,
+                                        ) {
+                                            Text(
+                                                stringResource(
+                                                    if (vm.isLoadingMore) {
+                                                        R.string.search_page_loading_more
+                                                    } else {
+                                                        R.string.search_page_load_more
+                                                    }
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

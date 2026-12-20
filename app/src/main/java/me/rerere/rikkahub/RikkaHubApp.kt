@@ -110,6 +110,9 @@ class RikkaHubApp : Application() {
         // Ensure the built-in default assistant and its workspace exist
         ensureDefaultAssistant()
 
+        // 把旧版 upload/ 下的头像与角色卡图片迁移到受保护目录
+        migrateProtectedMedia()
+
         // 旧角色记忆模式一次性幂等迁移（必须在角色记忆页读取前完成）
         migrateMemoryModes()
 
@@ -235,6 +238,16 @@ class RikkaHubApp : Application() {
                 get<DefaultAssistantInitializer>().ensure()
             }.onFailure {
                 Log.e(TAG, "ensureDefaultAssistant failed", it)
+            }
+        }
+    }
+
+    private fun migrateProtectedMedia() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                get<me.rerere.rikkahub.data.files.ProtectedMediaMigration>().run()
+            }.onFailure {
+                Log.e(TAG, "migrateProtectedMedia failed", it)
             }
         }
     }

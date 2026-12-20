@@ -78,6 +78,7 @@ import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.mcp.McpCommonOptions
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -118,6 +119,7 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
     val context = LocalContext.current
     // 草稿放在页面这一层，切到工具页再切回来不会丢掉没保存的修改
     var draft by remember { mutableStateOf(config) }
+    var showTopDeleteDialog by remember { mutableStateOf(false) }
 
     val onSave = {
         // 只合并基础设置里能改的字段，工具列表和 OAuth 状态以后台同步写回的为准
@@ -180,6 +182,11 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                 navigationIcon = {
                     BackButton()
                 },
+                actions = {
+                    IconButton(onClick = { showTopDeleteDialog = true }) {
+                        Icon(HugeIcons.Delete01, contentDescription = stringResource(R.string.delete))
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -232,6 +239,20 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                 }
             }
         }
+    }
+
+    RikkaConfirmDialog(
+        show = showTopDeleteDialog,
+        title = stringResource(R.string.confirm_delete),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            showTopDeleteDialog = false
+            onDelete()
+        },
+        onDismiss = { showTopDeleteDialog = false },
+    ) {
+        Text(stringResource(R.string.common_delete_confirm_message, draft.commonOptions.name.ifBlank { "MCP" }))
     }
 }
 
@@ -355,17 +376,7 @@ private fun McpCommonOptionsConfigure(
                 Switch(
                     checked = config.commonOptions.enable,
                     onCheckedChange = { enabled ->
-                        update(
-                            when (config) {
-                                is McpServerConfig.SseTransportServer -> config.copy(
-                                    commonOptions = config.commonOptions.copy(enable = enabled)
-                                )
-
-                                is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                    commonOptions = config.commonOptions.copy(enable = enabled)
-                                )
-                            }
-                        )
+                        update(config.copyCommon { it.copy(enable = enabled) })
                     }
                 )
             }
@@ -386,17 +397,7 @@ private fun McpCommonOptionsConfigure(
             OutlinedTextField(
                 value = config.commonOptions.name,
                 onValueChange = { name ->
-                    update(
-                        when (config) {
-                            is McpServerConfig.SseTransportServer -> config.copy(
-                                commonOptions = config.commonOptions.copy(name = name)
-                            )
-
-                            is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                commonOptions = config.commonOptions.copy(name = name)
-                            )
-                        }
-                    )
+                    update(config.copyCommon { it.copy(name = name) })
                 },
                 label = { Text(stringResource(R.string.setting_mcp_page_name)) },
                 modifier = Modifier.fillMaxWidth(),
@@ -421,11 +422,13 @@ private fun McpCommonOptionsConfigure(
         ) {
             val transportTypes = listOf(
                 "Streamable HTTP",
-                "SSE"
+                "SSE",
+                "Stdio"
             )
             val currentTypeIndex = when (config) {
                 is McpServerConfig.StreamableHTTPServer -> 0
                 is McpServerConfig.SseTransportServer -> 1
+                is McpServerConfig.StdioTransportServer -> 2
             }
 
             SingleChoiceSegmentedButtonRow(
@@ -440,19 +443,22 @@ private fun McpCommonOptionsConfigure(
                                     0 -> McpServerConfig.StreamableHTTPServer(
                                         id = config.id,
                                         commonOptions = config.commonOptions,
-                                        url = when (config) {
-                                            is McpServerConfig.SseTransportServer -> config.url
-                                            is McpServerConfig.StreamableHTTPServer -> config.url
-                                        }
+                                        url = config.httpUrlOrEmpty(),
                                     )
 
                                     1 -> McpServerConfig.SseTransportServer(
                                         id = config.id,
                                         commonOptions = config.commonOptions,
-                                        url = when (config) {
-                                            is McpServerConfig.SseTransportServer -> config.url
-                                            is McpServerConfig.StreamableHTTPServer -> config.url
-                                        }
+                                        url = config.httpUrlOrEmpty(),
+                                    )
+
+                                    2 -> McpServerConfig.StdioTransportServer(
+                                        id = config.id,
+                                        commonOptions = config.commonOptions.copy(oauth = null),
+                                        command = (config as? McpServerConfig.StdioTransportServer)?.command.orEmpty(),
+                                        args = (config as? McpServerConfig.StdioTransportServer)?.args.orEmpty(),
+                                        env = (config as? McpServerConfig.StdioTransportServer)?.env.orEmpty(),
+                                        cwd = (config as? McpServerConfig.StdioTransportServer)?.cwd.orEmpty(),
                                     )
 
                                     else -> config
@@ -470,61 +476,168 @@ private fun McpCommonOptionsConfigure(
 
         HorizontalDivider()
 
-        // 服务器地址配置
-        FormItem(
-            label = {
-                Text(stringResource(R.string.setting_mcp_page_server_url))
-            },
-            description = {
-                Text(
-                    when (config) {
-                        is McpServerConfig.SseTransportServer -> stringResource(R.string.setting_mcp_page_sse_url_desc)
-                        is McpServerConfig.StreamableHTTPServer -> stringResource(R.string.setting_mcp_page_streamable_http_url_desc)
-                    }
+        if (config is McpServerConfig.StdioTransportServer) {
+            FormItem(
+                label = { Text(stringResource(R.string.luzzy_mcp_stdio_command)) },
+                description = { Text(stringResource(R.string.luzzy_mcp_stdio_command_desc)) }
+            ) {
+                OutlinedTextField(
+                    value = config.command,
+                    onValueChange = { update(config.copy(command = it)) },
+                    label = { Text(stringResource(R.string.luzzy_mcp_stdio_command)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.luzzy_mcp_stdio_command_placeholder)) },
                 )
             }
-        ) {
-            OutlinedTextField(
-                value = when (config) {
-                    is McpServerConfig.SseTransportServer -> config.url
-                    is McpServerConfig.StreamableHTTPServer -> config.url
-                },
-                onValueChange = { url ->
-                    update(
-                        when (config) {
-                            is McpServerConfig.SseTransportServer -> config.copy(url = url)
-                            is McpServerConfig.StreamableHTTPServer -> config.copy(url = url)
+            HorizontalDivider()
+            FormItem(
+                label = { Text(stringResource(R.string.luzzy_mcp_stdio_args)) },
+                description = { Text(stringResource(R.string.luzzy_mcp_stdio_args_desc)) }
+            ) {
+                OutlinedTextField(
+                    value = config.args.joinToString("\n"),
+                    onValueChange = { text ->
+                        update(config.copy(args = text.lines().filter { it.isNotBlank() }))
+                    },
+                    label = { Text(stringResource(R.string.luzzy_mcp_stdio_args)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                    maxLines = 5,
+                )
+            }
+            HorizontalDivider()
+            FormItem(
+                label = { Text(stringResource(R.string.luzzy_mcp_stdio_cwd)) },
+                description = { Text(stringResource(R.string.luzzy_mcp_stdio_cwd_desc)) }
+            ) {
+                OutlinedTextField(
+                    value = config.cwd,
+                    onValueChange = { update(config.copy(cwd = it)) },
+                    label = { Text(stringResource(R.string.luzzy_mcp_stdio_cwd)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.luzzy_mcp_stdio_cwd_placeholder)) },
+                )
+            }
+            HorizontalDivider()
+            FormItem(
+                label = { Text(stringResource(R.string.luzzy_mcp_stdio_env)) },
+                description = { Text(stringResource(R.string.luzzy_mcp_stdio_env_desc)) }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    config.env.forEachIndexed { index, (envName, envValue) ->
+                        val isSecret = me.rerere.rikkahub.data.ai.mcp.McpSecretPolicy.isSensitiveEnv(envName)
+                        var valueVisible by rememberSaveable(envName) { mutableStateOf(false) }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                OutlinedTextField(
+                                    value = envName,
+                                    onValueChange = { name ->
+                                        val updated = config.env.toMutableList()
+                                        updated[index] = name.trim() to updated[index].second
+                                        update(config.copy(env = updated))
+                                    },
+                                    label = { Text(stringResource(R.string.setting_mcp_page_header_name)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = envValue,
+                                    onValueChange = { value ->
+                                        val updated = config.env.toMutableList()
+                                        updated[index] = updated[index].first to value.trim()
+                                        update(config.copy(env = updated))
+                                    },
+                                    label = { Text(stringResource(R.string.setting_mcp_page_header_value)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    visualTransformation = if (!isSecret || valueVisible) {
+                                        VisualTransformation.None
+                                    } else {
+                                        PasswordVisualTransformation()
+                                    },
+                                    trailingIcon = if (isSecret) {
+                                        {
+                                            IconButton(onClick = { valueVisible = !valueVisible }) {
+                                                Icon(
+                                                    if (valueVisible) HugeIcons.ViewOff else HugeIcons.View,
+                                                    contentDescription = null,
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                )
+                            }
+                            IconButton(onClick = {
+                                val updated = config.env.toMutableList()
+                                updated.removeAt(index)
+                                update(config.copy(env = updated))
+                            }) {
+                                Icon(HugeIcons.Delete01, stringResource(R.string.setting_mcp_page_delete_header))
+                            }
                         }
-                    )
-                },
-                label = { Text(stringResource(R.string.setting_mcp_page_url_label)) },
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = {
+                    }
+                    Button(
+                        onClick = { update(config.copy(env = config.env + ("" to ""))) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(HugeIcons.Add01, stringResource(R.string.setting_mcp_page_add_header))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.setting_mcp_page_add_header))
+                    }
+                }
+            }
+        } else {
+            // 服务器地址配置
+            FormItem(
+                label = { Text(stringResource(R.string.setting_mcp_page_server_url)) },
+                description = {
                     Text(
                         when (config) {
-                            is McpServerConfig.SseTransportServer -> stringResource(R.string.setting_mcp_page_sse_url_placeholder)
-                            is McpServerConfig.StreamableHTTPServer -> stringResource(R.string.setting_mcp_page_streamable_http_url_placeholder)
+                            is McpServerConfig.SseTransportServer -> stringResource(R.string.setting_mcp_page_sse_url_desc)
+                            is McpServerConfig.StreamableHTTPServer -> stringResource(R.string.setting_mcp_page_streamable_http_url_desc)
+                            is McpServerConfig.StdioTransportServer -> ""
                         }
                     )
                 }
-            )
-        }
-
-        HorizontalDivider()
-
-        // 请求头配置
-        FormItem(
-            label = {
-                Text(stringResource(R.string.setting_mcp_page_custom_headers))
-            },
-            description = {
-                Text(stringResource(R.string.setting_mcp_page_custom_headers_desc))
-            }
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                config.commonOptions.headers.forEachIndexed { index, header ->
+                OutlinedTextField(
+                    value = config.httpUrlOrEmpty(),
+                    onValueChange = { url ->
+                        update(
+                            when (config) {
+                                is McpServerConfig.SseTransportServer -> config.copy(url = url)
+                                is McpServerConfig.StreamableHTTPServer -> config.copy(url = url)
+                                is McpServerConfig.StdioTransportServer -> config
+                            }
+                        )
+                    },
+                    label = { Text(stringResource(R.string.setting_mcp_page_url_label)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            when (config) {
+                                is McpServerConfig.SseTransportServer -> stringResource(R.string.setting_mcp_page_sse_url_placeholder)
+                                is McpServerConfig.StreamableHTTPServer -> stringResource(R.string.setting_mcp_page_streamable_http_url_placeholder)
+                                is McpServerConfig.StdioTransportServer -> ""
+                            }
+                        )
+                    }
+                )
+            }
+
+            HorizontalDivider()
+
+            // 请求头配置
+            FormItem(
+                label = { Text(stringResource(R.string.setting_mcp_page_custom_headers)) },
+                description = { Text(stringResource(R.string.setting_mcp_page_custom_headers_desc)) }
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    config.commonOptions.headers.forEachIndexed { index, header ->
                     var headerName by remember(header.first) { mutableStateOf(header.first) }
                     var headerValue by remember(header.second) { mutableStateOf(header.second) }
                     var headerValueVisible by rememberSaveable { mutableStateOf(false) }
@@ -542,17 +655,7 @@ private fun McpCommonOptionsConfigure(
                                         config.commonOptions.headers.toMutableList()
                                     updatedHeaders[index] =
                                         it.trim() to updatedHeaders[index].second
-                                    update(
-                                        when (config) {
-                                            is McpServerConfig.SseTransportServer -> config.copy(
-                                                commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                            )
-
-                                            is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                                commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                            )
-                                        }
-                                    )
+                                    update(config.copyCommon { it.copy(headers = updatedHeaders) })
                                 },
                                 label = { Text(stringResource(R.string.setting_mcp_page_header_name)) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -566,17 +669,7 @@ private fun McpCommonOptionsConfigure(
                                     val updatedHeaders =
                                         config.commonOptions.headers.toMutableList()
                                     updatedHeaders[index] = updatedHeaders[index].first to it.trim()
-                                    update(
-                                        when (config) {
-                                            is McpServerConfig.SseTransportServer -> config.copy(
-                                                commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                            )
-
-                                            is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                                commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                            )
-                                        }
-                                    )
+                                    update(config.copyCommon { it.copy(headers = updatedHeaders) })
                                 },
                                 label = { Text(stringResource(R.string.setting_mcp_page_header_value)) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -595,17 +688,7 @@ private fun McpCommonOptionsConfigure(
                         IconButton(onClick = {
                             val updatedHeaders = config.commonOptions.headers.toMutableList()
                             updatedHeaders.removeAt(index)
-                            update(
-                                when (config) {
-                                    is McpServerConfig.SseTransportServer -> config.copy(
-                                        commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                    )
-
-                                    is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                        commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                    )
-                                }
-                            )
+                            update(config.copyCommon { it.copy(headers = updatedHeaders) })
                         }) {
                             Icon(
                                 HugeIcons.Delete01,
@@ -619,17 +702,7 @@ private fun McpCommonOptionsConfigure(
                     onClick = {
                         val updatedHeaders = config.commonOptions.headers.toMutableList()
                         updatedHeaders.add("" to "")
-                        update(
-                            when (config) {
-                                is McpServerConfig.SseTransportServer -> config.copy(
-                                    commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                )
-
-                                is McpServerConfig.StreamableHTTPServer -> config.copy(
-                                    commonOptions = config.commonOptions.copy(headers = updatedHeaders)
-                                )
-                            }
-                        )
+                        update(config.copyCommon { it.copy(headers = updatedHeaders) })
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -641,8 +714,19 @@ private fun McpCommonOptionsConfigure(
                     Text(stringResource(R.string.setting_mcp_page_add_header))
                 }
             }
+            }
         }
     }
+}
+
+private fun McpServerConfig.copyCommon(
+    transform: (McpCommonOptions) -> McpCommonOptions,
+): McpServerConfig = clone(commonOptions = transform(commonOptions))
+
+private fun McpServerConfig.httpUrlOrEmpty(): String = when (this) {
+    is McpServerConfig.SseTransportServer -> url
+    is McpServerConfig.StreamableHTTPServer -> url
+    is McpServerConfig.StdioTransportServer -> ""
 }
 
 @Composable

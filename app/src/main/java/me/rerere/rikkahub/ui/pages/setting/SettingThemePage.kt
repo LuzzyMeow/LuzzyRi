@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,12 +74,14 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
         containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
                 modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
                 contentPadding = PaddingValues(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item {
+                item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
                             text = packages.firstOrNull { it.id == active.id }?.let { it.name.ifBlank { it.id } }
@@ -136,7 +141,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                     }
                 }
                 if (packages.isNotEmpty()) {
-                    item {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = stringResource(R.string.setting_page_theme_setting),
                             style = MaterialTheme.typography.titleMedium,
@@ -175,18 +180,28 @@ private fun ThemeChoice(name: String, swatch: Color, selected: Boolean, onClick:
     Surface(
         selected = selected,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp).semantics { role = Role.RadioButton },
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
+        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(
-            Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Spacer(Modifier.size(24.dp).background(swatch, CircleShape))
-            Text(name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            RadioButton(selected = selected, onClick = null)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.size(20.dp).background(swatch, CircleShape))
+                Spacer(Modifier.weight(1f))
+                RadioButton(selected = selected, onClick = null)
+            }
+            Text(
+                text = name,
+                modifier = Modifier.fillMaxWidth(),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
     }
 }

@@ -344,7 +344,8 @@ class RpMemoryManager(
 
     fun applyEnhancedRecall(messages: List<UIMessage>, recalls: List<RpMemoryRecall>): List<UIMessage> {
         if (recalls.isEmpty()) return messages
-        val index = messages.indexOfLast { it.role == MessageRole.USER }
+        // 只挂到本轮真正的用户消息上：合成的时间/工作区提醒和压缩检查点都不是用户输入。
+        val index = findEnhancedRecallTargetIndex(messages)
         if (index < 0) return messages
         val block = buildString {
             appendLine("<enhanced_memory_recall>")
@@ -810,3 +811,8 @@ private fun xmlText(value: Any?): String = value.toString()
     .replace("&", "&amp;")
     .replace("<", "&lt;")
     .replace(">", "&gt;")
+
+internal fun findEnhancedRecallTargetIndex(messages: List<UIMessage>): Int =
+    messages.indexOfLast {
+        it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint
+    }

@@ -6,7 +6,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -48,7 +50,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  */
 @Composable
 fun rememberPermissionState(
-    permissions: Set<PermissionInfo>
+    permissions: Set<PermissionInfo>,
+    onPermissionResult: ((Map<String, Boolean>) -> Unit)? = null,
 ): PermissionState {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
@@ -58,12 +61,14 @@ fun rememberPermissionState(
     val permissionState = remember(permissions) {
         PermissionState(permissions, context, activity)
     }
+    val currentOnPermissionResult by rememberUpdatedState(onPermissionResult)
 
     // 多个权限请求启动器
     val multiplePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         permissionState.handlePermissionResult(results)
+        currentOnPermissionResult?.invoke(results)
     }
 
     // 单个权限请求启动器
@@ -76,6 +81,7 @@ fun rememberPermissionState(
 
         lastRequestedPermission?.let { permission ->
             permissionState.handleSinglePermissionResult(permission, granted)
+            currentOnPermissionResult?.invoke(mapOf(permission to granted))
         }
     }
 
@@ -99,6 +105,11 @@ fun rememberPermissionState(
                 Lifecycle.Event.ON_RESUME -> {
                     // 恢复时也刷新一次，确保状态最新
                     permissionState.refreshPermissionStates()
+                    currentOnPermissionResult?.invoke(
+                        permissionState.permissionStates.mapValues { (_, status) ->
+                            status == PermissionStatus.Granted
+                        }
+                    )
                 }
 
                 else -> {}

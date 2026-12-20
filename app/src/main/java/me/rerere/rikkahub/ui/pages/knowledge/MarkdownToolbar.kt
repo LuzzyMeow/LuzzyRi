@@ -60,6 +60,7 @@ import me.rerere.hugeicons.stroke.TextStrikethrough
 import me.rerere.hugeicons.stroke.TextUnderline
 import me.rerere.hugeicons.stroke.Undo
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.pages.note.AntheiaNoteColors
 
 // ---- Markdown 工具栏（§3.6 / §4.5）----
 //
@@ -291,9 +292,9 @@ private fun markdownToolIcon(id: MarkdownToolId): ImageVector = when (id) {
 
 // 28dp 按钮 × 13 个 + 3 条分隔线 ≈ 391dp，能放进常见 360–411dp 宽的手机；
 // 更窄的屏幕由外层 `horizontalScroll` 兜底，不会把按钮压成 0 宽。
-private val ToolbarButtonWidth = 28.dp
-private val ToolbarButtonHeight = 34.dp
-private val ToolbarIconSize = 18.dp
+private val ToolbarButtonWidth = 40.dp
+private val ToolbarButtonHeight = 40.dp
+private val ToolbarIconSize = 20.dp
 private val ToolbarSeparatorGap = 4.dp
 private val ToolbarIconShape = RoundedCornerShape(8.dp)
 
@@ -309,6 +310,7 @@ internal fun MarkdownToolbar(
     canUndo: Boolean,
     canRedo: Boolean,
     headingLevel: Int,
+    noteColors: AntheiaNoteColors? = null,
     onAction: (MarkdownToolbarAction) -> Unit,
     onHeadingLevel: (Int) -> Unit,
     onUndo: () -> Unit,
@@ -345,7 +347,7 @@ internal fun MarkdownToolbar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = noteColors?.surface ?: MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier
@@ -359,6 +361,7 @@ internal fun MarkdownToolbar(
                 headingLevel = headingLevel,
                 canUndo = canUndo,
                 canRedo = canRedo,
+                noteColors = noteColors,
                 onHeadingLevel = onHeadingLevel,
                 onClick = handleClick,
             )
@@ -367,6 +370,7 @@ internal fun MarkdownToolbar(
                 headingLevel = headingLevel,
                 canUndo = canUndo,
                 canRedo = canRedo,
+                noteColors = noteColors,
                 onHeadingLevel = onHeadingLevel,
                 onClick = handleClick,
             )
@@ -380,6 +384,7 @@ private fun MarkdownToolbarRow(
     headingLevel: Int,
     canUndo: Boolean,
     canRedo: Boolean,
+    noteColors: AntheiaNoteColors?,
     onHeadingLevel: (Int) -> Unit,
     onClick: (MarkdownToolId) -> Unit,
 ) {
@@ -389,12 +394,13 @@ private fun MarkdownToolbarRow(
     ) {
         groups.forEachIndexed { groupIndex, group ->
             if (groupIndex > 0) {
-                MarkdownToolbarSeparator()
+                MarkdownToolbarSeparator(noteColors)
             }
             group.forEach { id ->
                 if (id == MarkdownToolId.TEXT_STYLE) {
                     TextStyleMenuButton(
                         headingLevel = headingLevel,
+                        noteColors = noteColors,
                         onPick = onHeadingLevel,
                     )
                 } else {
@@ -416,6 +422,7 @@ private fun MarkdownToolbarRow(
                         description = description,
                         enabled = enabled,
                         selected = selected,
+                        noteColors = noteColors,
                         onClick = { onClick(id) },
                     )
                 }
@@ -425,13 +432,13 @@ private fun MarkdownToolbarRow(
 }
 
 @Composable
-private fun MarkdownToolbarSeparator() {
+private fun MarkdownToolbarSeparator(noteColors: AntheiaNoteColors?) {
     Box(
         modifier = Modifier
             .padding(horizontal = ToolbarSeparatorGap)
             .width(1.dp)
-            .height(18.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant),
+            .height(20.dp)
+            .background(noteColors?.border ?: MaterialTheme.colorScheme.outlineVariant),
     )
 }
 
@@ -441,11 +448,20 @@ private fun MarkdownToolbarButton(
     description: String,
     enabled: Boolean,
     selected: Boolean,
+    noteColors: AntheiaNoteColors?,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val containerColor = if (selected) colorScheme.secondaryContainer else Color.Transparent
-    val contentColor = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
+    val containerColor = if (selected) {
+        noteColors?.surfaceAlt ?: colorScheme.secondaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        noteColors?.text ?: colorScheme.onSecondaryContainer
+    } else {
+        noteColors?.textMuted ?: colorScheme.onSurfaceVariant
+    }
 
     Box(
         modifier = Modifier
@@ -472,6 +488,7 @@ private fun MarkdownToolbarButton(
 @Composable
 private fun TextStyleMenuButton(
     headingLevel: Int,
+    noteColors: AntheiaNoteColors?,
     onPick: (Int) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -481,6 +498,7 @@ private fun TextStyleMenuButton(
             description = stringResource(R.string.knowledge_note_md_text_style),
             enabled = true,
             selected = expanded || headingLevel > 0,
+            noteColors = noteColors,
             onClick = { expanded = true },
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {

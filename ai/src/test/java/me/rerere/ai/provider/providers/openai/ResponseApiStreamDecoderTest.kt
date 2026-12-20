@@ -50,6 +50,7 @@ class ResponseApiStreamDecoderTest {
                         put("total_tokens", 30)
                         put("input_tokens_details", buildJsonObject {
                             put("cached_tokens", 4)
+                            put("cache_write_tokens", 2)
                         })
                     })
                 })
@@ -58,7 +59,13 @@ class ResponseApiStreamDecoderTest {
 
         assertTrue(result.completed)
         assertEquals(
-            TokenUsage(promptTokens = 10, completionTokens = 20, cachedTokens = 4, totalTokens = 30),
+            TokenUsage(
+                promptTokens = 10,
+                completionTokens = 20,
+                cachedTokens = 4,
+                totalTokens = 30,
+                cacheWriteTokens = 2,
+            ),
             (result.chunks[0] as StreamChunk.Usage).usage,
         )
         assertEquals(

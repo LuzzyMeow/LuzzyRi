@@ -23,6 +23,7 @@ import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import kotlin.uuid.Uuid
 
 private const val SORT_ORDER_PREF_KEY = "search_page_sort_order"
+private const val SEARCH_PAGE_SIZE = 50
 
 enum class MessageSearchScope {
     CURRENT_ASSISTANT,
@@ -35,6 +36,8 @@ private data class SearchRequest(
     val scope: MessageSearchScope,
     val assistantId: Uuid?,
     val debounce: Boolean,
+    val offset: Int = 0,
+    val append: Boolean = false,
 )
 
 class SearchVM(
@@ -59,6 +62,10 @@ class SearchVM(
         private set
     var results by mutableStateOf<List<MessageSearchResult>>(emptyList())
         private set
+    var hasMore by mutableStateOf(false)
+        private set
+    var isLoadingMore by mutableStateOf(false)
+        private set
     var isLoading by mutableStateOf(false)
         private set
     var isRebuilding by mutableStateOf(false)
@@ -80,6 +87,18 @@ class SearchVM(
                         search()
                     }
                 }
+        }
+        viewModelScope.launch {
+            isRebuilding = true
+            rebuildProgress = 0 to 0
+            try {
+                val rebuilt = conversationRepo.ensureMessageSearchIndex { current, total ->
+                    rebuildProgress = current to total
+                }
+                if (rebuilt && searchQuery.isNotBlank()) search()
+            } finally {
+                isRebuilding = false
+            }
         }
     }
 
@@ -105,7 +124,12 @@ class SearchVM(
         requestSearch()
     }
 
-    private fun requestSearch(debounce: Boolean = false) {
+    fun loadMore() {
+        if (!hasMore || isLoading || isLoadingMore || searchQuery.isBlank()) return
+        requestSearch(append = true, offset = results.size)
+    }
+
+    private fun requestSearch(debounce: Boolean = false, offset: Int = 0, append: Boolean = false) {
         val assistantId = when (searchScope) {
             MessageSearchScope.CURRENT_ASSISTANT -> currentAssistantId
             MessageSearchScope.ALL_ASSISTANTS -> null
@@ -117,6 +141,8 @@ class SearchVM(
                 scope = searchScope,
                 assistantId = assistantId,
                 debounce = debounce,
+                offset = offset,
+                append = append,
             )
         )
     }
@@ -136,18 +162,30 @@ class SearchVM(
     }
 
     private suspend fun performSearch(request: SearchRequest) {
-        results = emptyList()
+        if (!request.append) {
+            results = emptyList()
+            hasMore = false
+        }
         if (request.query.isBlank() ||
             (request.scope == MessageSearchScope.CURRENT_ASSISTANT && request.assistantId == null)
         ) {
             return
         }
-        isLoading = true
+        if (request.append) isLoadingMore = true else isLoading = true
         try {
             if (request.debounce) delay(300L)
-            results = conversationRepo.searchMessages(request.query, request.sort, request.assistantId)
+            val fetched = conversationRepo.searchMessages(
+                keyword = request.query,
+                sort = request.sort,
+                assistantId = request.assistantId,
+                limit = SEARCH_PAGE_SIZE + 1,
+                offset = request.offset,
+            )
+            val page = fetched.take(SEARCH_PAGE_SIZE)
+            results = if (request.append) results + page else page
+            hasMore = fetched.size > SEARCH_PAGE_SIZE
         } finally {
-            isLoading = false
+            if (request.append) isLoadingMore = false else isLoading = false
         }
     }
 }

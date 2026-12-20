@@ -1,6 +1,6 @@
 # 对话内工具管理协议
 
-状态：生效，对应 LuzzyRi 2.3.0 / 204。
+状态：生效，对应 LuzzyRi 2.4.0 / 205。
 
 本文是 `worldbook_*`、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
 
@@ -40,6 +40,7 @@
 | `resource_in_use` | 目标仍被其他角色、会话或绑定引用，无法按当前参数删除/归档。 |
 | `conflict` | 并发版本不匹配或状态已变化。 |
 | `last_role` | 不能删除或归档最后一个活动角色。 |
+| `manual_configuration_required` | 模型尝试创建、修改、复制、导入、恢复或试连任何 stdio MCP（含对已保存 stdio 配置的 overrides/顶层字段试连）；stdio 只能由用户在设置 → MCP 手动配置与测试。 |
 | `operation_failed` | 写入、导入、恢复或外部请求失败；会返回可读原因。 |
 | `connection_test_failed` / `refresh_failed` | MCP 连接测试或工具刷新失败；`failure.category` 进一步区分连接、认证、权限、超时、限流、服务端与协议错误。 |
 
@@ -97,19 +98,20 @@
 
 ### 2.1 工具清单
 
-`skill_list`、`skill_get`、`skill_create`、`skill_update`、`skill_save`、`skill_set_enabled`、`skill_unbind`、`skill_delete`、`skill_copy`、`skill_validate`、`skill_history`、`skill_restore`、`skill_export`、`skill_import`、`skill_archive`、`skill_archive_list`、`skill_restore_archive`。
+`skill_list`、`skill_get`、`skill_create`、`skill_update`、`skill_save`、`skill_set_enabled`、`skill_unbind`、`skill_delete`、`skill_copy`、`skill_validate`、`skill_history`、`skill_restore`、`skill_export`、`skill_import`、`skill_archive`、`skill_archive_list`、`skill_restore_archive`、`skill_file_list`、`skill_file_read`、`skill_files_apply`。
 
 ### 2.2 字段与边界
 
-- 可编辑：`name`（通过 `new_name`）、`description`、`body`、完整 `content`、`enabled`。
+- 可编辑：`name`（通过 `new_name`）、`description`、`body`、完整 `content`、`enabled`，以及 `license`、`compatibility`、`category`、`tags`、任意嵌套 `metadata` 与 `version`；未知顶层字段保留，`metadata` 支持深度合并与 `null` 删除键。
 - 完整 `content` 与 `new_name` / `description` / `body` 互斥；局部修改只需传要改的字段。
 - 只读：`source`（`builtin`/`user`）、`builtin`、`revision`、`history_count`、`content_hash`、`updated_at`。
 - 内置 Skill 只读；用户 Skill 才能编辑或归档。仍被其他角色绑定的 Skill 不能删除或归档，返回 `referenced_by`。
-- `skill_update` / `skill_save` 支持 `expected_revision`；`skill_copy` 生成新名称并保留完整包与附件；`skill_import` 支持 `target_name`、`overwrite`、`bind`、`dry_run`，并拒绝重复路径与越界路径。
+- `skill_update` / `skill_save` 支持 `expected_revision`（整包摘要）；`skill_revision` 为完整 Skill 包内容摘要；`skill_copy` 生成新名称并保留完整包与附件；`skill_import` 支持 `target_name`、`overwrite`、`bind`、`dry_run`，并拒绝重复路径与越界路径。
+- 大包通过 `skill_file_list`（分页）与 `skill_file_read`（路径/偏移/长度分片）访问，修改用 `skill_files_apply`（`dry_run`、`expected_revision`、历史快照与失败回滚）；磁盘包上限 5,000 文件 / 单文件 16 MiB / 128 MiB，内联包 200 文件 / 2 MiB 单文件 / 10 MiB。
 
 ### 2.3 校验、历史与输出
 
-- `skill_validate` 和 `skill_create` 的 `dry_run` 返回 frontmatter、必需字段、YAML 格式、名称规则及字段/行号问题。
+- `skill_validate` 和 `skill_create` 的 `dry_run` 返回 frontmatter、必需字段、YAML 格式、名称规则及字段/行号问题；`profile` 支持 `default`、`agent-skills`、`luzzy-distill`，后者仅静态检查并明确 `python_scripts_run=false`。
 - 写入前 `dry_run` 返回统一 diff（`added_lines`、`removed_lines`、`unified_diff`）；`skill_update` / `skill_save` / `skill_import` 失败时回滚文件与绑定。
 - 每次内容修改默认先归档旧版本（`save_revision` 默认 true）；`skill_history` 返回 `revision`、`reason`、`version`、时间；`skill_restore` 按 revision 恢复并保留附件。
 - `skill_export` 输出 `format: "luzzyri-skill-package-v1"`、`SKILL.md` 与附件；`skill_import` 可直接消费该包。成功写入返回前后快照、`changed_fields`、`changed_files` 与最终绑定状态。
@@ -122,7 +124,7 @@
 
 ### 3.2 配置字段与凭据
 
-可编辑字段：`name`、`url`、`transport`、`enabled`、`headers`、`remove_headers`、`oauth`、`clear_oauth_secrets`、`connect_timeout_seconds`、`read_timeout_seconds`、`write_timeout_seconds`、`call_timeout_seconds`、`max_reconnect_attempts`、`reconnect_base_delay_ms`、`reconnect_max_delay_ms`、`follow_redirects`。
+可编辑字段：`name`、`url`、`transport`、`enabled`、`headers`、`remove_headers`、`oauth`、`clear_oauth_secrets`、`connect_timeout_seconds`、`read_timeout_seconds`、`write_timeout_seconds`、`call_timeout_seconds`、`max_reconnect_attempts`、`reconnect_base_delay_ms`、`reconnect_max_delay_ms`、`follow_redirects`。`transport=stdio` 时使用 `command`（必填）、`args`、`cwd`、`env`。
 
 `oauth` 对象支持字段级补丁，字段包括 `enabled`、`client_id`、`client_secret`、`authorization_endpoint`、`token_endpoint`、`registration_endpoint`、`redirect_uri`、`scope`、`access_token`、`refresh_token`、`expires_at`（毫秒时间戳，`0` 表示未知/不过期）。认证与令牌字段在读取结果中固定脱敏。
 
@@ -132,7 +134,9 @@
 
 - `mcp_update` 未传字段保持原值；连接参数传 `null` 恢复默认；`headers` 整体替换，`remove_headers` 删除指定请求头；`oauth` 传对象做字段补丁，传 `null` 清除；`clear_oauth_secrets=true` 清除 `client_secret` / `access_token` / `refresh_token`。
 - 敏感请求头、OAuth 密钥和 URL 查询参数在普通读取、差异、测试错误、导入导出和归档摘要中脱敏；占位符 `••••••••` 可用于保留旧敏感值。
-- `url` 只接受 `http/https`；`transport` 仅 `streamable_http` / `sse`；超时、重连、退避、重定向均有类型与范围校验，失败返回 `field` 与 `issues`。
+- `transport` 支持 `streamable_http`、`sse` 与 `stdio`；HTTP 模式 `url` 只接受 `http/https`，stdio 模式要求非空 `command` 并用 `ProcessBuilder` 参数数组启动本机子进程。`env` 中疑似密钥项（TOKEN/SECRET/KEY/AUTH/PASSWORD 等）加密落盘、解码恢复，连接键包含 command/args/env/cwd。超时、重连、退避、重定向均有类型与范围校验，失败返回 `field` 与 `issues`。
+- 模型侧 `mcp_create` 的 schema 暴露 `transport`、`command`、`args`、`env`、`cwd` 且仅强制 `name`（HTTP/SSE 需 `url`，stdio 需 `command`）；为防止提示词注入启动任意本机进程，模型只能对 stdio 使用 `dry_run=true` 获取校验预览，任何非 dry-run 的 `mcp_create`/`mcp_update`/`mcp_copy`/`mcp_import`/`mcp_restore` 或 `mcp_test_connection` 遇到 stdio（包括已有绑定及临时覆盖）都返回 `manual_configuration_required`，由用户在 设置 → MCP 手动配置并测试。模型侧的 `mcp_refresh_tools` 仍可用于已绑定的既有 stdio 服务器。
+- stdio 连接启动失败（命令不存在、工作目录无效、传输初始化异常或握手失败）会销毁已启动子进程并把状态写为 `McpStatus.Error`，不得停留在 `Connecting` 或泄漏进程。
 - 支持 `expected_revision` / `expected_fingerprint`；并发变化返回 `conflict`。
 
 ### 3.4 连接测试、刷新与工具管理
@@ -268,5 +272,5 @@
 | `craft_run(commands=[{id:"convert",params:{...}}])` | 纯格式/质量转换走 `convert`；缩放/色彩空间走 `image.imageSize`/`image.mode.*` + `run` |
 | `craft_run(commands=[{id:"batch",params:{actions,in,out,...}}])` | 批量处理目录，输出目录必须位于 `/workspace` |
 
-- 路径限定在 `/workspace` 下；`craft_help(app=photocraft)` 会补充上述 CLI 伪操作并返回后端状态。未安装时返回 `status=not_installed` 与具体原因。
-- 后端目录可在角色 Craft 工具页配置，默认 `D:\.Luzzy\Tool\.skills\luzzy-craft\PhotoCraft`；Android 实际执行 Craft 安装目录，Rootfs 自定义路径需通过 `--version` 检查后才启用。
+- 路径限定在 `/workspace` 下；`craft_help(app=photocraft)` 会补充上述 CLI 伪操作并返回安装状态。未安装时返回 `status=not_installed` 与具体原因。
+- PhotoCraft 从 2.4.0 起与其他 Craft 工具完全一致：统一从 `app/src/main/assets/craft/manifest.json` 安装到私有 `files/craft/<app>/<version>/` 并挂载 `/craft`，通过 Rootfs 执行 `photocraft-cli`；不再提供专属桌面后端目录配置或独立 `PhotoCraftBackend` 解析层。

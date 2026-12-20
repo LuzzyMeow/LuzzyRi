@@ -8,25 +8,44 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 class ConversationToolCallsTest {
     @Test
-    fun `messages whose unexecuted tools cannot resume are dropped before generating`() {
+    fun `messages whose unexecuted tools cannot resume keep finished results and mark interrupted`() {
         val user = UIMessage.user("run it")
         val answered = toolReply(ToolApprovalState.Pending)
         val stale = toolReply(ToolApprovalState.Pending)
+        val hit = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "done-call",
+                    toolName = "workspace_shell",
+                    input = "{}",
+                    output = listOf(UIMessagePart.Text("""{"stdout":"ok"}""")),
+                ),
+                stale.getTools().single(),
+            ),
+        )
         val conversation = Conversation.ofId(Uuid.random()).copy(
             messageNodes = listOf(
                 user.toMessageNode(),
-                MessageNode(messages = listOf(answered, stale), selectIndex = 1),
+                MessageNode(messages = listOf(answered, hit), selectIndex = 1),
             )
         )
 
         val cleaned = conversation.withoutUnresumableToolCalls()
 
-        assertEquals(listOf(user.id, answered.id), cleaned.currentMessages.map { it.id })
-        assertEquals(listOf(answered.id), cleaned.messageNodes[1].messages.map { it.id })
+        assertEquals(listOf(user.id, hit.id), cleaned.currentMessages.map { it.id })
+        assertEquals(listOf(answered.id, hit.id), cleaned.messageNodes[1].messages.map { it.id })
+        val tools = cleaned.currentMessages.last().getTools()
+        assertEquals("""{"stdout":"ok"}""", tools.first().outputText())
+        val interrupted = tools.last()
+        assertTrue(interrupted.isExecuted)
+        assertTrue(interrupted.outputText().contains("interrupted"))
+        assertTrue(interrupted.outputText().contains("unknown"))
     }
 
     @Test
@@ -38,10 +57,12 @@ class ConversationToolCallsTest {
             messageNodes = listOf(earlierStale.toMessageNode(), user.toMessageNode(), pending.toMessageNode())
         )
 
-        // 只清理要发给模型的节点：之前的节点照常去掉，被重新生成的节点保留
+        // 只处理要发给模型的节点：之前的未完成工具补中断结果，被重新生成的节点保留
         val cleaned = conversation.withoutUnresumableToolCalls(untilNode = 2)
 
-        assertEquals(listOf(user.id, pending.id), cleaned.currentMessages.map { it.id })
+        assertEquals(listOf(earlierStale.id, user.id, pending.id), cleaned.currentMessages.map { it.id })
+        assertTrue(cleaned.currentMessages.first().getTools().single().isExecuted)
+        assertFalse(cleaned.currentMessages.last().getTools().single().isExecuted)
     }
 
     @Test
@@ -56,12 +77,41 @@ class ConversationToolCallsTest {
     }
 
     @Test
-    fun `node left without messages is removed`() {
+    fun `interrupted auto tool keeps node and gets unknown result`() {
         val conversation = Conversation.ofId(Uuid.random()).copy(
             messageNodes = listOf(UIMessage.user("hi").toMessageNode(), toolReply(ToolApprovalState.Auto).toMessageNode())
         )
 
-        assertEquals(1, conversation.withoutUnresumableToolCalls().messageNodes.size)
+        val cleaned = conversation.withoutUnresumableToolCalls()
+        assertEquals(2, cleaned.messageNodes.size)
+        val tool = cleaned.currentMessages.last().getTools().single()
+        assertTrue(tool.isExecuted)
+        assertTrue(tool.outputText().contains("unknown"))
+    }
+
+    @Test
+    fun `approved tool that already started is marked interrupted instead of replayed`() {
+        val startedTool = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Tool(
+                    toolCallId = "started-call",
+                    toolName = "workspace_shell",
+                    input = "{}",
+                    approvalState = ToolApprovalState.Approved,
+                    startedAt = Clock.System.now(),
+                )
+            ),
+        )
+        val conversation = Conversation.ofId(Uuid.random()).copy(
+            messageNodes = listOf(startedTool.toMessageNode())
+        )
+
+        val tool = conversation.withoutUnresumableToolCalls().currentMessages.single().getTools().single()
+
+        assertTrue(tool.isExecuted)
+        assertTrue(tool.outputText().contains("interrupted"))
+        assertTrue(tool.outputText().contains("Verify external state"))
     }
 
     @Test
@@ -90,4 +140,7 @@ class ConversationToolCallsTest {
             )
         ),
     )
+
+    private fun UIMessagePart.Tool.outputText() =
+        output.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
 }

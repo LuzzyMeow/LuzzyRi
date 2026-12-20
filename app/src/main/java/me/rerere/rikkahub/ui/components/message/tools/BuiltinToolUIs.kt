@@ -65,7 +65,9 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Calendar03
 import me.rerere.hugeicons.stroke.CalendarAdd01
 import me.rerere.hugeicons.stroke.SmartPhone01
+import me.rerere.hugeicons.stroke.Stop
 import me.rerere.hugeicons.stroke.Time02
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -639,6 +641,111 @@ object ChartDisplayToolUI : ToolUIRenderer {
         }
     }
 }
+
+object DrawImageToolUI : ToolUIRenderer {
+    override val toolName: String = "draw_image"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
+
+    private fun prompt(context: ToolUIContext): String =
+        context.arguments.getStringContent("prompt").orEmpty()
+            .replace('\n', ' ')
+            .take(60)
+
+    private fun referenceCount(context: ToolUIContext): Int {
+        val refs = context.arguments.jsonObjectOrNull?.get("reference_images") as? JsonArray
+        val fromSource = context.arguments.getStringContent("reference_source")?.isNotBlank() == true
+        return (refs?.size ?: 0) + if (fromSource) 1 else 0
+    }
+
+    @Composable
+    override fun title(context: ToolUIContext): String {
+        val count = referenceCount(context)
+        val prompt = prompt(context)
+        return if (count > 0) {
+            stringResource(R.string.chat_message_tool_draw_image_reference, count, prompt)
+        } else {
+            stringResource(R.string.chat_message_tool_draw_image, prompt)
+        }
+    }
+
+    override fun hasSummary(context: ToolUIContext): Boolean = prompt(context).isNotBlank()
+
+    @Composable
+    override fun Summary(context: ToolUIContext) {
+        Text(
+            text = prompt(context),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.shimmer(isLoading = context.loading),
+        )
+    }
+}
+
+object DrawImageShowToolUI : ToolUIRenderer {
+    override val toolName: String = "draw_image_show"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.MagicWand01
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        stringResource(R.string.chat_message_tool_draw_image_show)
+}
+
+class SubAgentToolUI(override val toolName: String) : ToolUIRenderer {
+    override fun icon(context: ToolUIContext): ImageVector = when (toolName) {
+        "wait_agent" -> HugeIcons.Time02
+        "send_message", "read_messages" -> HugeIcons.Message02
+        "interrupt_agent" -> HugeIcons.Stop
+        "semantic_search" -> HugeIcons.GlobalSearch
+        else -> HugeIcons.UserGroup
+    }
+
+    @Composable
+    override fun title(context: ToolUIContext): String = when (toolName) {
+        "spawn_agent" -> stringResource(
+            R.string.chat_message_tool_subagent_spawn,
+            context.arguments.getStringContent("name").orEmpty(),
+        )
+        "list_agents" -> stringResource(R.string.chat_message_tool_subagent_list)
+        "wait_agent" -> stringResource(R.string.chat_message_tool_subagent_wait)
+        "interrupt_agent" -> stringResource(R.string.chat_message_tool_subagent_interrupt)
+        "send_message" -> stringResource(R.string.chat_message_tool_subagent_send)
+        "read_messages" -> stringResource(R.string.chat_message_tool_subagent_read)
+        "task_create" -> stringResource(
+            R.string.chat_message_tool_subagent_task_create,
+            context.arguments.getStringContent("subject").orEmpty(),
+        )
+        "task_list" -> stringResource(R.string.chat_message_tool_subagent_task_list)
+        "task_get" -> stringResource(R.string.chat_message_tool_subagent_task_get)
+        "task_update" -> stringResource(R.string.chat_message_tool_subagent_task_update)
+        "task_delete" -> stringResource(R.string.chat_message_tool_subagent_task_delete)
+        "semantic_search" -> stringResource(
+            R.string.chat_message_tool_semantic_search,
+            context.arguments.getStringContent("query").orEmpty(),
+        )
+        "get_location" -> stringResource(R.string.chat_message_tool_get_location)
+        else -> super.title(context)
+    }
+}
+
+val subAgentToolUIs: List<ToolUIRenderer> = listOf(
+    "spawn_agent",
+    "list_agents",
+    "wait_agent",
+    "interrupt_agent",
+    "send_message",
+    "read_messages",
+    "task_create",
+    "task_list",
+    "task_get",
+    "task_update",
+    "task_delete",
+    "semantic_search",
+    "get_location",
+).map(::SubAgentToolUI)
 
 @Composable
 private fun ScreenTimePreview(content: JsonElement, apps: List<JsonElement>) {

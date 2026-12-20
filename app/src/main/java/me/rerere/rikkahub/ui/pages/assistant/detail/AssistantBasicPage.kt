@@ -43,6 +43,7 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
@@ -136,11 +137,28 @@ internal fun AssistantBasicContent(
     )
 
     val filesManager: FilesManager = koinInject()
+    val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = koinInject()
     val adjustAvatar = useCropLauncher(
         onCroppedImageReady = { uri ->
             // 裁剪器在回调返回后立刻删除临时文件，必须先复制再更新。
-            val localUri = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()
-            localUri?.let { onUpdate(assistant.copy(avatar = Avatar.Image(it.toString()))) }
+            val localUri = filesManager.createProtectedFileCopy(uri, displayName = "avatar.png")
+            localUri?.let {
+                val previousUrl = (assistant.avatar as? Avatar.Image)?.url
+                val nextAssistant = assistant.copy(avatar = Avatar.Image(it.toString()))
+                onUpdate(nextAssistant)
+                if (previousUrl != null && previousUrl != it.toString()) {
+                    val snapshot = settingsStore.settingsFlow.value.let { settings ->
+                        settings.copy(
+                            assistants = settings.assistants.map { item ->
+                                if (item.id == assistant.id) nextAssistant else item
+                            },
+                        )
+                    }
+                    if (previousUrl !in protectedMediaReferencedBySettings(snapshot)) {
+                        filesManager.deleteProtectedMedia(previousUrl)
+                    }
+                }
+            }
         },
         aspectRatio = 1f,
     )

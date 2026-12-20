@@ -159,10 +159,13 @@ class ProviderKeyRuntime internal constructor(
         }
         val model = pricing.modelFor(modelId) ?: return 0.0
         if (model.fixedPriceUsd > 0.0) return model.fixedPriceUsd
-        val inputTokens = max(0, usage.promptTokens - usage.cachedTokens)
+        val cacheWriteTokens = usage.cacheWriteTokens.coerceAtLeast(0)
+        val inputTokens = max(0, usage.promptTokens - usage.cachedTokens - cacheWriteTokens)
         val cachedTokens = usage.cachedTokens.coerceAtLeast(0)
         return inputTokens * model.inputPerTokenUsd +
             cachedTokens * model.cachedPerTokenUsd +
+            // 价格表暂无独立的 cache write 单价，按普通 input 价计入，不遗漏这部分用量
+            cacheWriteTokens * model.inputPerTokenUsd +
             usage.completionTokens * model.outputPerTokenUsd
     }
 

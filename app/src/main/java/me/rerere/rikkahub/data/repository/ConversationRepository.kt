@@ -251,8 +251,9 @@ class ConversationRepository(
     }
 
     fun searchConversations(titleKeyword: String): Flow<List<Conversation>> {
+        val pattern = escapeLikePattern(titleKeyword)
         return conversationDAO
-            .searchConversations(titleKeyword)
+            .searchConversations(pattern)
             .map { flow ->
                 flow.map { entity ->
                     conversationEntityToConversation(entity, emptyList())
@@ -266,7 +267,7 @@ class ConversationRepository(
             initialLoadSize = INITIAL_LOAD_SIZE,
             enablePlaceholders = false
         ),
-        pagingSourceFactory = { conversationDAO.searchConversationsPaging(titleKeyword) }
+        pagingSourceFactory = { conversationDAO.searchConversationsPaging(escapeLikePattern(titleKeyword)) }
     ).flow.map { pagingData ->
         pagingData.map { entity ->
             conversationSummaryToConversation(entity)
@@ -274,8 +275,9 @@ class ConversationRepository(
     }
 
     fun searchConversationsOfAssistant(assistantId: Uuid, titleKeyword: String): Flow<List<Conversation>> {
+        val pattern = escapeLikePattern(titleKeyword)
         return conversationDAO
-            .searchConversationsOfAssistant(assistantId.toString(), titleKeyword)
+            .searchConversationsOfAssistant(assistantId.toString(), pattern)
             .map { flow ->
                 flow.map { entity ->
                     conversationEntityToConversation(entity, emptyList())
@@ -293,7 +295,7 @@ class ConversationRepository(
             pagingSourceFactory = {
                 conversationDAO.searchConversationsOfAssistantPaging(
                     assistantId.toString(),
-                    titleKeyword
+                    escapeLikePattern(titleKeyword)
                 )
             }
         ).flow.map { pagingData ->
@@ -452,11 +454,37 @@ class ConversationRepository(
         keyword: String,
         sort: MessageSearchSort = MessageSearchSort.RELEVANCE,
         assistantId: Uuid? = null,
-    ) = messageFtsManager.search(keyword, sort, assistantId?.let { listOf(it.toString()) })
+        limit: Int = 50,
+        offset: Int = 0,
+    ) = messageFtsManager.search(
+        keyword = keyword,
+        sort = sort,
+        assistantIds = assistantId?.let { listOf(it.toString()) },
+        limit = limit,
+        offset = offset,
+    )
 
     /** 只在 [assistantIds] 这些助手的对话里搜索 */
     suspend fun searchMessagesOfAssistants(keyword: String, assistantIds: Set<Uuid>) =
         messageFtsManager.search(keyword, MessageSearchSort.RELEVANCE, assistantIds.map { it.toString() })
+
+    /** 加载某角色的全部会话及消息，供语义检索按需构建候选集。 */
+    suspend fun getAllConversationsOfAssistantWithMessages(assistantId: Uuid): List<Conversation> {
+        return conversationDAO.getAllOfAssistant(assistantId.toString()).map { entity ->
+            val nodes = loadMessageNodes(entity.id)
+            conversationEntityToConversation(entity, nodes)
+        }
+    }
+
+    /** 首次升级后 FTS 表可能为空；有历史会话时后台自动补建一次索引。 */
+    suspend fun ensureMessageSearchIndex(
+        onProgress: (current: Int, total: Int) -> Unit = { _, _ -> },
+    ): Boolean {
+        if (!messageFtsManager.isEmpty()) return false
+        if (conversationDAO.getAllIds().isEmpty()) return false
+        rebuildAllIndexes(onProgress)
+        return true
+    }
 
     suspend fun rebuildAllIndexes(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }) {
         messageFtsManager.deleteAll()
@@ -469,6 +497,20 @@ class ConversationRepository(
             messageFtsManager.indexConversation(conversation)
             onProgress(index + 1, total)
         }
+    }
+
+    private fun escapeLikePattern(keyword: String): String = buildString {
+        append('%')
+        keyword.forEach { ch ->
+            when (ch) {
+                '\\', '%', '_' -> {
+                    append('\\')
+                    append(ch)
+                }
+                else -> append(ch)
+            }
+        }
+        append('%')
     }
 
     fun conversationToConversationEntity(conversation: Conversation): ConversationEntity {

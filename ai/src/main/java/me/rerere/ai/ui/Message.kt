@@ -5,6 +5,11 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.Model
@@ -12,6 +17,25 @@ import me.rerere.ai.util.json
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+
+internal const val TOOL_BATCH_ID_METADATA: String = "toolBatchId"
+internal const val TOOL_STEP_INDEX_METADATA: String = "toolStepIndex"
+
+internal fun UIMessagePart.Tool.toolBatchIdOrNull(): String? =
+    metadata?.get(TOOL_BATCH_ID_METADATA)?.jsonPrimitive?.contentOrNull
+
+internal fun UIMessagePart.Tool.toolStepIndexOrNull(): Int? =
+    metadata?.get(TOOL_STEP_INDEX_METADATA)?.jsonPrimitive?.intOrNull
+
+internal fun UIMessagePart.Tool.withToolBatchMetadata(
+    batchId: String,
+    stepIndex: Int,
+): UIMessagePart.Tool {
+    val updated = (metadata ?: JsonObject(emptyMap())).toMutableMap()
+    updated[TOOL_BATCH_ID_METADATA] = JsonPrimitive(batchId)
+    updated[TOOL_STEP_INDEX_METADATA] = JsonPrimitive(stepIndex)
+    return copy(metadata = JsonObject(updated))
+}
 
 // 公共消息抽象, 具体的Provider实现会转换为API接口需要的DTO
 @Serializable

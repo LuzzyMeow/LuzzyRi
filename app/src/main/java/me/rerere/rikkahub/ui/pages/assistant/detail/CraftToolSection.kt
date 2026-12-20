@@ -82,10 +82,6 @@ import me.rerere.rikkahub.data.craft.CraftState
 import me.rerere.rikkahub.data.craft.InstalledCraft
 import me.rerere.rikkahub.data.craft.PythonRuntimeManager
 import me.rerere.rikkahub.data.craft.PythonRuntimeState
-import me.rerere.rikkahub.data.craft.PhotoCraftBackendStore
-import me.rerere.rikkahub.data.craft.PhotoCraftBackendPathKind
-import me.rerere.rikkahub.data.craft.DEFAULT_PHOTOCRAFT_BACKEND_DIRECTORY
-import me.rerere.rikkahub.data.craft.classifyPhotoCraftBackendPath
 import me.rerere.rikkahub.data.craft.compareCraftVersions
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -806,7 +802,6 @@ internal fun CraftAppSheet(
     appId: String,
     apps: List<CraftApp>,
     craftState: CraftState,
-    photoCraftBackend: PhotoCraftBackendStore,
     abi: String,
     installProgress: CraftInstallProgress?,
     onInstall: (String) -> Unit,
@@ -824,7 +819,6 @@ internal fun CraftAppSheet(
     }
     val state = craftStateOf(app, installed, configured, assistant.isBuiltIn, progress, abi)
     var confirmDelete by remember(appId) { mutableStateOf(false) }
-    var backendDraft by remember(appId) { mutableStateOf(photoCraftBackend.directory.value) }
     val reducedMotion = remember { !ValueAnimator.areAnimatorsEnabled() }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -890,53 +884,6 @@ internal fun CraftAppSheet(
                 }
             }
 
-            if (appId == "photocraft") {
-                Text(
-                    text = stringResource(R.string.craft_photocraft_backend_title),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = stringResource(
-                        R.string.craft_photocraft_backend_desc,
-                        DEFAULT_PHOTOCRAFT_BACKEND_DIRECTORY,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = backendDraft,
-                    onValueChange = { backendDraft = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.craft_photocraft_backend_label)) },
-                )
-                Text(
-                    text = when (classifyPhotoCraftBackendPath(backendDraft)) {
-                        PhotoCraftBackendPathKind.WINDOWS ->
-                            stringResource(R.string.craft_photocraft_backend_kind_windows)
-                        PhotoCraftBackendPathKind.ROOTFS ->
-                            stringResource(R.string.craft_photocraft_backend_kind_rootfs)
-                        PhotoCraftBackendPathKind.HOST ->
-                            stringResource(R.string.craft_photocraft_backend_kind_host)
-                        PhotoCraftBackendPathKind.BLANK ->
-                            stringResource(R.string.craft_photocraft_backend_kind_blank)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = { backendDraft = photoCraftBackend.save(backendDraft) },
-                    ) {
-                        Text(stringResource(R.string.common_save))
-                    }
-                    TextButton(
-                        onClick = { backendDraft = photoCraftBackend.reset() },
-                    ) {
-                        Text(stringResource(R.string.craft_photocraft_backend_reset))
-                    }
-                }
-            }
         }
     }
 

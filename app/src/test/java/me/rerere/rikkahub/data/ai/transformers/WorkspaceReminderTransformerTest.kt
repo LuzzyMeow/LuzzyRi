@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import kotlinx.coroutines.test.runTest
+import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -105,5 +106,34 @@ class WorkspaceReminderTransformerTest {
     fun `empty workspace cwd context is omitted`() {
         assertNull(buildWorkspaceCwdPrompt(cwd = null, agentsPath = null, agentsContent = null))
         assertNull(buildWorkspaceCwdPrompt(cwd = "   ", agentsPath = null, agentsContent = null))
+    }
+
+    @Test
+    fun `cwd reminder replaces tail instead of duplicating`() {
+        val base = listOf(UIMessage.system("sys"), UIMessage.user("hello"))
+
+        val first = base.withWorkspaceCwdReminder("<workspace_cwd>cwd A</workspace_cwd>")
+        val again = first.withWorkspaceCwdReminder("<workspace_cwd>cwd A</workspace_cwd>")
+        val moved = again.withWorkspaceCwdReminder("<workspace_cwd>cwd B</workspace_cwd>")
+
+        assertEquals(3, first.size)
+        assertTrue(first.last().isSynthetic)
+        assertTrue(again === first)
+        assertEquals(3, moved.size)
+        assertTrue(moved.last().toText().contains("cwd B"))
+        assertEquals(1, moved.count { it.toText().contains("<workspace_cwd>") })
+    }
+
+    @Test
+    fun `workspace prompt is not appended twice`() {
+        val base = listOf(UIMessage.system("sys"), UIMessage.user("hi"))
+        val prompt = "<workspace>rules</workspace>"
+
+        val once = base.withWorkspacePrompt(prompt)
+        val twice = once.withWorkspacePrompt(prompt)
+
+        assertEquals(2, twice.size)
+        assertTrue(twice.first().toText().contains(prompt))
+        assertTrue(twice === once)
     }
 }

@@ -445,14 +445,14 @@ object RpHubSnapshotMigration {
             mime.contains("gif") -> "gif"
             else -> "png"
         }
-        val entity = runCatching {
-            filesManager.saveUploadFromBytes(
-                bytes = bytes,
+        val uri = runCatching {
+            filesManager.createProtectedFilesByByteArrays(
+                byteArrays = listOf(bytes),
                 displayName = "${name.ifBlank { "luzzyrp" }}.$extension",
                 mimeType = mime,
-            )
+            ).firstOrNull()
         }.getOrNull() ?: return Avatar.Dummy
-        return Avatar.Image(filesManager.getFile(entity).toURI().toString())
+        return Avatar.Image(uri.toString())
     }
 
     private fun stableUuid(seed: String): Uuid {

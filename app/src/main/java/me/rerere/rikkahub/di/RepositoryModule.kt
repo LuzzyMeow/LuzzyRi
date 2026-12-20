@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.craft.CraftCatalog
 import me.rerere.rikkahub.data.craft.CraftInstaller
 import me.rerere.rikkahub.data.craft.CraftRunner
@@ -14,6 +15,7 @@ import me.rerere.rikkahub.data.craft.CraftWorkspaceCleanup
 import me.rerere.rikkahub.data.craft.PythonRuntimeManager
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.ProtectedMediaMigration
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
@@ -26,6 +28,13 @@ import me.rerere.rikkahub.data.repository.MemoryFactSourceRepository
 import me.rerere.rikkahub.data.repository.NoteRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.subagents.ProviderSubAgentExecutor
+import me.rerere.rikkahub.data.subagents.SubAgentCollaboration
+import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
+import me.rerere.rikkahub.data.subagents.SubAgentExecutor
+import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
+import me.rerere.rikkahub.data.subagents.SubAgentRepository
+import me.rerere.rikkahub.data.subagents.SubAgentStore
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.workspace.ProotShellRunner
@@ -201,10 +210,42 @@ val repositoryModule = module {
     }
 
     single {
+        ProtectedMediaMigration(get(), get(), get(), get())
+    }
+
+    single {
         SkillManager(get(), get())
     }
 
     single {
         DeepSeekMigrator(get(), get(), get(), get())
+    }
+
+    single<SubAgentRepository> { SubAgentRepository(get()) }
+    single<SubAgentStore> { get<SubAgentRepository>() }
+    single { SubAgentCollaboration(get<SubAgentStore>()) }
+    single { SubAgentToolRegistry() }
+    single<SubAgentExecutor> {
+        ProviderSubAgentExecutor(
+            get(),
+            get(),
+            get<SubAgentStore>(),
+            get<SubAgentCollaboration>(),
+            get<ConversationRepository>(),
+            get<SubAgentToolRegistry>(),
+            workspaceToolsForSubAgent = { assistantId, conversationId, cwd ->
+                get<ChatToolFactory>().workspaceToolsForSubAgent(assistantId, conversationId, cwd)
+            },
+        )
+    }
+    single(createdAtStart = true) {
+        SubAgentCoordinator(
+            get<SubAgentStore>(),
+            get(),
+            get<AppScope>(),
+            get<SubAgentCollaboration>(),
+        ).also { coordinator ->
+            get<AppScope>().launch(Dispatchers.IO) { coordinator.recoverInterruptedRuns() }
+        }
     }
 }

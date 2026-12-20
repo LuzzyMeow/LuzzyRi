@@ -28,8 +28,11 @@ import me.rerere.ai.ui.ServerToolStatus
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.toolBatchIdOrNull
+import me.rerere.ai.ui.toolStepIndexOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,6 +56,8 @@ class AgentLoopTest {
         maxToolBatchOutputChars: Int = DEFAULT_MAX_TOOL_BATCH_OUTPUT_CHARS,
         maxToolOutputNonTextParts: Int = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_PARTS,
         maxToolOutputNonTextBytes: Long = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_BYTES,
+        maxToolCallsPerStep: Int = DEFAULT_MAX_TOOL_CALLS_PER_STEP,
+        maxToolCallsPerTurn: Int = DEFAULT_MAX_TOOL_CALLS_PER_TURN,
     ) = AgentRequest(
         provider = provider,
         providerSetting = ProviderSetting.OpenAI(),
@@ -65,6 +70,8 @@ class AgentLoopTest {
         maxToolBatchOutputChars = maxToolBatchOutputChars,
         maxToolOutputNonTextParts = maxToolOutputNonTextParts,
         maxToolOutputNonTextBytes = maxToolOutputNonTextBytes,
+        maxToolCallsPerStep = maxToolCallsPerStep,
+        maxToolCallsPerTurn = maxToolCallsPerTurn,
     )
 
     private suspend fun runToEnd(
@@ -131,6 +138,97 @@ class AgentLoopTest {
         assertEquals(listOf("search"), second.params.tools.map { it.name })
         // 第二步新生成的 part 从工具调用之后开始
         assertEquals(listOf(0, 1), hooks.newPartsFrom)
+    }
+
+    @Test
+    fun `tools from each model step carry separate batch metadata`() = runTest {
+        val search = tool("search") { ok() }
+        provider.stream {
+            toolCall("call-1", "search")
+            finish()
+        }
+        provider.stream {
+            toolCall("call-2", "search")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val finished = runToEnd(request(tools = listOf(search))).finished()
+        val tools = finished.message.getTools()
+
+        assertEquals(2, tools.size)
+        assertNotNull(tools[0].toolBatchIdOrNull())
+        assertNotNull(tools[1].toolBatchIdOrNull())
+        assertNotEquals(tools[0].toolBatchIdOrNull(), tools[1].toolBatchIdOrNull())
+        assertEquals(1, tools[0].toolStepIndexOrNull())
+        assertEquals(2, tools[1].toolStepIndexOrNull())
+    }
+
+    @Test
+    fun `tool calls beyond per-step budget are refused and paired with error results`() = runTest {
+        var executed = 0
+        val search = tool("search") {
+            executed++
+            ok()
+        }
+        provider.stream {
+            toolCall("call-1", "search")
+            toolCall("call-2", "search")
+            toolCall("call-3", "search")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val finished = runToEnd(
+            request(tools = listOf(search), maxToolCallsPerStep = 2)
+        ).finished()
+        val tools = finished.message.getTools()
+
+        assertEquals(2, executed)
+        assertEquals(3, tools.size)
+        assertTrue(tools.all { it.isExecuted })
+        assertEquals("ok", tools[0].outputText())
+        assertEquals("ok", tools[1].outputText())
+        assertTrue(tools[2].outputText().contains("per-step limit 2"))
+    }
+
+    @Test
+    fun `tool calls beyond per-turn budget are refused across steps`() = runTest {
+        var executed = 0
+        val search = tool("search") {
+            executed++
+            ok()
+        }
+        provider.stream {
+            toolCall("call-1", "search")
+            toolCall("call-2", "search")
+            finish()
+        }
+        provider.stream {
+            toolCall("call-3", "search")
+            toolCall("call-4", "search")
+            finish()
+        }
+        provider.stream {
+            text("done")
+            finish()
+        }
+
+        val finished = runToEnd(
+            request(tools = listOf(search), maxToolCallsPerStep = 10, maxToolCallsPerTurn = 3)
+        ).finished()
+        val tools = finished.message.getTools()
+
+        assertEquals(3, executed)
+        assertEquals(4, tools.size)
+        assertTrue(tools.all { it.isExecuted })
+        assertTrue(tools.last().outputText().contains("per-turn limit 3"))
     }
 
     @Test

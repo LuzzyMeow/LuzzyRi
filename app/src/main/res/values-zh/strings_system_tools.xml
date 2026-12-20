@@ -6,7 +6,10 @@
     <string name="system_tool_theme">主题构建</string>
     <string name="system_tool_theme_desc">创建和管理主题包</string>
     <string name="system_tool_drawing">画图工具</string>
-    <string name="system_tool_drawing_desc">使用已配置的图像模型生成可下载图片</string>
+    <string name="system_tool_drawing_desc">使用已配置的图像模型生成图片或参考图片进行图生图</string>
+    <string name="chat_message_tool_draw_image">生成图片：%1$s</string>
+    <string name="chat_message_tool_draw_image_reference">图生图（%1$d 张参考图）：%2$s</string>
+    <string name="chat_message_tool_draw_image_show">展示生成图片</string>
     <string name="system_tool_bindings">预设与工具管理</string>
     <string name="system_tool_bindings_desc">管理当前角色绑定的预设、技能、MCP 和世界书</string>
 </resources>

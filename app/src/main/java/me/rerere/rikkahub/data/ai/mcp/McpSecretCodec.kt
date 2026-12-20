@@ -115,6 +115,8 @@ internal object McpSecretPolicy {
 
     fun isSensitiveHeader(name: String): Boolean = isSensitiveKey(name, includeBareKeyWord = false)
 
+    fun isSensitiveEnv(name: String): Boolean = isSensitiveKey(name, includeBareKeyWord = false)
+
     fun isSensitiveArgumentKey(name: String): Boolean = isSensitiveKey(name, includeBareKeyWord = false)
 
     fun isSensitiveQueryKey(key: String): Boolean {
@@ -383,6 +385,9 @@ internal object McpSecretPolicy {
         config.commonOptions.headers.forEach { (name, value) ->
             if (isSensitiveHeader(name)) addSecret(value)
         }
+        (config as? McpServerConfig.StdioTransportServer)?.env?.forEach { (name, value) ->
+            if (isSensitiveEnv(name)) addSecret(value)
+        }
         config.commonOptions.oauth?.let { oauth ->
             addSecret(oauth.clientSecret)
             addSecret(oauth.accessToken)
@@ -483,6 +488,15 @@ internal object McpSecretCodec {
                 McpSecretPolicy.isEncryptedValue(value) ||
                 name.lowercase(Locale.ROOT) in failedHeaderKeys
         }
+        val failedEnvKeys = common.secretFailures
+            .filter { it.kind == "env" }
+            .map { it.key.lowercase(Locale.ROOT) }
+            .toSet()
+        val env = (config as? McpServerConfig.StdioTransportServer)?.env?.filterNot { (name, value) ->
+            value == MCP_MASKED_SECRET ||
+                McpSecretPolicy.isEncryptedValue(value) ||
+                name.lowercase(Locale.ROOT) in failedEnvKeys
+        }
         val oauth = common.oauth?.let { state ->
             state.copy(
                 clientSecret = runtimeSecret(state.clientSecret, "client_secret", failedOAuthKeys),
@@ -492,7 +506,7 @@ internal object McpSecretCodec {
         }
         val safeCommon = common.copy(headers = headers, oauth = oauth)
         val safeUrl = McpSecretPolicy.runtimeSafeUrl(config.serverUrl, common.secretFailures)
-        return withUrlAndCommon(config, safeUrl, safeCommon)
+        return withUrlAndCommon(config, safeUrl, safeCommon, env)
     }
 
     private fun runtimeSecret(value: String?, field: String, failedKeys: Set<String>): String? =
@@ -546,7 +560,14 @@ internal object McpSecretCodec {
             oauth = oauth,
             secretFailures = failures,
         )
-        return withUrlAndCommon(config, url, encodedCommon)
+        val encodedEnv = (config as? McpServerConfig.StdioTransportServer)?.env?.map { (name, value) ->
+            if (McpSecretPolicy.isSensitiveEnv(name) && value.isNotBlank() && value != MCP_MASKED_SECRET) {
+                name to encryptValue(value, protector)
+            } else {
+                name to value
+            }
+        }
+        return withUrlAndCommon(config, url, encodedCommon, encodedEnv)
     }
 
     private fun decodeConfig(
@@ -558,6 +579,7 @@ internal object McpSecretCodec {
         var headers = common.headers.toMutableList()
         var oauth = common.oauth
         var url = config.serverUrl
+        var env = (config as? McpServerConfig.StdioTransportServer)?.env?.toMutableList()
 
         common.secretFailures.filter { it.encryptedValue.startsWith(MCP_ENCRYPTED_PREFIX) }
             .forEach { failure ->
@@ -599,6 +621,27 @@ internal object McpSecretCodec {
                             remainingFailures += failure
                         }
                     }
+                    "env" -> {
+                        val existing = env?.indexOfFirst {
+                            it.first.equals(failure.key, ignoreCase = true) && it.second.isNotBlank()
+                        } ?: -1
+                        if (existing >= 0) return@forEach
+                        val decrypted = tryDecrypt(failure.encryptedValue, protector)
+                        if (decrypted != null) {
+                            val list = env ?: mutableListOf()
+                            val blankIndex = list.indexOfFirst {
+                                it.first.equals(failure.key, ignoreCase = true)
+                            }
+                            if (blankIndex >= 0) {
+                                list[blankIndex] = failure.key to decrypted
+                            } else {
+                                list += failure.key to decrypted
+                            }
+                            env = list
+                        } else {
+                            remainingFailures += failure
+                        }
+                    }
                     else -> remainingFailures += failure
                 }
             }
@@ -614,6 +657,19 @@ internal object McpSecretCodec {
                 }
             } else {
                 decodedHeaders += name to value
+            }
+        }
+        val decodedEnv = env?.map { (name, value) ->
+            if (McpSecretPolicy.isSensitiveEnv(name) && value.startsWith(MCP_ENCRYPTED_PREFIX)) {
+                val decrypted = tryDecrypt(value, protector)
+                if (decrypted != null) {
+                    name to decrypted
+                } else {
+                    remainingFailures += McpSecretFailure("env", name, value)
+                    name to ""
+                }
+            } else {
+                name to value
             }
         }
 
@@ -654,7 +710,7 @@ internal object McpSecretCodec {
             oauth = decodedOAuth,
             secretFailures = uniqueFailures,
         )
-        return withUrlAndCommon(config, decodedUrl, decodedCommon)
+        return withUrlAndCommon(config, decodedUrl, decodedCommon, decodedEnv)
     }
 
     private fun reconcileFailures(config: McpServerConfig): List<McpSecretFailure> {
@@ -669,6 +725,9 @@ internal object McpSecretCodec {
                 "header" -> common.headers.none {
                     it.first.equals(failure.key, ignoreCase = true) && concrete(it.second)
                 }
+                "env" -> (config as? McpServerConfig.StdioTransportServer)?.env?.none {
+                    it.first.equals(failure.key, ignoreCase = true) && concrete(it.second)
+                } ?: false
                 "oauth" -> !concrete(common.oauth?.secretField(failure.key))
                 "query" -> !concrete(McpSecretPolicy.queryValue(config.serverUrl, failure.key))
                 else -> false
@@ -707,8 +766,13 @@ internal object McpSecretCodec {
         config: McpServerConfig,
         url: String,
         common: McpCommonOptions,
+        env: List<Pair<String, String>>? = null,
     ): McpServerConfig = when (config) {
         is McpServerConfig.SseTransportServer -> config.copy(url = url, commonOptions = common)
         is McpServerConfig.StreamableHTTPServer -> config.copy(url = url, commonOptions = common)
+        is McpServerConfig.StdioTransportServer -> config.copy(
+            commonOptions = common,
+            env = env ?: config.env,
+        )
     }
 }

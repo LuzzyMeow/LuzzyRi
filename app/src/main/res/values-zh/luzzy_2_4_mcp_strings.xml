@@ -1,0 +1,12 @@
+<resources>
+    <string name="luzzy_mcp_stdio_command">命令</string>
+    <string name="luzzy_mcp_stdio_command_desc">本地 stdio MCP 服务器要启动的可执行文件（绝对路径，或 PATH 中可找到的命令）</string>
+    <string name="luzzy_mcp_stdio_command_placeholder">npx 或 /path/to/mcp-server</string>
+    <string name="luzzy_mcp_stdio_args">启动参数</string>
+    <string name="luzzy_mcp_stdio_args_desc">每行一个参数，按顺序传给命令</string>
+    <string name="luzzy_mcp_stdio_cwd">工作目录</string>
+    <string name="luzzy_mcp_stdio_cwd_desc">本地进程的可选工作目录</string>
+    <string name="luzzy_mcp_stdio_cwd_placeholder">留空则使用应用当前目录</string>
+    <string name="luzzy_mcp_stdio_env">环境变量</string>
+    <string name="luzzy_mcp_stdio_env_desc">传给本地进程的可选键值对；敏感值会加密保存。</string>
+</resources>

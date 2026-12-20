@@ -479,6 +479,173 @@ class SkillManagementToolsTest {
         assertTrue(saved.contains("one") || saved.contains("two"))
     }
 
+    @Test
+    fun `skill_set_enabled binds unbound skill and unbind is idempotent`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("bind-unbound"))
+        fixture.backend.install(
+            "unbound",
+            mapOf("SKILL.md" to skillMarkdown("unbound", "v1", "desc").toByteArray()),
+        )
+
+        val bind = fixture.invoke(
+            "skill_set_enabled",
+            buildJsonObject {
+                put("name", "unbound")
+                put("enabled", true)
+            },
+        )
+        assertTrue(bind.boolean("ok"))
+        assertTrue(bind.boolean("changed"))
+        assertTrue(bind.boolean("bound"))
+        assertTrue("unbound" in fixture.store.settings.assistants.single().enabledSkills)
+
+        val unbind = fixture.invoke(
+            "skill_unbind",
+            buildJsonObject { put("name", "unbound") },
+        )
+        assertTrue(unbind.boolean("ok"))
+        assertTrue(unbind.boolean("unbound"))
+        assertFalse("unbound" in fixture.store.settings.assistants.single().enabledSkills)
+
+        val again = fixture.invoke(
+            "skill_set_enabled",
+            buildJsonObject {
+                put("name", "unbound")
+                put("enabled", false)
+            },
+        )
+        assertTrue(again.boolean("ok"))
+        assertFalse(again.boolean("changed"))
+        assertFalse(again.boolean("bound"))
+    }
+
+    @Test
+    fun `skill_files_apply rejects conflict and applies changes with history snapshot`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("files-apply"))
+        val initial = skillMarkdown("files", "v1", "desc")
+        fixture.backend.install(
+            "files",
+            mapOf(
+                "SKILL.md" to initial.toByteArray(),
+                "notes.txt" to "old".toByteArray(),
+            ),
+        )
+        fixture.bind("files")
+        val revision = fixture.backend.findSkill("files")!!.revision
+        val changes = JsonArray(
+            listOf(
+                buildJsonObject {
+                    put("path", "notes.txt")
+                    put("content", "new")
+                },
+                buildJsonObject {
+                    put("path", "extra/data.txt")
+                    put("content", "eA==")
+                    put("encoding", "base64")
+                },
+            )
+        )
+
+        val preview = fixture.invoke(
+            "skill_files_apply",
+            buildJsonObject {
+                put("name", "files")
+                put("changes", changes)
+                put("expected_revision", revision)
+                put("dry_run", true)
+            },
+        )
+        assertTrue(preview.toString(), preview.boolean("ok"))
+        assertTrue(preview.boolean("would_apply"))
+        assertEquals(
+            "old",
+            fixture.backend.readFiles(fixture.backend.findSkill("files")!!)["notes.txt"]!!
+                .toString(Charsets.UTF_8),
+        )
+
+        val applied = fixture.invoke(
+            "skill_files_apply",
+            buildJsonObject {
+                put("name", "files")
+                put("changes", changes)
+                put("expected_revision", revision)
+            },
+        )
+        assertTrue(applied.toString(), applied.boolean("ok"))
+        assertTrue(applied.boolean("applied"))
+        val saved = fixture.backend.readFiles(fixture.backend.findSkill("files")!!)
+        assertEquals("new", saved["notes.txt"]!!.toString(Charsets.UTF_8))
+        assertEquals("x", saved["extra/data.txt"]!!.toString(Charsets.UTF_8))
+        assertTrue(saved.containsKey("extra/data.txt"))
+        assertNotNull(applied.string("saved_revision"))
+        assertEquals(1, fixture.backend.listHistory("files", 20).size)
+
+        val conflict = fixture.invoke(
+            "skill_files_apply",
+            buildJsonObject {
+                put("name", "files")
+                put("changes", changes)
+                put("expected_revision", revision)
+            },
+        )
+        assertFalse(conflict.boolean("ok"))
+        assertEquals("conflict", conflict.string("code"))
+    }
+
+    @Test
+    fun `skill_file_list paginates and skill_validate luzzy profile marks python not run`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("file-tools"))
+        fixture.backend.install(
+            "file-skill",
+            mapOf(
+                "SKILL.md" to skillMarkdown("file-skill", "v1", "desc").toByteArray(),
+                "a.txt" to "a".toByteArray(),
+                "b.bin" to byteArrayOf(0, 1, 2),
+            ),
+        )
+        fixture.bind("file-skill")
+
+        val list = fixture.invoke(
+            "skill_file_list",
+            buildJsonObject {
+                put("name", "file-skill")
+                put("offset", 1)
+                put("limit", 1)
+            },
+        )
+        assertTrue(list.boolean("ok"))
+        assertEquals(3, list["file_count"]!!.jsonPrimitive.content.toInt())
+        assertEquals(1, list["files"]!!.jsonArray.size)
+        assertTrue(list.boolean("has_more"))
+
+        val read = fixture.invoke(
+            "skill_file_read",
+            buildJsonObject {
+                put("name", "file-skill")
+                put("path", "b.bin")
+            },
+        )
+        assertTrue(read.boolean("ok"))
+        assertEquals("base64", read.string("encoding"))
+
+        val validation = fixture.invoke(
+            "skill_validate",
+            buildJsonObject {
+                put("profile", "luzzy-distill")
+                put(
+                    "content",
+                    "---\nname: luzzy-sample\ndescription: desc\nmetadata:\n  version: \"1.0.0\"\n---\n" +
+                        "## 前置条件\n\n```sh\npython scripts/doctor.py\n```\n",
+                )
+            },
+        )
+        assertTrue(validation.toString(), validation.boolean("ok"))
+        assertTrue(validation.boolean("valid"))
+        assertEquals("luzzy-distill", validation.string("profile"))
+        assertFalse(validation.boolean("python_scripts_run"))
+        assertEquals("NOT_RUN", validation.string("python_scripts_status"))
+    }
+
     private class Fixture(root: File) {
         val backend = FakeSkillBackend(root)
         val ownerId: Uuid = Uuid.random()
@@ -682,7 +849,10 @@ private class FakeSkillBackend(root: File) : SkillToolBackend {
             skillDir = dir,
             version = validation.version,
             updatedAt = System.currentTimeMillis(),
-            revision = sha256Hex(content.toByteArray()).take(12),
+            revision = SkillPackageFiles.packageDigest(files).take(12),
+            packageDigest = SkillPackageFiles.packageDigest(files),
+            fileCount = files.size,
+            totalBytes = files.values.sumOf { it.size.toLong() },
         )
     }
 }

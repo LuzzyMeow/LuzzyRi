@@ -1,0 +1,8 @@
+<resources>
+    <string name="search_page_load_more">加载更多</string>
+    <string name="search_page_loading_more">正在加载…</string>
+    <string name="assistant_page_local_tools_semantic_search_title">语义搜索</string>
+    <string name="assistant_page_local_tools_semantic_search_desc">使用记忆设置中绑定的嵌入模型，按语义搜索历史对话；未绑定嵌入模型时不可用。</string>
+    <string name="assistant_page_local_tools_semantic_search_unavailable">当前不可用：请在记忆设置中绑定有效的嵌入模型，并确认其供应商已启用。</string>
+    <string name="chat_message_tool_semantic_search">语义搜索：%1$s</string>
+</resources>

@@ -312,6 +312,33 @@ class ClaudePromptCacheRequestTest {
         }
     }
 
+    @Test
+    fun `synthetic user messages are not chosen for message cache breakpoint`() {
+        val providerSetting = ProviderSetting.Claude(promptCaching = true)
+        val params = TextGenerationParams(
+            model = Model(modelId = "claude-test", abilities = emptyList()),
+            tools = emptyList(),
+        )
+        val messages = listOf(
+            UIMessage.system("system prompt"),
+            UIMessage.user("first question"),
+            UIMessage.user("<time_reminder>now</time_reminder>").copy(isSynthetic = true),
+            UIMessage.assistant("first answer"),
+            UIMessage.user("second question"),
+        )
+
+        val request = buildRequest(providerSetting, messages, params)
+        val msgs = request["messages"]!!.jsonArray
+        // JSON 下标：0 真实用户，1 合成提醒，2 助手，3 真实用户
+        val firstQuestion = msgs[0].jsonObject["content"]!!.jsonArray
+        val synthetic = msgs[1].jsonObject["content"]!!.jsonArray
+        val lastQuestion = msgs[3].jsonObject["content"]!!.jsonArray
+
+        assertNotNull(firstQuestion.last().jsonObject["cache_control"])
+        assertNull(synthetic.last().jsonObject["cache_control"])
+        assertNull(lastQuestion.last().jsonObject["cache_control"])
+    }
+
     private fun countCacheControl(element: JsonElement): Int = when (element) {
         is JsonObject -> {
             (if (element.containsKey("cache_control")) 1 else 0) +

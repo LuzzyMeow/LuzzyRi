@@ -2,6 +2,130 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.4.0 — 2026-12-20 · 19 项常规更新（构建 205）
+
+### 概览
+- 本版本完成用户列出的 18 项常规更新，并纳入追加的第 19 项「笔记前后端与 Antheia-MD 前端显示效果对齐及手机适配」。
+- 版本升级为 `2.4.0` / `205`；数据库升级到 v46（新增子代理团队表组），旧会话、笔记、记忆与设置保持覆盖安装兼容。
+- 仅构建 `:app:assembleGithubDebug`，不构建 release/AAB。
+
+### 1. PhotoCraft 统一 Craft CLI
+- 删除 `PhotoCraftBackend.kt`、专属桌面后端目录解析与角色 Craft 页的 PhotoCraft 路径配置 UI；`CraftStore`/`CraftToolSection` 不再维护独立后端字段。
+- PhotoCraft 与其他 Craft 工具统一从 Craft 清单安装、在私有目录只读挂载并通过 Rootfs CLI 执行；保留 `info`、`convert`、`run`、`batch` 等稳定命令语义，以及 `craft_read` 的 `layer.list`、`render`/`preview` 适配。
+
+### 2. 生成中发送模式：排队发送 / 插话发送
+- 设置 → 偏好设置 → 常规新增「生成中发送消息」，可选「排队发送」或「插话发送」，默认 `QUEUE`；字段 `chat_send_mode` 纳入持久化设置表。
+- 排队发送：新消息进入会话收件箱，等待当前生成结束后按序发送。
+- 插话发送：仅当会话正在生成且存在活动生成任务时，把新消息放到收件箱队首并取消当前生成；已生成内容由本轮收尾逻辑落库，随后立即派发新消息。
+
+### 3. 鹿溪默认助手文案
+- 将 B 站工具与知识库工具突兀的副标题改为自然、稳定的功能说明，同步中文与英文资源；保留鹿溪默认启用的锁定语义。
+
+### 4. SKILL 清单管理、内置蒸馏技能与技能工具升级
+- `SKILL.md` 支持 `license`、`compatibility`、`category`、`tags` 与任意嵌套 `metadata`；编辑支持深度合并、删除键、整块替换、未知顶层字段保留与换行符保留，并校验元数据深度、大小与类型。
+- 新增 `SkillCatalogStore`：`files/skill_catalog/catalog.json`（schema v1）记录目录名、来源类别、去敏来源、导入时间、整包摘要与文件统计；缺失或损坏时可由目录扫描重建，纳入备份白名单。
+- 包存储限额提升为磁盘包 5,000 文件 / 单文件 16 MiB / 总量 128 MiB；内联 JSON 包保持 200 文件 / 2 MiB 单文件 / 10 MiB 总量；历史与归档改用内容寻址去重，大包导出返回文件 API 提示。
+- 随 APK 内置完整 `luzzy-distill-skill` 2.1.0（2019 文件、65,860,402 字节，ZIP 48,008,703 字节），manifest 校验 SHA-256、文件数、大小与可用空间，staging 完整校验后原子替换；失败保留旧目录且不写完成标记。
+- 首次安装及旧用户升级时为鹿溪默认启用该内置技能并同步旧会话绑定；记录 `builtInSkillsSeen`，用户手动解绑后不重复加回，不覆盖其他技能选择。
+- 技能列表新增搜索、来源/标签筛选与版本/大小/文件数展示；新增四页签编辑器（基础信息、多层 metadata 树、正文、原始 SKILL.md）和五页签详情（概览、元数据、文件、绑定、历史），支持冲突导入、二进制只读预览、历史回滚、内置技能复制为用户技能。
+- 技能工具保留原工具名并补全导入、校验、导出、绑定/解绑；新增 `skill_file_list`、`skill_file_read`、`skill_files_apply`（分页读取、`dry_run`、`expected_revision`、历史快照与失败回滚）；`skill_validate` 支持 `default`/`agent-skills`/`luzzy-distill`，明确 Python 脚本仅静态检查、不执行（`python_scripts_run=false`）。
+
+### 5. 删除设置页「快速入门」与「赞助」
+- 删除 `QuickStart*`、`SettingDonatePage`、`Sponsor*`、`SponsorAPI` 及对应导航路由；设置页不再显示快速入门、赞助入口与启动次数触发的赞助弹窗。
+- 首页「配置默认模型」入口改跳默认模型设置页。
+
+### 6. 请求日志开关默认开启
+- `Settings.requestLoggingEnabled` 默认值改为 `true`，继续通过 `request_logging_enabled` 持久化；用户关闭后重启保持关闭，并同步更新全局日志开关。
+
+### 7. 画图工具新增图生图
+- `draw_image` 新增 `reference_images`（数组，最多 4 张，支持 `image_id`、文件名、应用内路径）与 `reference_image` 单图别名；新增 `reference_source=conversation_latest_user`（最近一条用户消息的图片）与 `latest_generated`（本会话最近生成图）。
+- 图生图请求走兼容图像模型的图片输入链路，返回 `mode=image_to_image` 与 `reference_count`；仍沿用「生成后由 `draw_image_show` 显式嵌入正文」的 2.2.0 不变量，不在生成时自动插入正文。
+
+### 8. 会话搜索优化与语义搜索工具
+- 关键词搜索：FTS5 索引新增 `message_fts_rowid` 映射表与索引，按会话增删不再全表扫描；中文按单字 NEAR 近邻匹配并移除标点干扰，英文/数字保留 `simple_query` 拼音与前缀能力。
+- 搜索页启动时若索引为空自动重建，结果显示命中片段；结果分页每次 50 条并提供「加载更多」；`SearchVM` 与 `ConversationRepository` 支持 limit/offset。
+- 新增系统/Code 分组 `semantic_search` 工具：按角色记忆模式跟随记忆设置绑定——`NORMAL` 读取角色 `memoryEmbeddingModelId`，`RP` 读取 `rpMemory.embeddingModelId`；未绑定、模型失效、非嵌入模型或供应商禁用时不注册工具并在角色工具页显示不可用原因，不回退；支持 `conversation` 与 `assistant_history`、limit 1–20。
+- 语义检索按 720 字符/80 重叠、单消息最多 3 块、总量 160 块切分，批量嵌入（16/批）并仅在内存缓存 1024 条向量（不写长期记忆）；返回会话标题、消息 ID、角色、日期、摘要与相似度。
+
+### 9. 用户头像与角色卡图片的受保护媒体隔离
+- 新增 `protected_media/` 私有目录与 `FilesManager.createProtectedFileCopy`：用户头像、角色头像/背景、角色设定图片与角色卡图片不再写文件管理托管记录，清理聊天上传目录时会跳过受保护媒体。
+- 启动时 `ProtectedMediaMigration` 将旧版 `upload/` 中的用户头像、角色头像/背景、角色图片资源、预设消息图片与消息内角色卡图片迁移到受保护目录，按 `UIMessagePart` 结构精确重写消息节点 URL 并清理旧上传副本与托管记录；读取/复制/重写任一步失败时不写完成标记，下次启动重试，迁移幂等。
+- 用户更换头像时删除上一张受保护头像文件，只保留当前上传图片；角色卡导入和 CharX 图片资源改用受保护媒体存储。
+- 受保护媒体清理前会检查是否仍被其他角色头像/背景、图片资源、预设消息或用户头像引用，共享文件不误删；角色删除、旧头像替换、背景替换与用户头像切换均先解除引用再安全删除。
+
+### 10. 删除角色时一并清理世界书与 UI 模板
+- 修复角色删除弹窗勾选「一并删除」后不生效：`AssistantVM.removeAssistant` 现在接收 `deleteLorebooks`/`deleteUiScripts`，在角色成功移除后清理仅绑定给该角色、未被其他角色共享的世界书与 UI 脚本。
+- 同时清理被删 UI 脚本的目录、CharX 资源缓存、角色专属记忆文件、会话与角色文件；共享绑定保留，避免误删其他角色资源。
+
+### 11. 译文同步渲染角色卡图片正则
+- 新增 `buildTranslationSourceText`：翻译源文本保留正文并把带 `cardImageName` 元数据的图片还原为 `<img="名称">` 占位符。
+- 译文区与降级译文复用原文的角色卡资源表与回退图片；HTML 面板内交由面板资源解析器处理，HTML 外的 Markdown 通过 `replaceCardImagesOutsideHtml` 转为应用可解析的图片，不再残留占位符或空白框。
+
+### 12. 系统分组位置获取工具
+- 新增 `get_location`（`LocalToolOption.Location`，系统分组）：使用 Android `LocationManager`，需要位置权限和系统定位服务，优先 GPS 与实时定位，失败时回退最近已知位置并标注 `source=live|last_known`。
+- 返回经纬度、精度、海拔/速度/方向（可用时）、供应商与 UTC 时间；支持 `timeout_seconds` 3–30（默认 15）；错误码 `NO_PERMISSION`、`LOCATION_DISABLED`、`LOCATION_UNAVAILABLE`。
+- 默认关闭且不强制内置鹿溪开启；角色工具页开关会在授予权限后自动写回开启状态，修复授权返回后仍需再次点击的问题。
+
+### 13. 空白 MCP 配置可删除
+- MCP 列表页顶部操作栏始终提供删除按钮，空白新配置也可直接删除并弹出二次确认，不再依赖列表项是否已有标题/地址。
+
+### 14. MCP 支持 stdio 传输
+- `McpServerConfig` 新增 `StdioTransportServer`（`command`、`args`、`env`、`cwd`）；设置页支持选择 Stdio 并编辑命令、参数、工作目录与环境变量，校验必填命令。
+- 运行时用 `ProcessBuilder` 启动本机 MCP 子进程，通过 `StdioClientTransport` 连接标准输入输出，不使用 shell 拼接；断开或删除时销毁子进程（超时后强杀）。
+- 连接键包含命令/参数/环境/目录；`env` 中疑似密钥的值使用既有 `McpSecretCodec` 加密落盘并在读取时解密。
+- 模型侧 `mcp_create/update/copy/import/restore/test_connection` 的 schema 补齐 `stdio`、`command`、`args`、`env`、`cwd`；为防提示词注入启动任意本地命令，模型只能对 stdio 做 `dry_run=true` 预览，实际创建/修改/复制/导入/恢复或新草稿试连一律返回 `manual_configuration_required`，stdio 由用户在设置 → MCP 手动配置。
+- 修复 stdio 启动失败路径：连接创建/传输初始化全部在异常保护内，启动后立即登记进程，构造或握手失败会销毁进程并把状态写入 `McpStatus.Error`，不再卡在 `Connecting` 或泄漏子进程。
+
+### 15. 主题设置多主题排版
+- 主题页改为两列网格卡片，选中态增加边框与底色；名称、色板圆点与单选标记分层排列，单卡片最小高度 88dp；标题与系统主题选择仍整行展示，多主题不再挤成单列长列表。
+
+### 16. Agent Loop 对齐 DSH PTC 与 KV 缓存
+- 工具调用附加 `toolBatchId`/`toolStepIndex` 元数据，协议组装严格按批次边界与模型返回顺序配对，避免跨步工具结果重排。
+- 新增单步 32 次、本轮 128 次工具调用硬上限，超限调用不执行并返回明确错误结果；上下文溢出错误在 NORMAL Weave 模式自动压缩并重试一次。
+- 崩溃恢复将中断的未完成工具补为 `interrupted/unknown` 保留历史；自动压缩阈值估算纳入刚执行完的工具输出并先裁剪消息条数再做 Weave，减少无效压缩。
+- KV 缓存：Claude 的 `cache_control` 仅落在真实用户消息（排除时间/工作区/压缩指令等合成提醒及 tool_result 分组），解析并合并 `cache_creation_input_tokens`/`cacheWriteTokens`；OpenAI Chat Completions/Responses 既有缓存键、前缀稳定与 usage 透传保持不变。
+
+### 17. RTK 工具压缩与上下文压缩核查优化
+- RTK 收紧为仅处理 `workspace_shell` 与 `mcp__*` 纯文本输出，跳过搜索、读写文件、`show_image` 和 JSON 对象，防止改写技能/结构化结果；字节统计统一按 UTF-8，避免中文长度偏差。
+- 有损压缩（进度折叠、重复去重、base64 省略、行/字节截断、命令过滤）必须有 `/tool_outputs` 落盘原文才执行；无法落盘或落盘失败时保持原文，不做不可回溯的有损压缩。
+- 搜索/B站工具结果在会话与 UI 保留全量，发送模型前按 32 KiB 预算裁剪；Weave 仅在达到上下文阈值后执行 mask/snip，并记录按条目的统计与恢复路径；保留热尾与最近用户回合。
+
+### 18. 子代理派遣、多 Agent 群聊与共享任务板
+- 数据库 v46 手写迁移新增 `subagent_team`、`subagent_run`、`subagent_message`、`subagent_task` 四张表（含 revision、依赖、写入范围、任务墓碑、级联外键）。
+- 新增主代理工具：`spawn_agent`、`list_agents`、`wait_agent`、`send_message`、`read_messages`、`interrupt_agent`、`task_create`、`task_list`、`task_get`、`task_update`、`task_delete`；子代理另持 `team_*` 协作工具并按真实 runId 记录发送者与任务负责人。
+- `SubAgentCoordinator` 按 Team 提供并发信号量（默认并发 2、累计总运行 8、深度 1、单次最多 64 步、默认超时 10 分钟），支持 `fresh` 与 `fork` 上下文、进程中断恢复、取消和 `wait_agent` 阻塞等待；`spawn` 限额/重名检查与删除清理共用互斥锁，避免并发超卖。删除会话或删除角色级联会话时先取消运行 Job 并删除 Team，关联 run/message/task 由外键 CASCADE 清理。
+- 任务板支持领取、释放、编辑、设置依赖、完成、重开、改派、删除；`expected_revision` CAS 并发校验、DAG 依赖环拒绝、写入范围重叠警告；同一 Team 串行保护；所有跨 Team wait/interrupt/task/message 访问受 Team 归属校验拒绝。
+- `ProviderSubAgentExecutor` 复用原生 `runAgent` 链路并继承当前会话可下放工具；按 `request.modelId → 角色固定聊天模型 → 全局聊天模型` 解析并校验 CHAT 类型，注入角色 systemPrompt，KV `sessionId` 绑定具体 runId。子代理完成后写入 completion 消息。
+- 前端：聊天页底部团队摘要条（成员/任务/未读）、成员列表（状态、模型、耗时、结果、中断）、群聊（全队广播或选择指定成员私信、未读、回复与任务板页签）、任务看板（新建、认领、完成、释放、重开、编辑标题/描述/写入范围、设置前置依赖、调整负责人、删除）；底部面板跳过半展开态以完整露出输入栏。
+
+### 19. 笔记前后端对齐 Antheia-MD 与手机适配
+- 新增 `AntheiaNoteTheme.kt`：亮/暗色正文、标题、引用、代码、表格、任务、提示块、强调色与语法色令牌；正文 16sp/24sp 行高、46em（736dp）版心、H1–H6 32/24/20/16/14/13.6sp、H1/H2 分割线、代码 13.6sp/20sp、表格 14sp/21sp 与 6dp 圆角。
+- 新增 `AntheiaNoteMarkdown.kt` 作为笔记统一渲染器：支持标题层级、段落、粗体/斜体/删除线/下划线/高亮、行内代码、引用与 GitHub 风格 `[!NOTE]/[!TIP]/[!IMPORTANT]/[!WARNING]/[!CAUTION]` 提示块、有序/无序/可点任务列表、分隔线、折叠详情、公式、代码高亮与语言标签/复制按钮、Mermaid、图片与表格。
+- 表格按内容估算列宽（106–260dp），保留右对齐等列对齐、单元格换行、圆角边框、表头底色与横向滚动提示，不再把长列压成窄条或直接裁列。
+- 图片按可用宽度等比展示、不裁切，提供加载中、失败文案与点击原图查看；支持透明 PNG、长图/宽图与无障碍替代文本；Mermaid 在笔记内以 260dp 高度与 640 视口自适应宽度渲染，配色跟随 Antheia 主题。
+- 任务框可在阅读/分栏视图直接勾选，`NoteMarkdownParser.toggleTaskCheckbox/countTaskCheckboxes` 忽略代码围栏并保留其余字符与 CRLF。
+- 编辑页改为 Antheia 风格块级所见即所得：正文按顶层块拆分为 LazyColumn，当前块显示原始 Markdown 并自动聚焦，其余块实时用 `AntheiaNoteMarkdown` 排版；提供「编辑 / 源码 / 分栏 / 阅读」模式，源码仍保留完整编辑工具栏、双链补全、撤销重做与状态栏。
+- 表格在编辑态渲染为可直接输入的网格：焦点单元格显示 Markdown 源码，其余单元格按行内样式渲染；Tab 跳到下一格、IME 下一项移动焦点，提供添加行/列与删除末行/末列；阅读态表格提供复制 TSV 与导出 CSV（UTF-8 BOM、引号转义）。
+- 修复代码块复制对勾永不复位、重复内容 section 任务勾选错配，以及表格/单元格多项操作遮挡与手机窄屏按钮溢出；笔记列表、编辑页、预览页统一 Antheia 配色、7dp 圆角控件、搜索框与卡片层级；底部状态栏显示字符数、行列、换行格式。分栏视图仅在宽屏（≥720dp 且高 ≥480dp）提供，手机保持编辑/源码/阅读切换。
+
+### 文档与版本
+- 新增 2.4.0 三张 Release 示意图：`docs/readme/luzzyri-2.4.0-{banner,hero,features}.png`。
+- 同步更新 `AGENTS.md`、`README.md`、`README_ZH_CN.md`、`README_ZH_TW.md`、`docs/tool-management.md` 与本更新日志，并新增 `docs/releases/luzzyri-2.4.0.md`。
+
+### 2.4.0 验证
+- 单元测试：最终 `:ai:testDebugUnitTest` 382 项、`:app:testGithubDebugUnitTest` 1,610 项，合计 1,992 项，0 失败、1 项既有跳过（`:ai` 51 套件、`:app` 226 套件）。新增覆盖发送模式设置与插话判定、图生图参考图/会话归属隔离与托管登记、语义搜索按 NORMAL/RP 记忆模式解析与未绑定不注册、FTS 中文 NEAR 与 rowid 索引、MCP stdio schema/模型侧所有路径写入门禁/配置密钥、技能 frontmatter/catalog/ZIP 根技能发现、受保护媒体 JSON 精确重写与引用保护、Room 45→46 迁移 SQL、RTK 白名单/落盘/字节预算、Agent Loop 工具配额/批次与缓存断点、子代理跨 Team 拒绝/会话删除清理/并发限额/幂等 Team 创建/任务板 CAS、Antheia 块解析/表格模型/任意行列操作与 CSV、提示块/任务/公式等。
+- 构建核对：`:app:assembleGithubDebug --no-daemon --no-configuration-cache` 成功；`aapt2 dump badging` 确认 `versionCode=205`、`versionName=2.4.0`、native-code `arm64-v8a` `x86_64`。
+- 模拟器 `emulator-5554`（Android 35 x86_64）实测：
+  - 笔记：阅读态提示块、右对齐表格与横向滚动、长备注换行、任务勾选、折叠详情、表格复制/CSV 导出入口、图片加载/原图查看/返回滚动位置、暗色主题、笔记搜索、宽屏分栏与手机横屏隐藏、260dp Mermaid 均正常；新编辑页实测点击段落切换为源码、其他块保持排版，点击表格进入单元格网格，焦点单元格源码编辑、Tab 跳到下一格并输入，顶栏出现 Done、未保存时 Save 可用，点击图片只打开原图预览而不误触发块编辑。
+  - 图生图：真实图像模型先生成红苹果，再以 `reference_source=latest_generated` 生成绿苹果，两次 `draw_image_show` 均作为正文媒体展示且无重复大图。
+  - 子代理：真实模型调用 `spawn_agent` 后 `wait_agent` 完成，团队成员页显示 Completed，群聊显示完成报告；任务板新建、认领、完成、删除均成功。
+  - 位置：模拟器注入上海坐标，授权后开关自动写回开启；`get_location` 返回 `31.230398, 121.473698`（约 5m 误差）。测试后恢复关闭。
+  - 设置与工具：Quickstart/Donate 已不存在；排队/插话可选并持久化；请求日志默认开启且关闭后持久化；主题两列卡片正常；技能页显示内置 `luzzy-distill-skill` 2.1.0、2019 文件/62.8 MB；B站/知识库文案更新；空白 MCP 可删除且显示 Stdio 字段；PhotoCraft 卡片与其他 Craft 统一显示未安装与大小。
+- 独立静态审查（DeepSeek 与 GPT Sol）发现并已修复：子代理工具跨 Team 访问/中断/任务操作（全部 API 强制校验 Team 归属，工具层不再信任模型传入 ID）、画图结果跨会话互相引用与托管记录异步写竞态（新图托管 displayName 绑定会话，生成完成后同步确保 managed_files 已登记，`latest_generated`/`draw_image_show` 仅接受当前会话生成图与当前会话历史已引用旧图）、未绑定嵌入模型仍注册 `semantic_search`（按角色记忆模式同源解析，现不注册并在工具页显示不可用原因）、`ChatService.translateMessage` 漏传角色 `imageAssets`、笔记段落内图片被统一移到段尾（现按原始行内顺序拆分文字/图片节点）、快速入门/赞助多语言死资源残留（已清理 8 个语言目录共 472 条及 `luzzyrp_strings` 旧导入/赞助条目）。
+- 第二轮独立审查后补强：删除会话/角色时取消子代理 Job 并删除 Team（级联清 run/message/task），`spawn` 与清理共用互斥锁；模型侧禁止写入/试连新 stdio MCP，仅允许 `dry_run` 预览，stdio 必须用户在设置页配置；MCP 连接启动失败销毁子进程并写 Error；语义搜索按 NORMAL 角色嵌入/RP 全局嵌入解析；受保护媒体按引用保护后删除、迁移改用结构化 URL 重写且失败不写完成标记；Skill ZIP 根 SKILL 优先、不再把嵌套资料拆成独立技能；Android 8–10 定位改用单次 legacy 请求；子代理执行注入角色模型/系统提示与 per-run session，前端补齐群聊成员目标选择与任务编辑/依赖/负责人操作；笔记新增块级所见即所得编辑、表格网格编辑/Tab/增删行列与复制/CSV 导出，修复重复 section 任务错配与代码复制状态复位。
+- 第三轮独立复验后补强：模型侧 `mcp_test_connection` 对任何 stdio 配置（含已有配置与 overrides）一律返回 `manual_configuration_required`，不再借试连覆盖 `command/args`；`UIAvatar` 不再自行删除受保护图片，头像旧文件只在保存提交后且无共享引用时清理，只读展示入口不再传空回调；子代理 `workspace_cwd` 会按新目录重建工作区工具（含规范化相对/绝对路径的 `relativeToWorkspace`）；子代理 Team 创建改为互斥 + `ABORT` 插入并在冲突时回读，避免 `REPLACE` 级联清空已有运行/消息/任务；子代理群聊待处理消息改用派遣时 mailbox ID 基线判断，启动窗口与同毫秒消息不再漏投，进程恢复无基线时投递全部未读可见消息而不再按时间戳裁剪；笔记表格支持按焦点行/列表的上下左右插入、删除当前行列与列对齐循环，并补首行下方/末行下方用例；Mermaid 测量实际高度（修正 CSS 像素与 dp 换算）、超 260dp 可展开全部；新增 `docs/photocraft.md`，2.3.0 契约为历史文档。
+- 已知边界：技能元数据树写入/ZIP 冲突导入、MCP stdio 真实子进程握手、受保护媒体清理与删除角色级联的模拟器手工验证标 `NOT_RUN`（由单测/静态审查覆盖）；`:ai` 与其他协议实际计费/网络请求标 `NOT_RUN`；`workspace` 模块的 Linux shell/SFTP 测试在 Windows 主机无法执行（既有环境限制，新增 `WorkspaceLayoutTest` 4 项通过）；模拟器旧 HTML 面板会话生成时仍偶发 `libhwui.so` 原生 SIGSEGV（2.2.0/2.3.0 同环境存在），真机 GPU 路径标 `NOT_RUN`。
+
 ## 2.3.0 — 2026-12-19 · 日历删除、译文 HTML、UI 脚本工具与 PhotoCraft（构建 204）
 
 ### 日历工具：删除与恢复

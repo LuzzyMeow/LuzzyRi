@@ -82,9 +82,9 @@ internal fun ChatStudioHome(
                 StudioDestination(
                     icon = HugeIcons.Brain02,
                     title = stringResource(R.string.studio_model_setup),
-                    description = stringResource(R.string.quick_start_page_title),
+                    description = stringResource(R.string.setting_page_default_model_desc),
                     emphasized = true,
-                    onClick = { navController.navigate(Screen.QuickStart) },
+                    onClick = { navController.navigate(Screen.SettingModels) },
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -21,8 +21,15 @@ class FtsMatchQueryTest {
 
     @Test
     fun `escapes quotes and keeps surrogate pairs whole`() {
-        assertEquals("NEAR(\"引\" \"\"\"\", 2)", build("引\""))
+        assertEquals("\"引\"", build("引\""))
         assertEquals("NEAR(\"😀\" \"好\", 2)", build("😀好"))
+    }
+
+    @Test
+    fun `ignores punctuation inside mixed search runs`() {
+        assertEquals("NEAR(\"你\" \"好\" \"世\" \"界\", 4)", build("你好，世界"))
+        assertEquals("\"引\"", build("「引」"))
+        assertNull(build("，。！？"))
     }
 
     @Test

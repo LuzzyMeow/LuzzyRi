@@ -12,10 +12,13 @@ val ALL_LOCAL_TOOL_OPTIONS: List<LocalToolOption> = listOf(
     LocalToolOption.AskUser,
     LocalToolOption.ScreenTime,
     LocalToolOption.Calendar,
+    LocalToolOption.Location,
     LocalToolOption.ChartDisplay,
     LocalToolOption.PhoneUse,
     LocalToolOption.RpGrep,
     LocalToolOption.RpRandom,
+    LocalToolOption.AgentTeam,
+    LocalToolOption.SemanticSearch,
 )
 
 /** Craft 工具默认关闭, 需要用户在工作区设置里开启并下载对应 app。 */
@@ -88,6 +91,10 @@ sealed class LocalToolOption {
     data object Calendar : LocalToolOption()
 
     @Serializable
+    @SerialName("location")
+    data object Location : LocalToolOption()
+
+    @Serializable
     @SerialName("chart_display")
     data object ChartDisplay : LocalToolOption()
 
@@ -117,6 +124,14 @@ sealed class LocalToolOption {
     @Serializable
     @SerialName("knowledge_base")
     data object KnowledgeBase : LocalToolOption()
+
+    @Serializable
+    @SerialName("agent_team")
+    data object AgentTeam : LocalToolOption()
+
+    @Serializable
+    @SerialName("semantic_search")
+    data object SemanticSearch : LocalToolOption()
 
     @Serializable
     @SerialName("craft_gridcraft")

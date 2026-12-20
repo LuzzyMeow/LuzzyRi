@@ -1,0 +1,12 @@
+<resources>
+    <string name="luzzy_mcp_stdio_command">Command</string>
+    <string name="luzzy_mcp_stdio_command_desc">Executable to launch for this local stdio MCP server (absolute path or an executable on PATH)</string>
+    <string name="luzzy_mcp_stdio_command_placeholder">npx or /path/to/mcp-server</string>
+    <string name="luzzy_mcp_stdio_args">Arguments</string>
+    <string name="luzzy_mcp_stdio_args_desc">One argument per line, passed to the command in order</string>
+    <string name="luzzy_mcp_stdio_cwd">Working directory</string>
+    <string name="luzzy_mcp_stdio_cwd_desc">Optional working directory for the local process</string>
+    <string name="luzzy_mcp_stdio_cwd_placeholder">Leave empty for the app’s working directory</string>
+    <string name="luzzy_mcp_stdio_env">Environment variables</string>
+    <string name="luzzy_mcp_stdio_env_desc">Optional key/value pairs passed to the local process. Sensitive values are stored encrypted.</string>
+</resources>

@@ -252,12 +252,13 @@ internal class ResponseApiStreamDecoder : StreamChunkDecoder {
 
     private fun parseUsage(usage: JsonObject?): TokenUsage? {
         if (usage == null) return null
+        val details = usage["input_tokens_details"]?.jsonObjectOrNull
         return TokenUsage(
             promptTokens = usage["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = usage["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens = usage["input_tokens_details"]?.jsonObjectOrNull
-                ?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0,
+            cachedTokens = details?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0,
+            cacheWriteTokens = details?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull ?: 0,
         )
     }
 

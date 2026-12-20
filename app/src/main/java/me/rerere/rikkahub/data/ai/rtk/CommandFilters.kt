@@ -31,7 +31,7 @@ object CommandFilters {
     private val GREP_HIT = Regex("""^([^:\r\n]{1,240}):(\d+)(?::(\d+))?:(.*)$""")
 
     fun apply(command: String?, text: String, exitCode: Int?): String {
-        if (command.isNullOrBlank() || text.length < 512) return text
+        if (command.isNullOrBlank() || RtkCompressor.utf8ByteLength(text) < 512) return text
         if (exitCode != null && exitCode != 0) return text
         val verb = verbOf(command) ?: return text
         val filtered = when {
@@ -40,7 +40,7 @@ object CommandFilters {
             verb in GREP_VERBS -> groupGrepOutput(text)
             else -> text
         }
-        return if (filtered.length < text.length) filtered else text
+        return if (RtkCompressor.utf8ByteLength(filtered) < RtkCompressor.utf8ByteLength(text)) filtered else text
     }
 
     private val TEST_VERBS = setOf("test", "pytest", "cargo-test", "gradle-test", "mvn-test")
@@ -144,6 +144,6 @@ object CommandFilters {
                 }
             }
         }.trimEnd()
-        return if (grouped.length < text.length) grouped else text
+        return if (RtkCompressor.utf8ByteLength(grouped) < RtkCompressor.utf8ByteLength(text)) grouped else text
     }
 }

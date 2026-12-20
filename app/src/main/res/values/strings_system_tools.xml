@@ -6,7 +6,10 @@
     <string name="system_tool_theme">Theme builder</string>
     <string name="system_tool_theme_desc">Create and manage custom theme packages</string>
     <string name="system_tool_drawing">Drawing</string>
-    <string name="system_tool_drawing_desc">Generate downloadable images with the configured image model</string>
+    <string name="system_tool_drawing_desc">Generate images or edit reference images (image-to-image) with the configured image model</string>
+    <string name="chat_message_tool_draw_image">Generate image: %1$s</string>
+    <string name="chat_message_tool_draw_image_reference">Image-to-image (%1$d reference): %2$s</string>
+    <string name="chat_message_tool_draw_image_show">Show generated image</string>
     <string name="system_tool_bindings">Preset and tool management</string>
     <string name="system_tool_bindings_desc">Manage this role’s presets, skills, MCP servers and lorebooks</string>
 </resources>

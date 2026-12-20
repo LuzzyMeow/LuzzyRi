@@ -12,10 +12,18 @@ data class MaskResult(
     val maskedCount: Int,
     val beforeChars: Int,
     val afterChars: Int,
+    val entries: List<MaskedTextEntry> = emptyList(),
 ) {
     val savedChars: Int get() = (beforeChars - afterChars).coerceAtLeast(0)
     val savedTokens: Double get() = savedChars * 0.25
 }
+
+/** 一个被 [CompactionMasker] 改写的工具文本，用于统计去重与收益核算。 */
+data class MaskedTextEntry(
+    val fingerprint: String,
+    val savedChars: Int,
+    val savedTokens: Double,
+)
 
 object CompactionMasker {
     fun mask(
@@ -48,6 +56,7 @@ object CompactionMasker {
         var masked = 0
         var before = 0
         var after = 0
+        val entries = mutableListOf<MaskedTextEntry>()
         val rewritten = messages.mapIndexed { index, message ->
             if (index >= keepFrom) return@mapIndexed message
             val parts = message.parts.map { part ->
@@ -56,9 +65,12 @@ object CompactionMasker {
                 val texts = part.output.filterIsInstance<UIMessagePart.Text>()
                 if (texts.isEmpty() || texts.sumOf { it.text.length } < maskChars) return@map part
                 if (texts.any { isErrorText(it.text) || it.text.contains("[$marker ") }) return@map part
+                var textIndex = 0
                 val replaced = part.output.map { output ->
                     if (output !is UIMessagePart.Text) return@map output
+                    val currentTextIndex = textIndex++
                     before += output.text.length
+                    val beforeTokens = RtkCompressor.estimateTokens(output.text)
                     val maskedText = maskText(
                         text = output.text,
                         toolName = part.toolName,
@@ -69,7 +81,14 @@ object CompactionMasker {
                         marker = marker,
                     )
                     after += maskedText.length
-                    if (maskedText != output.text) masked++
+                    if (maskedText != output.text) {
+                        masked++
+                        entries += MaskedTextEntry(
+                            fingerprint = "${message.id}:${part.toolCallId}:$currentTextIndex",
+                            savedChars = (output.text.length - maskedText.length).coerceAtLeast(0),
+                            savedTokens = (beforeTokens - RtkCompressor.estimateTokens(maskedText)).coerceAtLeast(0.0),
+                        )
+                    }
                     UIMessagePart.Text(maskedText)
                 }
                 part.copy(output = replaced)
@@ -81,6 +100,7 @@ object CompactionMasker {
             maskedCount = masked,
             beforeChars = before,
             afterChars = after,
+            entries = entries,
         )
     }
 

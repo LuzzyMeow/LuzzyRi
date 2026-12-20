@@ -86,8 +86,19 @@ data class WorkspaceLayout(
     }
 
     /** 文件区内的绝对路径转成相对文件区的路径, 不在文件区内时原样返回 */
-    fun relativeToWorkspace(path: String): String =
-        path.removePrefix("$workspaceDir/").removePrefix(workspaceDir)
+    fun relativeToWorkspace(path: String): String {
+        val trimmed = path.trim()
+        val root = normalizeAbsolutePath(workspaceDir) ?: return trimmed.removePrefix("$workspaceDir/").removePrefix(workspaceDir)
+        val normalized = normalizeAbsolutePath(trimmed)
+        if (normalized != null) {
+            return when {
+                normalized == root -> ""
+                normalized.startsWith("$root/") -> normalized.removePrefix("$root/")
+                else -> trimmed
+            }
+        }
+        return trimmed.removePrefix("$workspaceDir/").removePrefix(workspaceDir)
+    }
 
     /** 按最长匹配的目录判断: 例如 /a 免审批、/a/b 需审批时, /a/b 下的路径需要审批 */
     fun isWritable(path: String): Boolean {

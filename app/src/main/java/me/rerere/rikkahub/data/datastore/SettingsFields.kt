@@ -150,6 +150,13 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 自动压缩
         plain(ENABLE_AUTO_COMPRESS, Settings::enableAutoCompress) { copy(enableAutoCompress = it) },
         plain(AUTO_COMPRESS_THRESHOLD, Settings::autoCompressThreshold) { copy(autoCompressThreshold = it) },
+        SettingsField(
+            CHAT_SEND_MODE,
+            Settings::chatSendMode,
+            { copy(chatSendMode = it) },
+            encode = { it.name },
+            decode = { name -> ChatSendMode.entries.find { it.name == name } ?: ChatSendMode.QUEUE },
+        ),
 
         // 提供商
         json(PROVIDERS, Settings::providers) { copy(providers = it) },
@@ -224,8 +231,8 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },
 
-        // 赞助提醒
-        plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },
+        // 请求日志
+        plain(REQUEST_LOGGING_ENABLED, Settings::requestLoggingEnabled) { copy(requestLoggingEnabled = it) },
 
     )
 }

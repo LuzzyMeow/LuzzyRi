@@ -62,6 +62,7 @@ import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Calendar03
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolCategory
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolCatalog
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolSpec
 import me.rerere.rikkahub.data.ai.dedup.resolveRpDedupEmbedding
@@ -83,6 +84,7 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tap01
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
@@ -209,6 +211,7 @@ private fun AssistantLocalToolContent(
     var selectedToolGroup by remember { mutableStateOf<String?>(null) }
     var toolSearch by remember { mutableStateOf("") }
     var enableCalendarAfterPermission by remember { mutableStateOf(false) }
+    var enableLocationAfterPermission by remember { mutableStateOf(false) }
     var bilibiliLogin by remember { mutableStateOf<BilibiliLoginState?>(null) }
     var checkingBilibiliLogin by remember { mutableStateOf(false) }
     var showKnowledgeBindingSheet by remember { mutableStateOf(false) }
@@ -249,23 +252,58 @@ private fun AssistantLocalToolContent(
                 usage = { Text(stringResource(R.string.permission_calendar_write_desc)) },
                 required = true
             ),
-        )
+        ),
+        onPermissionResult = { results ->
+            if (enableCalendarAfterPermission) {
+                val granted = results[Manifest.permission.READ_CALENDAR] == true &&
+                    results[Manifest.permission.WRITE_CALENDAR] == true
+                if (granted) {
+                    onUpdate(
+                        assistant.copy(
+                            localTools = (assistant.localTools + LocalToolOption.Calendar).distinct()
+                        )
+                    )
+                }
+                enableCalendarAfterPermission = false
+            }
+        },
     )
-    LaunchedEffect(calendarPermissionState.permissionStates, enableCalendarAfterPermission) {
-        if (!enableCalendarAfterPermission) return@LaunchedEffect
-        when {
-            calendarPermissionState.allPermissionsGranted -> {
-                onUpdate(assistant.copy(localTools = (assistant.localTools + LocalToolOption.Calendar).distinct()))
-                enableCalendarAfterPermission = false
-            }
-            calendarPermissionState.permissionStates.values.any { it.name.startsWith("Denied") } -> {
-                enableCalendarAfterPermission = false
-            }
-        }
-    }
     PermissionManager(
         permissionState = calendarPermissionState,
         onRequestCancelled = { enableCalendarAfterPermission = false },
+    )
+
+    val locationPermissionState = rememberPermissionState(
+        permissions = setOf(
+            PermissionInfo(
+                permission = Manifest.permission.ACCESS_FINE_LOCATION,
+                displayName = { Text(stringResource(R.string.permission_location_fine)) },
+                usage = { Text(stringResource(R.string.permission_location_fine_desc)) },
+                required = true
+            ),
+            PermissionInfo(
+                permission = Manifest.permission.ACCESS_COARSE_LOCATION,
+                displayName = { Text(stringResource(R.string.permission_location_coarse)) },
+                usage = { Text(stringResource(R.string.permission_location_coarse_desc)) },
+                required = false
+            ),
+        ),
+        onPermissionResult = { results ->
+            if (enableLocationAfterPermission) {
+                if (results[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+                    onUpdate(
+                        assistant.copy(
+                            localTools = (assistant.localTools + LocalToolOption.Location).distinct()
+                        )
+                    )
+                }
+                enableLocationAfterPermission = false
+            }
+        },
+    )
+    PermissionManager(
+        permissionState = locationPermissionState,
+        onRequestCancelled = { enableLocationAfterPermission = false },
     )
 
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
@@ -297,6 +335,11 @@ private fun AssistantLocalToolContent(
         if (enabled && option == LocalToolOption.Calendar && !calendarPermissionState.allPermissionsGranted) {
             enableCalendarAfterPermission = true
             calendarPermissionState.requestPermissions()
+            return
+        }
+        if (enabled && option == LocalToolOption.Location && !locationPermissionState.allRequiredPermissionsGranted) {
+            enableLocationAfterPermission = true
+            locationPermissionState.requestPermissions()
             return
         }
         val newLocalTools = if (enabled) {
@@ -415,6 +458,7 @@ private fun AssistantLocalToolContent(
     val codeOptions = listOf(
         LocalToolOption.JavascriptEngine,
         LocalToolOption.KnowledgeBase,
+        LocalToolOption.AgentTeam,
         LocalToolOption.TimeInfo,
         LocalToolOption.Clipboard,
         LocalToolOption.Tts,
@@ -423,6 +467,7 @@ private fun AssistantLocalToolContent(
         LocalToolOption.Calendar,
         LocalToolOption.ChartDisplay,
         LocalToolOption.PhoneUse,
+        LocalToolOption.SemanticSearch,
     )
     val knowledgeEnabled = assistant.id == DefaultAssistant.id ||
         LocalToolOption.KnowledgeBase in assistant.localTools
@@ -523,8 +568,8 @@ private fun AssistantLocalToolContent(
         val bilibiliDesc = bilibiliSpec?.descriptionText() ?: stringResource(R.string.assistant_page_local_tools_bilibili_desc)
         val showBilibili = groupAllowed("Media") && matches(bilibiliTitle, bilibiliDesc)
         val showCode = groupAllowed("Code") && codeMatches.isNotEmpty()
-        val systemTools = FIXED_SYSTEM_TOOLS.mapNotNull { option ->
-            val spec = LocalToolCatalog.spec(option) ?: return@mapNotNull null
+        val systemTools = LocalToolCatalog.specs.filter { it.category == LocalToolCategory.SYSTEM }.mapNotNull { spec ->
+            val option = spec.option
             val title = spec.titleRes ?: return@mapNotNull null
             val description = spec.descriptionRes ?: return@mapNotNull null
             Triple(option, title, description)
@@ -729,6 +774,15 @@ private fun AssistantLocalToolContent(
                 )
             }
             ToolSwitchRow(
+                icon = HugeIcons.UserGroup,
+                title = stringResource(R.string.assistant_page_local_tools_agent_team_title),
+                checked = LocalToolOption.AgentTeam in assistant.localTools,
+                enabled = !assistant.isBuiltIn,
+                onCheckedChange = { toggleLocalTool(LocalToolOption.AgentTeam, it) },
+                description = { Text(stringResource(R.string.assistant_page_local_tools_agent_team_desc)) },
+                visible = LocalToolOption.AgentTeam in codeMatches,
+            )
+            ToolSwitchRow(
                 icon = HugeIcons.Clock01,
                 title = stringResource(R.string.assistant_page_local_tools_time_info_title),
                 checked = LocalToolOption.TimeInfo in assistant.localTools,
@@ -736,6 +790,26 @@ private fun AssistantLocalToolContent(
                 onCheckedChange = { toggleLocalTool(LocalToolOption.TimeInfo, it) },
                 description = { Text(stringResource(R.string.assistant_page_local_tools_time_info_desc)) },
                 visible = LocalToolOption.TimeInfo in codeMatches,
+            )
+            val semanticSearchResolution = me.rerere.rikkahub.data.ai.tools.resolveSemanticSearchEmbedding(settings, assistant)
+            ToolSwitchRow(
+                icon = HugeIcons.GlobalSearch,
+                title = stringResource(R.string.assistant_page_local_tools_semantic_search_title),
+                checked = LocalToolOption.SemanticSearch in assistant.localTools,
+                enabled = !assistant.isBuiltIn,
+                onCheckedChange = { toggleLocalTool(LocalToolOption.SemanticSearch, it) },
+                description = {
+                    Column {
+                        Text(stringResource(R.string.assistant_page_local_tools_semantic_search_desc))
+                        if (!semanticSearchResolution.available) {
+                            Text(
+                                text = stringResource(R.string.assistant_page_local_tools_semantic_search_unavailable),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                },
+                visible = LocalToolOption.SemanticSearch in codeMatches,
             )
             ToolSwitchRow(
                 icon = HugeIcons.ClipboardPaste,
@@ -1420,7 +1494,6 @@ private fun AssistantLocalToolContent(
                 appId = appId,
                 apps = craftApps,
                 craftState = craftState,
-                photoCraftBackend = craftStore.photoCraftBackend,
                 abi = craftAbi,
                 installProgress = craftProgress,
                 onInstall = { installCraft(it) },

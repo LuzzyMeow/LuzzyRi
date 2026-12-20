@@ -1,6 +1,7 @@
 package me.rerere.ai.provider.providers
 
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.toolBatchIdOrNull
 
 /**
  * 消息 parts 按工具边界分组的结果
@@ -27,6 +28,7 @@ internal fun groupPartsByToolBoundary(parts: List<UIMessagePart>): List<PartGrou
     val groups = mutableListOf<PartGroup>()
     val currentContent = mutableListOf<UIMessagePart>()
     val currentTools = mutableListOf<UIMessagePart.Tool>()
+    var currentBatchId: String? = null
 
     fun flushContent() {
         if (currentContent.isNotEmpty()) {
@@ -39,13 +41,19 @@ internal fun groupPartsByToolBoundary(parts: List<UIMessagePart>): List<PartGrou
         if (currentTools.isNotEmpty()) {
             groups.add(PartGroup.Tools(currentTools.toList()))
             currentTools.clear()
+            currentBatchId = null
         }
     }
 
     for (part in parts) {
         if (part is UIMessagePart.Tool && part.isExecuted) {
+            val batchId = part.toolBatchIdOrNull()
+            if (currentTools.isNotEmpty() && currentBatchId != batchId) {
+                flushTools()
+            }
             flushContent()
             currentTools.add(part)
+            if (currentBatchId == null) currentBatchId = batchId
         } else {
             flushTools()
             currentContent.add(part)

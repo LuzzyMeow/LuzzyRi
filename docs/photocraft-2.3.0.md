@@ -1,5 +1,7 @@
 # PhotoCraft 接入说明（2.3.0）
 
+> 历史文档：2.4.0 起已移除专属桌面后端目录配置与 `PhotoCraftBackend`，统一走 Craft 清单安装；当前契约见 [docs/photocraft.md](photocraft.md)。
+
 ## 后端与版本
 
 - 上游：`storytold/photocraft`，稳定版 **0.24.5**。

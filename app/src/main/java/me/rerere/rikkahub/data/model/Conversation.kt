@@ -185,17 +185,21 @@ internal val Conversation.pendingToolCalls: List<UIMessagePart.Tool>
     get() = currentMessages.flatMap { message -> message.getTools().filter { it.isPending } }
 
 /**
- * 去掉还有未执行、又没法继续执行的工具调用的消息（比如还在等待审批），这样的消息发给模型会被拒绝。
- * 已经批准、拒绝或回答过的工具调用之后会继续执行，保留。只处理下标小于 [untilNode] 的节点。
+ * 为还有未执行、又没法继续执行的工具调用补上中断结果（例如进程被杀或重载后留下的调用），
+ * 避免原样发给模型被拒绝，也避免删除整条助手消息而丢掉之前已经完成的工具结果。
+ * 已经批准、拒绝或回答过且尚未开始执行的工具调用之后会继续执行，保留；已经开始但没落盘的
+ * 调用结果未知，一律补 interrupted/unknown。只处理下标小于 [untilNode] 的节点。
  */
 internal fun Conversation.withoutUnresumableToolCalls(untilNode: Int = messageNodes.size): Conversation {
     val nodes = messageNodes.mapIndexedNotNull { index, node ->
         if (index >= untilNode) return@mapIndexedNotNull node
-        val unexecuted = node.currentMessage.getTools().filter { !it.isExecuted }
-        if (unexecuted.isEmpty() || unexecuted.any { it.canResumeExecution }) return@mapIndexedNotNull node
-        val messages = node.messages.filter { it.id != node.currentMessage.id }
-        if (messages.isEmpty()) return@mapIndexedNotNull null
-        node.copy(messages = messages, selectIndex = (node.selectIndex - 1).coerceIn(messages.indices))
+        val updated = node.currentMessage.markInterruptedTools()
+        if (updated === node.currentMessage) return@mapIndexedNotNull node
+        val messages = node.messages.toMutableList().also { list ->
+            val messageIndex = list.indexOfFirst { it.id == node.currentMessage.id }
+            if (messageIndex >= 0) list[messageIndex] = updated else list.add(updated)
+        }
+        node.copy(messages = messages, selectIndex = messages.indexOfFirst { it.id == updated.id })
     }
     return if (nodes == messageNodes) this else copy(messageNodes = nodes)
 }

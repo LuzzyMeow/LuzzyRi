@@ -30,7 +30,13 @@ class ClaudeCacheUsageTest {
         }
 
         assertEquals(
-            TokenUsage(promptTokens = 18, completionTokens = 4, cachedTokens = 6, totalTokens = 22),
+            TokenUsage(
+                promptTokens = 18,
+                completionTokens = 4,
+                cachedTokens = 6,
+                totalTokens = 22,
+                cacheWriteTokens = 2,
+            ),
             messages.single().usage,
         )
     }
@@ -46,6 +52,15 @@ class ClaudeCacheUsageTest {
 
         val usage = method.invoke(provider, body) as TokenUsage
 
-        assertEquals(TokenUsage(promptTokens = 18, completionTokens = 4, cachedTokens = 6, totalTokens = 22), usage)
+        assertEquals(
+            TokenUsage(
+                promptTokens = 18,
+                completionTokens = 4,
+                cachedTokens = 6,
+                totalTokens = 22,
+                cacheWriteTokens = 2,
+            ),
+            usage,
+        )
     }
 }

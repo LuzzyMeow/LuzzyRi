@@ -105,6 +105,12 @@ object LocalToolCatalog {
             LocalToolCategory.SYSTEM,
         ),
         LocalToolSpec(
+            LocalToolOption.Location,
+            R.string.assistant_page_local_tools_location_title,
+            R.string.assistant_page_local_tools_location_desc,
+            LocalToolCategory.SYSTEM,
+        ),
+        LocalToolSpec(
             LocalToolOption.JavascriptEngine,
             R.string.assistant_page_local_tools_javascript_engine_title,
             R.string.assistant_page_local_tools_javascript_engine_desc,
@@ -114,6 +120,12 @@ object LocalToolCatalog {
             LocalToolOption.KnowledgeBase,
             R.string.assistant_page_local_tools_knowledge_title,
             R.string.assistant_page_local_tools_knowledge_desc,
+            LocalToolCategory.CODE,
+        ),
+        LocalToolSpec(
+            LocalToolOption.AgentTeam,
+            R.string.assistant_page_local_tools_agent_team_title,
+            R.string.assistant_page_local_tools_agent_team_desc,
             LocalToolCategory.CODE,
         ),
         LocalToolSpec(
@@ -181,6 +193,12 @@ object LocalToolCatalog {
             R.string.assistant_page_tool_rp_random_title,
             R.string.assistant_page_tool_rp_random_desc,
             LocalToolCategory.RP,
+        ),
+        LocalToolSpec(
+            LocalToolOption.SemanticSearch,
+            R.string.assistant_page_local_tools_semantic_search_title,
+            R.string.assistant_page_local_tools_semantic_search_desc,
+            LocalToolCategory.CODE,
         ),
         LocalToolSpec(
             LocalToolOption.RpEnhanced,

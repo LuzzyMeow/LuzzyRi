@@ -75,17 +75,23 @@ class ConversationInbox {
     val state = mutableState.asStateFlow()
 
     @Synchronized
-    fun enqueue(parts: List<UIMessagePart>, answer: Boolean = true, reply: CompletableDeferred<String?>? = null) {
+    fun enqueue(
+        parts: List<UIMessagePart>,
+        answer: Boolean = true,
+        reply: CompletableDeferred<String?>? = null,
+        front: Boolean = false,
+    ) {
         if (parts.isEmptyInputMessage()) {
             reply?.complete(null)
             return
         }
+        val item = QueuedMessage(
+            parts = parts.toList(),
+            answer = answer,
+            reply = reply,
+        )
         mutableState.value = state.value.copy(
-            items = state.value.items + QueuedMessage(
-                parts = parts.toList(),
-                answer = answer,
-                reply = reply,
-            ),
+            items = if (front) listOf(item) + state.value.items else state.value.items + item,
         )
     }
 

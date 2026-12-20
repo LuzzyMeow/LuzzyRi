@@ -131,6 +131,25 @@ sealed class McpServerConfig {
             return copy(id = id, commonOptions = commonOptions)
         }
     }
+
+    /**
+     * stdio 传输：由应用启动本地子进程，通过标准输入输出交换 JSON-RPC。
+     * 适合本机可执行文件、脚本或已安装的 Node/Python MCP 服务器。
+     */
+    @Serializable
+    @SerialName("stdio")
+    data class StdioTransportServer(
+        override val id: Uuid = Uuid.random(),
+        override val commonOptions: McpCommonOptions = McpCommonOptions(),
+        val command: String = "",
+        val args: List<String> = emptyList(),
+        val env: List<Pair<String, String>> = emptyList(),
+        val cwd: String = "",
+    ) : McpServerConfig() {
+        override fun clone(id: Uuid, commonOptions: McpCommonOptions): McpServerConfig {
+            return copy(id = id, commonOptions = commonOptions)
+        }
+    }
 }
 
 /** MCP Server 的连接地址（作为 OAuth 的 canonical resource 标识）。 */
@@ -138,4 +157,5 @@ val McpServerConfig.serverUrl: String
     get() = when (this) {
         is McpServerConfig.SseTransportServer -> url
         is McpServerConfig.StreamableHTTPServer -> url
+        is McpServerConfig.StdioTransportServer -> ""
     }

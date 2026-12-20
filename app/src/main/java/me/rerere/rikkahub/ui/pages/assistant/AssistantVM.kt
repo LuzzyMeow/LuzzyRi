@@ -11,6 +11,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.OrphanedBindings
@@ -62,7 +63,7 @@ class AssistantVM(
             val target = removed ?: return@launch
             if (deleteUiScripts || deleteLorebooks) {
                 deleteOrphanedBindings(
-                    assistantId = target.id,
+                    target = target,
                     deleteUiScripts = deleteUiScripts,
                     deleteLorebooks = deleteLorebooks,
                 )
@@ -74,15 +75,14 @@ class AssistantVM(
     }
 
     private suspend fun deleteOrphanedBindings(
-        assistantId: kotlin.uuid.Uuid,
+        target: Assistant,
         deleteUiScripts: Boolean,
         deleteLorebooks: Boolean,
     ) {
         val settings = settingsStore.settingsFlow.value
-        val target = settings.assistants.firstOrNull { it.id == assistantId } ?: return
-        val others = settings.assistants.filterNot { it.id == assistantId }
-        val scriptIds = if (deleteUiScripts) target.uiScriptIds - others.flatMap { it.uiScriptIds }.toSet() else emptySet()
-        val lorebookIds = if (deleteLorebooks) target.lorebookIds - others.flatMap { it.lorebookIds }.toSet() else emptySet()
+        val others = settings.assistants.filterNot { it.id == target.id }
+        val scriptIds = if (deleteUiScripts) exclusiveBindingIds(target.uiScriptIds, others) { it.uiScriptIds } else emptySet()
+        val lorebookIds = if (deleteLorebooks) exclusiveBindingIds(target.lorebookIds, others) { it.lorebookIds } else emptySet()
         if (scriptIds.isEmpty() && lorebookIds.isEmpty()) return
         settingsStore.update { current ->
             current.copy(
@@ -101,14 +101,33 @@ class AssistantVM(
         }
     }
 
-    private fun cleanupAssistantFiles(assistant: Assistant) {
-        val uris = buildList {
-            (assistant.avatar as? Avatar.Image)?.let { add(it.url.toUri()) }
-            assistant.background?.let { add(it.toUri()) }
-        }
+    private fun exclusiveBindingIds(
+        target: Set<kotlin.uuid.Uuid>,
+        others: List<Assistant>,
+        selector: (Assistant) -> Set<kotlin.uuid.Uuid>,
+    ): Set<kotlin.uuid.Uuid> {
+        return target - others.flatMapTo(HashSet()) { selector(it) }
+    }
 
-        if (uris.isNotEmpty()) {
-            filesManager.deleteChatFiles(uris)
+    private suspend fun cleanupAssistantFiles(assistant: Assistant) {
+        val latest = settingsStore.awaitLoaded().let { settings ->
+            settings.copy(assistants = settings.assistants.filterNot { it.id == assistant.id })
+        }
+        val referenced = protectedMediaReferencedBySettings(latest)
+        val urls = listOfNotNull(
+            (assistant.avatar as? Avatar.Image)?.url,
+            assistant.background,
+        ).filter { it.isNotBlank() }.distinct()
+        val legacyUris = mutableListOf<android.net.Uri>()
+        urls.forEach { url ->
+            if (filesManager.isProtectedMediaUrl(url)) {
+                if (url !in referenced) filesManager.deleteProtectedMedia(url)
+            } else {
+                legacyUris += url.toUri()
+            }
+        }
+        if (legacyUris.isNotEmpty()) {
+            filesManager.deleteChatFiles(legacyUris)
         }
     }
 

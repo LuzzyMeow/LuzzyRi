@@ -202,10 +202,17 @@ class BackupManager(
         private const val TAG = "BackupManager"
 
         private val ATTACHMENT_FOLDERS =
-            listOf(FileFolders.UPLOAD, FileFolders.SKILLS, FileFolders.FONTS, FileFolders.MEDIA_CREATION)
+            listOf(
+                FileFolders.UPLOAD,
+                FileFolders.PROTECTED_MEDIA,
+                FileFolders.SKILLS,
+                "skill_catalog",
+                FileFolders.FONTS,
+                FileFolders.MEDIA_CREATION,
+            )
 
         /** Backed up with their subdirectories; the other folders only contain top-level files. */
-        private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, FileFolders.MEDIA_CREATION)
+        private val NESTED_ATTACHMENT_FOLDERS = setOf(FileFolders.SKILLS, "skill_catalog", FileFolders.MEDIA_CREATION)
 
         // 启动次数不在 Settings 里，备份文件里仍放在 settings.json 的这个字段，和旧备份保持一致
         private const val LAUNCH_COUNT_KEY = "launchCount"

@@ -240,7 +240,7 @@ private suspend fun importAssistantFromUri(
         when (mime) {
             "image/png" -> {
                 val card = PngCharacterCardReader.readCard(context, uri)
-                val copied = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()?.toString()
+                val copied = filesManager.createProtectedFileCopy(uri, displayName = "card.png")?.toString()
                 val root = Json.parseToJsonElement(card.json).jsonObject
                 val assets = saveCardImageAssets(root, card.textChunks, filesManager)
                 Triple(card.json, copied, assets)
@@ -271,7 +271,7 @@ private suspend fun importPlainImage(
     filesManager: FilesManager,
 ) {
     val (avatar, name) = withContext(Dispatchers.IO) {
-        val copied = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()?.toString()
+        val copied = filesManager.createProtectedFileCopy(uri, displayName = "card.png")?.toString()
         val fileName = filesManager.getFileNameFromUri(uri)?.substringBeforeLast('.').orEmpty()
         copied to fileName.ifBlank { "Character" }
     }
@@ -447,7 +447,7 @@ private fun saveCardImageAssets(
         val index = uri.substringAfter("__asset:", "").takeIf { it.isNotBlank() } ?: return@forEach
         val encoded = chunks["chara-ext-asset_:$index"] ?: return@forEach
         val bytes = decodeAsset(encoded) ?: return@forEach
-        val saved = filesManager.createChatFilesByByteArrays(
+        val saved = filesManager.createProtectedFilesByByteArrays(
             byteArrays = listOf(bytes),
             displayName = "$name.$ext",
             mimeType = "image/$ext",

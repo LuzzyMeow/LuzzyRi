@@ -362,6 +362,8 @@ fun CollapsibleTranslationText(
                             displayContent = displayContent,
                             validation = validation,
                             onClickCitation = onClickCitation,
+                            imageAssets = imageAssets,
+                            imageFallback = imageFallback,
                         )
 
                         TranslationContentMode.PLAIN_TEXT -> Text(
@@ -376,6 +378,8 @@ fun CollapsibleTranslationText(
                                 onClickCitation = onClickCitation,
                                 interactive = true,
                                 enableBracketHighlight = true,
+                                imageAssets = imageAssets,
+                                imageFallback = imageFallback,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -392,6 +396,8 @@ private fun DegradedTranslationContent(
     displayContent: String,
     validation: TranslationValidationResult?,
     onClickCitation: (String) -> Unit,
+    imageAssets: Map<String, String> = emptyMap(),
+    imageFallback: String? = null,
 ) {
     val issueLabels = mapOf(
         TranslationStructureIssueKind.TAG_SEQUENCE to stringResource(R.string.luzzy_translation_issue_tags),
@@ -445,6 +451,8 @@ private fun DegradedTranslationContent(
                 onClickCitation = onClickCitation,
                 interactive = true,
                 enableBracketHighlight = true,
+                imageAssets = imageAssets,
+                imageFallback = imageFallback,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -460,28 +468,4 @@ private fun DegradedTranslationContent(
         style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-/**
- * HTML 面板里的 `<img="名称">` 由面板自己的资源解析器处理，只有面板外的 Markdown
- * 才需要换成 Markdown 图片；否则译文里的卡图占位符会被降级成文本。
- */
-private fun String.replaceCardImagesOutsideHtml(
-    imageAssets: Map<String, String>,
-    fallbackImage: String?,
-): String {
-    val segments = splitRichSegments(this)
-    if (segments.none { it.html != null }) {
-        return replaceCardImagePlaceholders(imageAssets, fallbackImage)
-    }
-    return buildString {
-        segments.forEachIndexed { index, segment ->
-            if (index > 0) append("\n\n")
-            if (segment.html != null) {
-                append(segment.html)
-            } else {
-                append(segment.markdown.orEmpty().replaceCardImagePlaceholders(imageAssets, fallbackImage))
-            }
-        }
-    }
 }

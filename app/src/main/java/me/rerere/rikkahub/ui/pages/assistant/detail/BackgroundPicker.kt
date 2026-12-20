@@ -54,8 +54,7 @@ fun BackgroundPicker(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let {
-            val localUris = filesManager.createChatFilesByContents(listOf(it))
-            localUris.firstOrNull()?.let { localUri ->
+            filesManager.createProtectedFileCopy(it, displayName = "background.png")?.let { localUri ->
                 onUpdate(localUri.toString())
             }
         }

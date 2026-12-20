@@ -73,7 +73,7 @@ object UiScriptImporter {
         val createdFiles = mutableListOf<Uri>()
         return@withContext try {
             val avatarUri = parsed.avatarBytes?.let { bytes ->
-                filesManager.createChatFilesByByteArrays(
+                filesManager.createProtectedFilesByByteArrays(
                     byteArrays = listOf(bytes),
                     displayName = "avatar.png",
                     mimeType = "image/png",
@@ -82,7 +82,7 @@ object UiScriptImporter {
 
             val imageAssets = linkedMapOf<String, String>()
             parsed.preloadedImages.forEach { (name, image) ->
-                val saved = filesManager.createChatFilesByByteArrays(
+                val saved = filesManager.createProtectedFilesByByteArrays(
                     byteArrays = listOf(image.bytes),
                     displayName = name,
                     mimeType = image.mimeType,
@@ -121,7 +121,7 @@ object UiScriptImporter {
             )
         } catch (e: Exception) {
             // 目录之外，本轮写进 FilesManager 的头像/立绘也要收回，否则成为孤儿文件
-            filesManager.deleteChatFiles(createdFiles)
+            createdFiles.forEach { filesManager.deleteProtectedMedia(it.toString()) }
             dir.deleteRecursively()
             null
         }
@@ -166,7 +166,7 @@ object UiScriptImporter {
         val createdFiles = mutableListOf<Uri>()
         return try {
             val avatarUri = parsed.avatarBytes?.let { bytes ->
-                filesManager.createChatFilesByByteArrays(
+                filesManager.createProtectedFilesByByteArrays(
                     byteArrays = listOf(bytes),
                     displayName = "avatar.png",
                     mimeType = "image/png",
@@ -174,7 +174,7 @@ object UiScriptImporter {
             }
             val imageAssets = linkedMapOf<String, String>()
             parsed.preloadedImages.forEach { (name, image) ->
-                val saved = filesManager.createChatFilesByByteArrays(
+                val saved = filesManager.createProtectedFilesByByteArrays(
                     byteArrays = listOf(image.bytes),
                     displayName = name,
                     mimeType = image.mimeType,
@@ -189,7 +189,7 @@ object UiScriptImporter {
                 lorebook = parsed.lorebook,
             )
         } catch (e: Exception) {
-            filesManager.deleteChatFiles(createdFiles)
+            createdFiles.forEach { filesManager.deleteProtectedMedia(it.toString()) }
             null
         }
     }

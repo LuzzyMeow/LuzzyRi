@@ -17,10 +17,15 @@ data class CompactionStatsSnapshot(
     val maskSavedChars: Long = 0,
     val snipCount: Int = 0,
     val snipSavedTokens: Double = 0.0,
+    val maskEntries: Map<String, Long> = emptyMap(),
+    val snipEntries: Map<String, Double> = emptyMap(),
 )
 
-class CompactionStatsStore(context: Context) {
-    private val file = File(context.filesDir, "compaction-stats.json")
+class CompactionStatsStore internal constructor(
+    private val file: File,
+) {
+    constructor(context: Context) : this(File(context.filesDir, "compaction-stats.json"))
+
     private val _stats = MutableStateFlow(load())
     val stats = _stats.asStateFlow()
 
@@ -47,6 +52,25 @@ class CompactionStatsStore(context: Context) {
         persist(updated)
     }
 
+    /** 同一个工具输出被多个模型步骤重复遮蔽时只计入一次。 */
+    fun recordMask(entries: List<MaskedTextEntry>) {
+        val current = _stats.value
+        val fresh = entries
+            .filter { it.fingerprint !in current.maskEntries && it.savedChars > 0 }
+            .distinctBy { it.fingerprint }
+        if (fresh.isEmpty()) return
+        val mergedEntries = current.maskEntries.toMutableMap()
+        fresh.forEach { mergedEntries[it.fingerprint] = it.savedChars.toLong() }
+        val prunedEntries = pruneEntries(mergedEntries)
+        val updated = current.copy(
+            maskCount = current.maskCount + fresh.size,
+            maskSavedChars = current.maskSavedChars + fresh.sumOf { it.savedChars.toLong() },
+            maskEntries = prunedEntries,
+        )
+        _stats.value = updated
+        persist(updated)
+    }
+
     fun recordSnip(savedTokens: Double) {
         if (savedTokens <= 0.0) return
         val current = _stats.value
@@ -56,6 +80,32 @@ class CompactionStatsStore(context: Context) {
         )
         _stats.value = updated
         persist(updated)
+    }
+
+    /** 同一批工具输出被多个步骤重复截断时只保留首次统计。 */
+    fun recordSnip(entries: List<MaskedTextEntry>) {
+        val current = _stats.value
+        val fresh = entries
+            .filter { it.fingerprint !in current.snipEntries && it.savedTokens > 0.0 }
+            .distinctBy { it.fingerprint }
+        if (fresh.isEmpty()) return
+        val mergedEntries = current.snipEntries.toMutableMap()
+        fresh.forEach { mergedEntries[it.fingerprint] = it.savedTokens }
+        val prunedEntries = pruneEntries(mergedEntries)
+        val updated = current.copy(
+            snipCount = current.snipCount + 1,
+            snipSavedTokens = current.snipSavedTokens + fresh.sumOf { it.savedTokens },
+            snipEntries = prunedEntries,
+        )
+        _stats.value = updated
+        persist(updated)
+    }
+
+    private fun <V> pruneEntries(entries: Map<String, V>): Map<String, V> {
+        if (entries.size <= MAX_TRACKED_ENTRIES) return entries
+        return entries.entries
+            .drop(entries.size - MAX_TRACKED_ENTRIES)
+            .associate { it.key to it.value }
     }
 
     private fun load(): CompactionStatsSnapshot = runCatching {
@@ -72,5 +122,9 @@ class CompactionStatsStore(context: Context) {
                 temp.delete()
             }
         }
+    }
+
+    private companion object {
+        const val MAX_TRACKED_ENTRIES = 512
     }
 }

@@ -168,14 +168,18 @@ internal class ChatCompletionsStreamDecoder : StreamChunkDecoder {
 
     private fun parseUsage(usage: JsonObject?): TokenUsage? {
         if (usage == null) return null
+        val details = usage["prompt_tokens_details"]?.jsonObjectOrNull
         return TokenUsage(
             promptTokens = usage["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = usage["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = usage["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens = usage["prompt_tokens_details"]?.jsonObjectOrNull
-                ?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+            cachedTokens = details?.get("cached_tokens")?.jsonPrimitive?.intOrNull
                 ?: usage["cached_tokens"]?.jsonPrimitive?.intOrNull
                 ?: usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
+                ?: 0,
+            cacheWriteTokens =
+            details?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
+                ?: usage["cache_write_tokens"]?.jsonPrimitive?.intOrNull
                 ?: 0,
         )
     }

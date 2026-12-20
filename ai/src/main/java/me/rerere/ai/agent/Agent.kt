@@ -23,6 +23,10 @@ data class AgentRequest(
     val stream: Boolean = true,
     /** 最多请求模型的次数 */
     val maxSteps: Int = 256,
+    /** 单个模型步骤最多执行的工具调用数；超出部分只返回错误结果，不再执行。 */
+    val maxToolCallsPerStep: Int = DEFAULT_MAX_TOOL_CALLS_PER_STEP,
+    /** 本次 Agent 运行最多执行的工具调用总数。 */
+    val maxToolCallsPerTurn: Int = DEFAULT_MAX_TOOL_CALLS_PER_TURN,
     val retry: RetryPolicy = RetryPolicy.NONE,
     /**
      * 单个工具结果可写入模型历史的文本字符上限。超过后只保留前缀并明确告知模型截断，
@@ -49,6 +53,8 @@ const val DEFAULT_MAX_TOOL_OUTPUT_CHARS: Int = 512 * 1024
 const val DEFAULT_MAX_TOOL_BATCH_OUTPUT_CHARS: Int = 1024 * 1024
 const val DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_PARTS: Int = 16
 const val DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_BYTES: Long = 32L * 1024 * 1024
+const val DEFAULT_MAX_TOOL_CALLS_PER_STEP: Int = 32
+const val DEFAULT_MAX_TOOL_CALLS_PER_TURN: Int = 128
 /** 工具返回的临时媒体文件元数据键：被批预算裁掉时允许 AgentLoop 清理对应本地文件。 */
 const val TOOL_MEDIA_TRANSIENT_METADATA: String = "transient"
 
@@ -144,6 +150,8 @@ sealed interface AgentFinishReason {
  */
 fun runAgent(request: AgentRequest, hooks: AgentHooks): Flow<AgentEvent> = flow {
     require(request.maxSteps > 0) { "maxSteps must be positive" }
+    require(request.maxToolCallsPerStep > 0) { "maxToolCallsPerStep must be positive" }
+    require(request.maxToolCallsPerTurn > 0) { "maxToolCallsPerTurn must be positive" }
     require(request.maxToolOutputChars > 0) { "maxToolOutputChars must be positive" }
     require(request.maxToolBatchOutputChars > 0) { "maxToolBatchOutputChars must be positive" }
     require(request.maxToolOutputNonTextParts > 0) { "maxToolOutputNonTextParts must be positive" }

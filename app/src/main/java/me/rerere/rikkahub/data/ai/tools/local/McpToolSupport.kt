@@ -48,6 +48,10 @@ internal data class McpConfigPatch(
     val enabled: FieldPatch<Boolean> = FieldPatch.unset(),
     val headers: FieldPatch<JsonElement?> = FieldPatch.unset(),
     val removeHeaders: List<String>? = null,
+    val command: FieldPatch<String> = FieldPatch.unset(),
+    val args: FieldPatch<JsonElement?> = FieldPatch.unset(),
+    val env: FieldPatch<JsonElement?> = FieldPatch.unset(),
+    val cwd: FieldPatch<String> = FieldPatch.unset(),
     val oauth: FieldPatch<JsonElement?> = FieldPatch.unset(),
     val clearOAuthSecrets: Boolean? = null,
     val connectTimeoutSeconds: FieldPatch<Int> = FieldPatch.unset(),
@@ -61,6 +65,7 @@ internal data class McpConfigPatch(
 ) {
     fun isEmpty(): Boolean = !name.specified && !url.specified && !transport.specified &&
         !enabled.specified && !headers.specified && removeHeaders.isNullOrEmpty() &&
+        !command.specified && !args.specified && !env.specified && !cwd.specified &&
         !oauth.specified && clearOAuthSecrets != true &&
         !connectTimeoutSeconds.specified && !readTimeoutSeconds.specified &&
         !writeTimeoutSeconds.specified && !callTimeoutSeconds.specified &&
@@ -84,6 +89,16 @@ internal fun parseMcpConfigPatch(args: JsonObject): McpConfigPatch {
     if (headersPatch.specified && !removeHeaders.isNullOrEmpty()) {
         toolFailure("invalid_argument", "headers 与 remove_headers 不能同时使用")
     }
+    val argsPatch = if (args.containsKey("args")) {
+        FieldPatch.set<JsonElement?>(args["args"]?.takeUnless { it is JsonNull })
+    } else {
+        FieldPatch.unset()
+    }
+    val envPatch = if (args.containsKey("env")) {
+        FieldPatch.set<JsonElement?>(args["env"]?.takeUnless { it is JsonNull })
+    } else {
+        FieldPatch.unset()
+    }
     val oauthPatch = if (args.containsKey("oauth")) {
         FieldPatch.set<JsonElement?>(args["oauth"]?.takeUnless { it is JsonNull })
     } else {
@@ -100,6 +115,10 @@ internal fun parseMcpConfigPatch(args: JsonObject): McpConfigPatch {
         enabled = parseBooleanPatch(args, "enabled"),
         headers = headersPatch,
         removeHeaders = removeHeaders,
+        command = parseStringPatch(args, "command"),
+        args = argsPatch,
+        env = envPatch,
+        cwd = parseStringPatch(args, "cwd"),
         oauth = oauthPatch,
         clearOAuthSecrets = clearSecrets,
         connectTimeoutSeconds = parseNullableIntPatch(args, "connect_timeout_seconds"),
@@ -151,12 +170,12 @@ internal fun parseNewMcpServer(
     val name = args.stringField("name")?.trim().orEmpty()
     val url = args.stringField("url")?.trim().orEmpty()
     val transport = (args.stringField("transport") ?: "streamable_http").trim().lowercase(Locale.ROOT)
-    if (transport !in setOf("sse", "streamable_http")) {
+    if (transport !in setOf("sse", "streamable_http", "stdio")) {
         toolFailure(
             "invalid_argument",
-            "transport 必须为 sse 或 streamable_http",
+            "transport 必须为 sse、streamable_http 或 stdio",
             "field" to "transport",
-            "allowed" to listOf("sse", "streamable_http"),
+            "allowed" to listOf("sse", "streamable_http", "stdio"),
         )
     }
     val headers = if (args.containsKey("headers")) {
@@ -191,10 +210,28 @@ internal fun parseNewMcpServer(
         reconnectMaxDelayMs = args.longFieldValue("reconnect_max_delay_ms"),
         followRedirects = args.boolFieldValue("follow_redirects"),
     )
-    return if (transport == "sse") {
-        McpServerConfig.SseTransportServer(id = id, commonOptions = common, url = url)
-    } else {
-        McpServerConfig.StreamableHTTPServer(id = id, commonOptions = common, url = url)
+    return when (transport) {
+        "sse" -> McpServerConfig.SseTransportServer(id = id, commonOptions = common, url = url)
+        "stdio" -> {
+            val command = args.stringField("command")?.trim().orEmpty()
+            if (command.isEmpty()) {
+                toolFailure("invalid_argument", "stdio 服务器必须提供 command", "field" to "command")
+            }
+            val env = if (args.containsKey("env")) {
+                parseStdioEnv(args["env"]!!, existing = emptyList(), allowPlaceholder = allowPlaceholder)
+            } else {
+                emptyList()
+            }
+            McpServerConfig.StdioTransportServer(
+                id = id,
+                commonOptions = common,
+                command = command,
+                args = args.stringListField("args") ?: emptyList(),
+                env = env,
+                cwd = args.stringField("cwd")?.trim().orEmpty(),
+            )
+        }
+        else -> McpServerConfig.StreamableHTTPServer(id = id, commonOptions = common, url = url)
     }
 }
 
@@ -218,12 +255,12 @@ internal fun applyMcpConfigPatch(
     val transport = patch.transport.takeIf { it.specified }?.value
         ?.lowercase(Locale.ROOT)
         ?: current.transportName()
-    if (transport !in setOf("sse", "streamable_http")) {
+    if (transport !in setOf("sse", "streamable_http", "stdio")) {
         toolFailure(
             "invalid_argument",
-            "transport 必须为 sse 或 streamable_http",
+            "transport 必须为 sse、streamable_http 或 stdio",
             "field" to "transport",
-            "allowed" to listOf("sse", "streamable_http"),
+            "allowed" to listOf("sse", "streamable_http", "stdio"),
         )
     }
     val headers = when {
@@ -257,6 +294,22 @@ internal fun applyMcpConfigPatch(
     }
     secretFailures = secretFailures.filterNot { failure ->
         failure.kind == "header" && headers.any {
+            it.first.equals(failure.key, ignoreCase = true) && it.second.isNotBlank()
+        }
+    }
+    val currentStdio = current as? McpServerConfig.StdioTransportServer
+    val env = when {
+        patch.env.specified -> {
+            val element = patch.env.value
+            if (element == null) emptyList() else parseStdioEnv(element, currentStdio?.env.orEmpty())
+        }
+        else -> currentStdio?.env.orEmpty()
+    }
+    if (patch.env.specified) {
+        secretFailures = secretFailures.filterNot { it.kind == "env" }
+    }
+    secretFailures = secretFailures.filterNot { failure ->
+        failure.kind == "env" && env.any {
             it.first.equals(failure.key, ignoreCase = true) && it.second.isNotBlank()
         }
     }
@@ -309,6 +362,15 @@ internal fun applyMcpConfigPatch(
         followRedirects = resolvePatch(currentCommon.followRedirects, patch.followRedirects),
         secretFailures = secretFailures,
     )
+    val resolvedCommand = patch.command.takeIf { it.specified }?.value
+        ?: currentStdio?.command.orEmpty()
+    val resolvedArgs = if (patch.args.specified) {
+        patch.args.value?.let { parseStringArgList(it) }.orEmpty()
+    } else {
+        currentStdio?.args.orEmpty()
+    }
+    val resolvedCwd = patch.cwd.takeIf { it.specified }?.value
+        ?: currentStdio?.cwd.orEmpty()
     return when (transport) {
         "sse" -> if (current is McpServerConfig.SseTransportServer) {
             current.copy(url = url.orEmpty(), commonOptions = updatedCommon)
@@ -319,7 +381,7 @@ internal fun applyMcpConfigPatch(
                 url = url.orEmpty(),
             )
         }
-        else -> if (current is McpServerConfig.StreamableHTTPServer) {
+        "streamable_http" -> if (current is McpServerConfig.StreamableHTTPServer) {
             current.copy(url = url.orEmpty(), commonOptions = updatedCommon)
         } else {
             McpServerConfig.StreamableHTTPServer(
@@ -328,6 +390,14 @@ internal fun applyMcpConfigPatch(
                 url = url.orEmpty(),
             )
         }
+        else -> McpServerConfig.StdioTransportServer(
+            id = current.id,
+            commonOptions = updatedCommon.copy(oauth = null),
+            command = resolvedCommand.trim(),
+            args = resolvedArgs,
+            env = env,
+            cwd = resolvedCwd.trim(),
+        )
     }
 }
 
@@ -409,6 +479,107 @@ private fun validateHeaderName(name: String, field: String) {
     val token = Regex("""^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$""")
     if (name.isEmpty() || !token.matches(name)) {
         toolFailure("invalid_argument", "请求头名称不合法：$name", "field" to field)
+    }
+}
+
+internal fun parseStdioEnv(
+    element: JsonElement,
+    existing: List<Pair<String, String>> = emptyList(),
+    allowPlaceholder: Boolean = false,
+): List<Pair<String, String>> {
+    val existingMap = existing.associateBy { it.first.lowercase(Locale.ROOT) }
+    val rawPairs: List<Pair<String, String>> = when (element) {
+        is JsonObject -> element.map { (name, value) ->
+            if (value !is JsonPrimitive || !value.isString) {
+                toolFailure("invalid_argument", "环境变量 $name 的值必须是字符串", "field" to "env.$name")
+            }
+            name to value.content
+        }
+        is JsonArray -> element.mapIndexed { index, item ->
+            when (item) {
+                is JsonObject -> {
+                    val name = item.stringField("name")
+                        ?: toolFailure("invalid_argument", "env[$index].name 必填")
+                    val valueElement = item["value"]
+                        ?: toolFailure("invalid_argument", "env[$index].value 必填")
+                    if (valueElement !is JsonPrimitive || !valueElement.isString) {
+                        toolFailure("invalid_argument", "env[$index].value 必须是字符串")
+                    }
+                    name to valueElement.content
+                }
+                is JsonArray -> {
+                    if (item.size != 2) {
+                        toolFailure("invalid_argument", "env[$index] 必须包含两个字符串元素")
+                    }
+                    val name = (item[0] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        ?: toolFailure("invalid_argument", "env[$index][0] 必须是字符串")
+                    val value = (item[1] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        ?: toolFailure("invalid_argument", "env[$index][1] 必须是字符串")
+                    name to value
+                }
+                else -> toolFailure("invalid_argument", "env[$index] 必须是对象或二元数组")
+            }
+        }
+        else -> toolFailure("invalid_argument", "env 必须是对象或数组", "field" to "env")
+    }
+    val seen = mutableSetOf<String>()
+    val envNameRegex = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+    return rawPairs.mapIndexed { index, (rawName, rawValue) ->
+        val name = rawName.trim()
+        if (!envNameRegex.matches(name)) {
+            toolFailure(
+                "invalid_argument",
+                "环境变量名称不合法：$name（仅允许字母、数字和下划线，且不能以数字开头）",
+                "field" to "env[$index].name",
+            )
+        }
+        val lower = name.lowercase(Locale.ROOT)
+        if (!seen.add(lower)) {
+            toolFailure("invalid_argument", "环境变量名称重复：$name", "field" to "env")
+        }
+        val value = if (rawValue == MCP_MASKED_SECRET && McpSecretPolicy.isSensitiveEnv(name)) {
+            existingMap[lower]?.second ?: if (allowPlaceholder) {
+                MCP_MASKED_SECRET
+            } else {
+                toolFailure(
+                    "invalid_argument",
+                    "环境变量 $name 使用了脱敏占位符，但没有可保留的旧值",
+                    "field" to "env.$name",
+                )
+            }
+        } else {
+            rawValue
+        }
+        if (value.any { it == '\r' || it == '\n' || it == '\u0000' }) {
+            toolFailure("invalid_argument", "环境变量 $name 的值不能包含换行或空字符", "field" to "env.$name")
+        }
+        if (value.length > 8192) {
+            toolFailure("invalid_argument", "环境变量 $name 的值超过 8192 字符", "field" to "env.$name")
+        }
+        name to value
+    }
+}
+
+private fun parseStringArgList(element: JsonElement): List<String> {
+    if (element is JsonNull) return emptyList()
+    val array = element as? JsonArray
+        ?: toolFailure("invalid_argument", "args 必须是字符串数组", "field" to "args")
+    if (array.size > 64) {
+        toolFailure("invalid_argument", "args 最多 64 项", "field" to "args")
+    }
+    return array.mapIndexed { index, item ->
+        val primitive = item as? JsonPrimitive
+        if (primitive == null || !primitive.isString) {
+            toolFailure("invalid_argument", "args[$index] 必须是字符串", "field" to "args")
+        }
+        val value = primitive.content
+        if (value.any { it == '\u0000' }) {
+            toolFailure("invalid_argument", "args[$index] 不能包含空字符", "field" to "args")
+        }
+        if (value.length > 4096) {
+            toolFailure("invalid_argument", "args[$index] 超过 4096 字符", "field" to "args")
+        }
+        value
     }
 }
 
@@ -535,13 +706,63 @@ internal fun validateMcpConfig(config: McpServerConfig): List<McpConfigIssue> {
             "服务器名称只能包含 ASCII 字母和数字，以兼容聊天工具名称约束",
         )
     }
-    validateHttpUrl(config.serverUrl, "url", issues)
-    if (McpSecretPolicy.hasUrlPlaceholder(config.serverUrl)) {
-        issues += McpConfigIssue(
-            "url",
-            "placeholder",
-            "URL 中仍有脱敏占位符，无法保存；请提供真实值或覆盖已有服务器以复用旧凭据",
-        )
+    if (config is McpServerConfig.StdioTransportServer) {
+        val command = config.command.trim()
+        if (command.isEmpty()) {
+            issues += McpConfigIssue("command", "required", "stdio 服务器必须填写要执行的命令")
+        } else if (command.length > 4096) {
+            issues += McpConfigIssue("command", "too_long", "命令不能超过 4096 字符")
+        } else if (command.any { it == '\u0000' || it == '\r' || it == '\n' }) {
+            issues += McpConfigIssue("command", "invalid", "命令不能包含换行或空字符")
+        }
+        if (config.args.size > 64) {
+            issues += McpConfigIssue("args", "too_many", "args 最多 64 项")
+        }
+        config.args.forEachIndexed { index, arg ->
+            if (arg.length > 4096 || arg.any { it == '\u0000' }) {
+                issues += McpConfigIssue("args[$index]", "invalid", "参数包含非法字符或超过 4096 字符")
+            }
+        }
+        val envNameRegex = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+        val seenEnv = mutableSetOf<String>()
+        config.env.forEachIndexed { index, (name, value) ->
+            when {
+                !envNameRegex.matches(name) -> issues += McpConfigIssue(
+                    "env[$index].name",
+                    "invalid",
+                    "环境变量名称不合法：$name",
+                )
+                !seenEnv.add(name.lowercase(Locale.ROOT)) -> issues += McpConfigIssue(
+                    "env",
+                    "duplicate",
+                    "存在重复环境变量：$name",
+                )
+                value.any { it == '\u0000' || it == '\r' || it == '\n' } ->
+                    issues += McpConfigIssue("env[$index]", "invalid", "环境变量 $name 的值包含非法字符")
+                value.length > 8192 ->
+                    issues += McpConfigIssue("env[$index]", "too_long", "环境变量 $name 的值超过 8192 字符")
+                McpSecretPolicy.isSensitiveEnv(name) && value == MCP_MASKED_SECRET ->
+                    issues += McpConfigIssue(
+                        "env[$index]",
+                        "placeholder",
+                        "敏感环境变量 $name 仍包含脱敏占位符，请提供真实值",
+                    )
+                McpSecretPolicy.isSensitiveEnv(name) && McpSecretPolicy.isEncryptedValue(value) ->
+                    issues += McpConfigIssue("env[$index]", "unresolved_secret", "环境变量 $name 仍是未解码密文")
+            }
+        }
+        if (config.cwd.isNotBlank() && config.cwd.length > 4096) {
+            issues += McpConfigIssue("cwd", "too_long", "工作目录不能超过 4096 字符")
+        }
+    } else {
+        validateHttpUrl(config.serverUrl, "url", issues)
+        if (McpSecretPolicy.hasUrlPlaceholder(config.serverUrl)) {
+            issues += McpConfigIssue(
+                "url",
+                "placeholder",
+                "URL 中仍有脱敏占位符，无法保存；请提供真实值或覆盖已有服务器以复用旧凭据",
+            )
+        }
     }
     validateRange(common.connectTimeoutSeconds, "connect_timeout_seconds", 1, 3600, issues)
     validateRange(common.readTimeoutSeconds, "read_timeout_seconds", 1, 3600, issues)
@@ -689,6 +910,7 @@ private fun validateOptionalHttpUrl(
 internal fun McpServerConfig.transportName(): String = when (this) {
     is McpServerConfig.SseTransportServer -> "sse"
     is McpServerConfig.StreamableHTTPServer -> "streamable_http"
+    is McpServerConfig.StdioTransportServer -> "stdio"
 }
 
 internal fun sanitizeMcpUrl(url: String): String {
@@ -755,6 +977,28 @@ internal fun sanitizeMcpConfigCore(config: McpServerConfig): JsonObject = buildJ
     put("name", common.name)
     put("url", sanitizeMcpUrl(config.serverUrl))
     put("transport", config.transportName())
+    if (config is McpServerConfig.StdioTransportServer) {
+        put("command", config.command)
+        put("args", JsonArray(config.args.map(::JsonPrimitive)))
+        put(
+            "env",
+            JsonArray(
+                config.env.map { (name, value) ->
+                    obj(
+                        "name" to name,
+                        "value" to if (McpSecretPolicy.isSensitiveEnv(name) && value.isNotEmpty()) {
+                            MCP_MASKED_SECRET
+                        } else {
+                            value
+                        },
+                        "secret" to McpSecretPolicy.isSensitiveEnv(name),
+                        "configured" to value.isNotEmpty(),
+                    )
+                },
+            ),
+        )
+        put("cwd", config.cwd)
+    }
     put("enabled", common.enable)
     put("headers", sanitizeMcpHeaders(common.headers, common.secretFailures))
     put("oauth", sanitizeMcpOAuth(common.oauth, common.secretFailures))
@@ -1049,15 +1293,35 @@ internal fun McpServerConfig.copyWithNewIdentity(
     return when (this) {
         is McpServerConfig.SseTransportServer -> copy(id = newId, commonOptions = common)
         is McpServerConfig.StreamableHTTPServer -> copy(id = newId, commonOptions = common)
+        is McpServerConfig.StdioTransportServer -> copy(id = newId, commonOptions = common)
     }
 }
 
 internal fun McpServerConfig.toExportPackage(): JsonObject = buildJsonObject {
-    val common = commonOptions
+    val server = this@toExportPackage
+    val common = server.commonOptions
     put("format", MCP_PACKAGE_FORMAT)
     put("name", common.name)
-    put("url", sanitizeMcpUrl(serverUrl))
-    put("transport", transportName())
+    put("url", sanitizeMcpUrl(server.serverUrl))
+    put("transport", server.transportName())
+    if (server is McpServerConfig.StdioTransportServer) {
+        put("command", server.command)
+        put("args", JsonArray(server.args.map(::JsonPrimitive)))
+        put(
+            "env",
+            JsonObject(
+                server.env.filterNot { McpSecretPolicy.isSensitiveEnv(it.first) }
+                    .associate { it.first to JsonPrimitive(it.second) },
+            ),
+        )
+        put(
+            "redacted_env",
+            JsonArray(
+                server.env.filter { McpSecretPolicy.isSensitiveEnv(it.first) }.map { JsonPrimitive(it.first) },
+            ),
+        )
+        put("cwd", server.cwd)
+    }
     put("enabled", common.enable)
     put(
         "headers",
@@ -1117,6 +1381,15 @@ internal fun McpServerConfig.configFingerprint(): String {
     append("id", id.toString())
     append("transport", transportName())
     append("url", serverUrl)
+    if (this is McpServerConfig.StdioTransportServer) {
+        append("command", command)
+        args.forEachIndexed { index, arg -> append("arg.$index", arg) }
+        env.sortedWith(compareBy({ it.first }, { it.second })).forEach { (name, value) ->
+            append("env.name", name)
+            append("env.value", value)
+        }
+        append("cwd", cwd)
+    }
     append("name", commonOptions.name)
     append("enabled", commonOptions.enable.toString())
     commonOptions.headers
@@ -1422,4 +1695,5 @@ private fun withMcpUrlAndCommon(
 ): McpServerConfig = when (config) {
     is McpServerConfig.SseTransportServer -> config.copy(id = id, url = url, commonOptions = common)
     is McpServerConfig.StreamableHTTPServer -> config.copy(id = id, url = url, commonOptions = common)
+    is McpServerConfig.StdioTransportServer -> config.copy(id = id, commonOptions = common)
 }

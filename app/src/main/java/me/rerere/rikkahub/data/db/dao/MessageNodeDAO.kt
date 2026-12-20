@@ -41,6 +41,12 @@ interface MessageNodeDAO {
     @Query("DELETE FROM message_node WHERE id = :nodeId")
     suspend fun deleteById(nodeId: String)
 
+    @Query("SELECT * FROM message_node")
+    suspend fun getAllNodes(): List<MessageNodeEntity>
+
+    @Query("UPDATE message_node SET messages = :messages WHERE id = :id")
+    suspend fun updateMessages(id: String, messages: String)
+
     // 消息节点数（重新生成的分支不另算）
     @Query("SELECT COUNT(*) FROM message_node")
     suspend fun countAll(): Int

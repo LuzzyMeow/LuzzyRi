@@ -25,4 +25,19 @@ class TokenUsageTest {
             step1.sum(step2),
         )
     }
+
+    @Test
+    fun `merge and sum preserve cache write tokens`() {
+        val start = TokenUsage(
+            promptTokens = 18,
+            completionTokens = 1,
+            cachedTokens = 6,
+            totalTokens = 19,
+            cacheWriteTokens = 2,
+        )
+        val delta = TokenUsage(promptTokens = 0, completionTokens = 4, totalTokens = 4)
+
+        assertEquals(2, start.merge(delta).cacheWriteTokens)
+        assertEquals(5, start.sum(TokenUsage(promptTokens = 10, cacheWriteTokens = 3))!!.cacheWriteTokens)
+    }
 }

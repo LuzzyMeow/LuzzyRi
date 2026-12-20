@@ -155,7 +155,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val launchCount by vm.launchCount.collectAsStateWithLifecycle()
     val filesManager: FilesManager = koinInject()
     val context = LocalContext.current
     var hasAllFilesAccess by remember { mutableStateOf(LocalImportScanner.canScanAllFiles()) }
@@ -167,32 +166,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val notificationPermission = rememberNotificationPermissionState()
     var showUserSettings by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-
-    if (!settings.init && launchCount > 100 && (launchCount - settings.sponsorAlertDismissedAt) >= 50) {
-        AlertDialog(
-            onDismissRequest = {
-                vm.updateSettings { it.copy(sponsorAlertDismissedAt = launchCount) }
-            },
-            icon = { Icon(HugeIcons.WavingHand01, null) },
-            title = { Text(stringResource(R.string.setting_page_sponsor_alert_title)) },
-            text = { Text(stringResource(R.string.setting_page_sponsor_alert_desc)) },
-            confirmButton = {
-                Button(onClick = {
-                    vm.updateSettings { it.copy(sponsorAlertDismissedAt = launchCount) }
-                    navController.navigate(Screen.SettingDonate)
-                }) {
-                    Text(stringResource(R.string.setting_page_sponsor_alert_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    vm.updateSettings { it.copy(sponsorAlertDismissedAt = launchCount) }
-                }) {
-                    Text(stringResource(R.string.setting_page_sponsor_alert_dismiss))
-                }
-            },
-        )
-    }
 
     val userName = settings.displaySetting.userNickname.ifBlank { stringResource(R.string.user_default_name) }
     val groupTitles = SettingGroup.entries.associateWith { stringResource(it.titleRes) }
@@ -382,24 +355,10 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         ),
         SettingEntry(
             group = SettingGroup.ABOUT,
-            icon = HugeIcons.Rocket01,
-            title = stringResource(R.string.setting_page_quick_start),
-            description = stringResource(R.string.setting_page_quick_start_desc),
-            onClick = { navController.navigate(Screen.QuickStart) },
-        ),
-        SettingEntry(
-            group = SettingGroup.ABOUT,
             icon = HugeIcons.Bookshelf01,
             title = stringResource(R.string.setting_page_request_logs),
             description = stringResource(R.string.setting_page_request_logs_desc),
             onClick = { navController.navigate(Screen.Log) },
-        ),
-        SettingEntry(
-            group = SettingGroup.ABOUT,
-            icon = HugeIcons.InLove,
-            title = stringResource(R.string.setting_page_donate),
-            description = stringResource(R.string.setting_page_donate_desc),
-            onClick = { navController.navigate(Screen.SettingDonate) },
         ),
         SettingEntry(
             group = SettingGroup.ABOUT,
@@ -498,7 +457,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 if (settings.isNotConfigured()) {
                     item {
                         ProviderConfigWarningCard(
-                            onClick = { navController.navigate(Screen.QuickStart) }
+                            onClick = { navController.navigate(Screen.SettingModels) }
                         )
                     }
                 }

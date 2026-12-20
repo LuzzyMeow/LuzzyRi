@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_note_picker_entry_title">笔记</string>
+    <string name="chat_note_picker_entry_subtitle">搜索本地笔记并插入或引用到当前对话</string>
+    <string name="chat_note_picker_title">从笔记插入</string>
+    <string name="chat_note_picker_subtitle">搜索本地笔记，将正文插入输入框，或将笔记引用到当前对话。</string>
+    <string name="chat_note_picker_close">关闭</string>
+    <string name="chat_note_picker_search_hint">搜索标题、正文或标签…</string>
+    <string name="chat_note_picker_clear_search">清除</string>
+    <string name="chat_note_picker_new">新建笔记</string>
+    <string name="chat_note_picker_create_title">新建本地笔记</string>
+    <string name="chat_note_picker_create_subtitle">新笔记会保存到本地笔记，并可直接插入或引用到当前对话。</string>
+    <string name="chat_note_picker_create_title_label">标题</string>
+    <string name="chat_note_picker_create_title_placeholder">未命名笔记</string>
+    <string name="chat_note_picker_create_body_label">正文（Markdown，可选）</string>
+    <string name="chat_note_picker_create_body_placeholder">在此输入 Markdown 内容…</string>
+    <string name="chat_note_picker_create_save_only">仅保存</string>
+    <string name="chat_note_picker_create_and_insert">创建并插入</string>
+    <string name="chat_note_picker_create_and_quote">创建并引用</string>
+    <string name="chat_note_picker_create_failed">创建笔记失败：%1$s</string>
+    <string name="chat_note_picker_loading">正在加载笔记…</string>
+    <string name="chat_note_picker_empty">还没有本地笔记</string>
+    <string name="chat_note_picker_empty_hint">新建一篇笔记，即可将它引用到当前对话。</string>
+    <string name="chat_note_picker_empty_search">没有匹配的笔记</string>
+    <string name="chat_note_picker_empty_search_hint">换一个关键词，或清除搜索后重试。</string>
+    <string name="chat_note_picker_result_count">共 %1$d 篇笔记</string>
+    <string name="chat_note_picker_result_count_search">找到 %1$d 篇匹配笔记</string>
+    <string name="chat_note_picker_error">读取笔记失败：%1$s</string>
+    <string name="chat_note_picker_retry">重试</string>
+    <string name="chat_note_picker_pinned">已置顶</string>
+    <string name="chat_note_picker_selected">已选择：%1$s</string>
+    <string name="chat_note_picker_select_hint">选择一篇笔记后可插入到输入框或引用到对话。</string>
+    <string name="chat_note_picker_action_hint">插入：完整正文引用 · 引用：标题、链接与摘要</string>
+    <string name="chat_note_picker_insert">插入到输入框</string>
+    <string name="chat_note_picker_quote">引用到对话</string>
+    <string name="chat_note_picker_inserted">已插入笔记：%1$s</string>
+    <string name="chat_note_picker_quoted">已引用笔记：%1$s</string>
+    <string name="chat_note_picker_apply_failed">写入输入框失败：%1$s</string>
+    <string name="chat_note_picker_note_missing">该笔记已不存在或已被删除。</string>
+    <string name="chat_note_picker_blank_note">空白笔记</string>
+    <string name="chat_note_picker_open_note">打开本地笔记</string>
+    <string name="chat_note_picker_truncated">笔记内容较长，已截断；完整内容请打开本地笔记查看。</string>
+    <string name="chat_note_picker_untitled">未命名笔记</string>
+</resources>

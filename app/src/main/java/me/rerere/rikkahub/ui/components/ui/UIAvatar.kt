@@ -106,10 +106,13 @@ fun UIAvatar(
     var showUrlInput by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf("") }
 
+    fun updateAvatar(next: Avatar) {
+        onUpdate?.invoke(next)
+    }
+
     fun saveAvatarImage(uri: Uri) {
-        val localUris = filesManager.createChatFilesByContents(listOf(uri))
-        localUris.firstOrNull()?.let { localUri ->
-            onUpdate?.invoke(Avatar.Image(localUri.toString()))
+        filesManager.createProtectedFileCopy(uri, displayName = "avatar.png")?.let { localUri ->
+            updateAvatar(Avatar.Image(localUri.toString()))
         }
     }
 
@@ -240,7 +243,7 @@ fun UIAvatar(
                     Button(
                         onClick = {
                             showPickOption = false
-                            onUpdate?.invoke(Avatar.Dummy)
+                            updateAvatar(Avatar.Dummy)
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -269,7 +272,7 @@ fun UIAvatar(
         ) {
             EmojiPicker(
                 onEmojiSelected = { emoji ->
-                    onUpdate?.invoke(Avatar.Emoji(content = emoji.emoji))
+                    updateAvatar(Avatar.Emoji(content = emoji.emoji))
                     showEmojiPicker = false
                 },
                 modifier = Modifier
@@ -301,7 +304,7 @@ fun UIAvatar(
                 TextButton(
                     onClick = {
                         if (urlInput.isNotBlank()) {
-                            onUpdate?.invoke(Avatar.Image(urlInput.trim()))
+                            updateAvatar(Avatar.Image(urlInput.trim()))
                             showUrlInput = false
                         }
                     }

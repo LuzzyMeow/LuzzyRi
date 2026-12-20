@@ -85,6 +85,16 @@ class RtkCompressorTest {
     }
 
     @Test
+    fun `compression reports utf8 byte counts for cjk output`() {
+        val input = "\u001B[31m" + "中文\n".repeat(200)
+        val (out, report) = RtkCompressor.compress("shell", input)
+
+        assertEquals(input.toByteArray(Charsets.UTF_8).size, report.beforeBytes)
+        assertEquals(out.toByteArray(Charsets.UTF_8).size, report.afterBytes)
+        assertTrue(report.beforeBytes > input.length)
+    }
+
+    @Test
     fun `cjk costs more tokens than ascii`() {
         assertTrue(RtkCompressor.estimateTokens("中文中文") > RtkCompressor.estimateTokens("abcdefgh"))
     }

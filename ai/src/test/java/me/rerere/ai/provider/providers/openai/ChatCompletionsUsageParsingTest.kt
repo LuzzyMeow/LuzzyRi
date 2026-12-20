@@ -63,4 +63,20 @@ class ChatCompletionsUsageParsingTest {
             usage("""{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}""")?.cachedTokens
         )
     }
+
+    @Test
+    fun `cache write tokens are parsed from nested and top level fields`() {
+        fun usage(jsonStr: String) = parseTokenUsage(Json.parseToJsonElement(jsonStr).jsonObject)
+
+        assertEquals(
+            9,
+            usage("""{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":9}}""")
+                ?.cacheWriteTokens,
+        )
+        assertEquals(
+            4,
+            usage("""{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11,"cache_write_tokens":4}""")
+                ?.cacheWriteTokens,
+        )
+    }
 }

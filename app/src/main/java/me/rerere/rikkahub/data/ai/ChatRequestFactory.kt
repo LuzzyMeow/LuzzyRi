@@ -57,6 +57,7 @@ import me.rerere.rikkahub.data.ai.compaction.CompactionMasker
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.compaction.CompactionSnip
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
+import me.rerere.rikkahub.data.ai.rtk.capModelToolOutputs
 import me.rerere.rikkahub.data.ai.dedup.RpDedupEmbeddingAvailability
 import me.rerere.rikkahub.data.ai.dedup.RpDedupEmbeddingBudget
 import me.rerere.rikkahub.data.ai.dedup.RpDedupEngine
@@ -184,7 +185,7 @@ class ChatRequestFactory(
             emptyList()
         }
         val latestUserText = conversation.currentMessages
-            .lastOrNull { it.role == MessageRole.USER }
+            .lastOrNull { it.role == MessageRole.USER && !it.isContextCheckpoint }
             ?.toText()
             .orEmpty()
         val memoryRecallTrace = if (rpMemoryActive && latestUserText.isNotBlank()) {
@@ -555,6 +556,9 @@ class ChatRequestFactory(
                 )
             }
         }.filter { it.parts.isNotEmpty() }
+            // 搜索/B站结果在 UI 和会话里保留全量，发给模型时按 32 KiB 字节预算截断；
+            // 只改请求副本，不改写历史消息。
+            .capModelToolOutputs()
         val requestMessages = buildList {
             val memoryInContext = turn.settings.rpMemory.enabled &&
                 turn.memoryEntries.any { it.enabled } &&
@@ -593,18 +597,16 @@ class ChatRequestFactory(
             }
             val weaveEnabled = CompactionProfiles.weaveEnabled(assistant.memoryMode)
             val compacted = memoryManager.compactMessages(cleanMessages, turn.settings, turn.memoryEntries)
+            // 先按消息条数裁剪，再判断是否达到上下文压力阈值做 weave 遮蔽/截断，
+            // 避免对即将被丢弃的历史做无效压缩，也避免裁剪点与压缩统计互相干扰。
+            val limited = compacted.limitContext(if (weaveEnabled) assistant.contextMessageLimit else 0)
             val afterCompaction = applyWeaveCompaction(
-                messages = compacted,
+                messages = limited,
                 memoryMode = assistant.memoryMode,
                 contextLength = turn.model.contextLength,
                 stats = compactionStats,
             )
-            addAll(
-                afterCompaction
-                    // RP 记忆模式只丢弃检查点之前的原文, 不按消息条数裁剪
-                    .limitContext(if (weaveEnabled) assistant.contextMessageLimit else 0)
-                    .withContinuationHint()
-            )
+            addAll(afterCompaction.withContinuationHint())
         }.transforms(
             transformers = inputTransformers,
             context = context,
@@ -1414,15 +1416,25 @@ internal fun applyWeaveCompaction(
     stats: CompactionStatsStore?,
 ): List<UIMessage> {
     if (!CompactionProfiles.weaveEnabled(memoryMode)) return messages
+    val budget = CompactionBudgetCalculator.compute(contextLength)
+    val usedTokens = CompactionEstimator.estimateMessages(messages)
+    if (usedTokens < budget.threshold.toDouble()) return messages
     val masked = CompactionMasker.mask(messages)
     if (masked.maskedCount > 0) {
-        stats?.recordMask(masked.maskedCount, masked.savedChars)
+        if (masked.entries.isNotEmpty()) {
+            stats?.recordMask(masked.entries)
+        } else {
+            stats?.recordMask(masked.maskedCount, masked.savedChars)
+        }
     }
-    val budget = CompactionBudgetCalculator.compute(contextLength)
     if (CompactionEstimator.estimateMessages(masked.messages) >= budget.hardLimit) {
         val snipped = CompactionSnip.snip(masked.messages)
         if (snipped.applied) {
-            stats?.recordSnip(snipped.savedTokens)
+            if (snipped.entries.isNotEmpty()) {
+                stats?.recordSnip(snipped.entries)
+            } else {
+                stats?.recordSnip(snipped.savedTokens)
+            }
         }
         return snipped.messages
     }

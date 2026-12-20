@@ -100,6 +100,7 @@ import me.rerere.rikkahub.data.model.RP_DEDUP_TITLE
 import me.rerere.rikkahub.data.model.RpMemoryEntry
 import me.rerere.rikkahub.data.model.isUiOnlyMemoryEmbedding
 import me.rerere.rikkahub.data.model.replaceRegexes
+import me.rerere.rikkahub.data.ai.translation.buildTranslationSourceText
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_TOOL
@@ -176,6 +177,30 @@ internal fun String.replaceCardImagePlaceholders(assistant: Assistant?): String 
     val fallback = assistant?.background
         ?: (assistant?.avatar as? Avatar.Image)?.url
     return replaceCardImagePlaceholders(assistant?.imageAssets.orEmpty(), fallback)
+}
+
+/**
+ * HTML 面板里的 `<img="名称">` 由面板资源解析器处理，只有面板外的 Markdown
+ * 才需要换成 Markdown 图片；否则 HTML 里会残留 Markdown 语法或丢图。
+ */
+internal fun String.replaceCardImagesOutsideHtml(
+    imageAssets: Map<String, String>,
+    fallbackImage: String?,
+): String {
+    val segments = splitRichSegments(this)
+    if (segments.none { it.html != null }) {
+        return replaceCardImagePlaceholders(imageAssets, fallbackImage)
+    }
+    return buildString {
+        segments.forEachIndexed { index, segment ->
+            if (index > 0) append("\n\n")
+            if (segment.html != null) {
+                append(segment.html)
+            } else {
+                append(segment.markdown.orEmpty().replaceCardImagePlaceholders(imageAssets, fallbackImage))
+            }
+        }
+    }
 }
 
 internal fun splitCardImageParts(
@@ -386,13 +411,11 @@ fun ChatMessage(
         }
     }
     // 翻译请求使用同样的纯文本拼接；译文结构校验要拿这份原文做对比。
-    val translationSource = remember(message.parts) {
-        message.parts.filterIsInstance<UIMessagePart.Text>()
-            .joinToString("\n\n") { it.text }
-            .trim()
-    }
     val cardImageAssets = rememberCardImageAssets(assistant, cardImageNames)
     val cardImageFallback = assistant.cardImageFallback()
+    val translationSource = remember(message.parts, message.translation, cardImageAssets) {
+        buildTranslationSourceText(message.parts, cardImageAssets).trim()
+    }
     val memoryEntriesByNo = remember(memoryEntries) {
         memoryEntries.associateBy { it.memoryNo }
     }
@@ -895,7 +918,7 @@ private fun MessagePartsBlock(
                                     RichTextContent(
                                         content = part.text
                                             .replaceDisplayPlaceholders(displayUserName, displayCharName)
-                                            .replaceCardImagePlaceholders(cardImageAssets, cardImageFallback)
+                                            .replaceCardImagesOutsideHtml(cardImageAssets, cardImageFallback)
                                             .replaceRegexes(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.USER,
@@ -903,14 +926,16 @@ private fun MessagePartsBlock(
                                         ),
                                         fillMaxWidth = false,
                                         interactive = true,
-                                        onClickCitation = handleClickCitation
+                                        onClickCitation = handleClickCitation,
+                                        imageAssets = cardImageAssets,
+                                        imageFallback = cardImageFallback,
                                     )
                                 }
                             } else {
                                 if (settings.displaySetting.showAssistantBubble) {
                                     val content = part.text
                                         .replaceDisplayPlaceholders(displayUserName, displayCharName)
-                                        .replaceCardImagePlaceholders(cardImageAssets, cardImageFallback)
+                                        .replaceCardImagesOutsideHtml(cardImageAssets, cardImageFallback)
                                         .replaceRegexes(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.ASSISTANT,
@@ -947,6 +972,8 @@ private fun MessagePartsBlock(
                                                             memoryCitationsEnabled = memoryCitationsEnabled,
                                                             onClickMemory = onClickMemory,
                                                             enableBracketHighlight = true,
+                                                            imageAssets = cardImageAssets,
+                                                            imageFallback = cardImageFallback,
                                                     )
                                                 }
                                             }
@@ -955,7 +982,7 @@ private fun MessagePartsBlock(
                                 } else {
                                     val transformedContent = part.text
                                         .replaceDisplayPlaceholders(displayUserName, displayCharName)
-                                        .replaceCardImagePlaceholders(cardImageAssets, cardImageFallback)
+                                        .replaceCardImagesOutsideHtml(cardImageAssets, cardImageFallback)
                                         .replaceRegexes(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.ASSISTANT,
@@ -970,6 +997,8 @@ private fun MessagePartsBlock(
                                             memoryCitationsEnabled = memoryCitationsEnabled,
                                             onClickMemory = onClickMemory,
                                             enableBracketHighlight = true,
+                                            imageAssets = cardImageAssets,
+                                            imageFallback = cardImageFallback,
                                             modifier = Modifier
                                                 .animateContentSize()
                                     )

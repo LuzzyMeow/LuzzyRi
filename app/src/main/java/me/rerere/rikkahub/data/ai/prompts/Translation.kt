@@ -17,6 +17,7 @@ internal val DEFAULT_TRANSLATION_PROMPT = """
        - Keep every tag, its order, and its opening/closing/self-closing form exactly as in the source.
        - Keep attribute names and attribute values unchanged, except the human-readable values of title, alt, placeholder, aria-label, and similar reader-facing attributes, which you may translate.
        - Keep class, id, style, data-* attributes, inline event handlers, URLs, resource names, and asset paths unchanged.
+       - Keep every <img="名称"> character-card image placeholder exactly unchanged, including the name inside the quotes.
        - Keep the complete contents of <style> and <script> blocks, comments, and code blocks or inline code unchanged.
        - Keep every {{...}} placeholder unchanged, including {{user}}, {{char}}, and UI-script macros.
        - Keep every number and unit unchanged.
@@ -45,7 +46,7 @@ internal val LEGACY_DEFAULT_TRANSLATION_PROMPT = """
 internal val TRANSLATION_STRUCTURE_RETRY_PROMPT = """
     <luzzy_translation_retry>
     The previous attempt failed HTML structure validation: {issues}
-    Translate <source_text> again. This time keep every HTML tag and its opening/closing order, every attribute name, class/id/style value, <style>/<script> content, comment, URL, resource name, {{...}} placeholder, code block or inline code, number, and unit exactly unchanged. Translate only natural-language text nodes and the human-readable values of title/alt/placeholder/aria-label. Return the complete result only; no code fences, explanations, or translator notes.
+    Translate <source_text> again. This time keep every HTML tag and its opening/closing order, every attribute name, class/id/style value, <style>/<script> content, comment, URL, resource name, <img="名称"> character-card image placeholder, {{...}} placeholder, code block or inline code, number, and unit exactly unchanged. Translate only natural-language text nodes and the human-readable values of title/alt/placeholder/aria-label. Return the complete result only; no code fences, explanations, or translator notes.
     </luzzy_translation_retry>
 """.trimIndent()
 

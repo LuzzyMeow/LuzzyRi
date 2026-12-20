@@ -44,9 +44,9 @@ object RtkCompressor {
         text: String,
         config: RtkConfig = RtkConfig(),
     ): Pair<String, RtkReport> {
-        val before = text.length
+        val before = utf8ByteLength(text)
         val report = RtkReport(beforeBytes = before, afterBytes = before, applied = emptyList())
-        if (text.length <= config.minBytes || tool in config.excludeTools) {
+        if (before <= config.minBytes || tool in config.excludeTools) {
             return text to report
         }
         var current = text
@@ -87,15 +87,16 @@ object RtkCompressor {
                 current = capped
             }
         }
-        if (utf8Length(current) > config.maxBytes) {
+        if (utf8ByteLength(current) > config.maxBytes) {
             current = capBytes(current, config.maxBytes)
             applied += "cap"
         }
 
-        if (current.length >= text.length || estimateTokens(current) >= estimateTokens(text)) {
+        val after = utf8ByteLength(current)
+        if (after >= before || estimateTokens(current) >= estimateTokens(text)) {
             return text to report
         }
-        return current to RtkReport(beforeBytes = before, afterBytes = current.length, applied = applied)
+        return current to RtkReport(beforeBytes = before, afterBytes = after, applied = applied)
     }
 
     /** ASCII ~4 chars/token, CJK/full-width ~0.6 token/char. */
@@ -217,14 +218,14 @@ object RtkCompressor {
     }
 
     fun capBytes(input: String, maxBytes: Int): String {
-        val bytes = utf8Length(input)
+        val bytes = utf8ByteLength(input)
         if (bytes <= maxBytes) return input
         if (input.length <= CAP_MARKER_BUDGET + 1) return input
         var charBudget = (input.length.toLong() * maxBytes / bytes).toInt()
             .coerceIn(CAP_MARKER_BUDGET + 1, input.length - 1)
         repeat(4) {
             val capped = capChars(input, charBudget)
-            if (utf8Length(capped) <= maxBytes) return capped
+            if (utf8ByteLength(capped) <= maxBytes) return capped
             charBudget = (charBudget * 4 / 5).coerceAtLeast(CAP_MARKER_BUDGET + 1)
         }
         return capChars(
@@ -247,7 +248,7 @@ object RtkCompressor {
         }
     }
 
-    private fun utf8Length(text: String): Int {
+    fun utf8ByteLength(text: String): Int {
         var total = 0
         var index = 0
         while (index < text.length) {

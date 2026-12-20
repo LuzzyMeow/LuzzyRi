@@ -139,9 +139,13 @@ class MessageFtsManager(private val database: AppDatabase) {
         assistantIds: Collection<String>? = null,
         // 只搜这个会话，null 表示不限
         conversationId: String? = null,
+        limit: Int = 50,
+        offset: Int = 0,
     ): List<MessageSearchResult> = withContext(Dispatchers.IO) {
         val results = mutableListOf<MessageSearchResult>()
         if (assistantIds != null && assistantIds.isEmpty()) return@withContext results
+        val safeLimit = limit.coerceIn(1, 200)
+        val safeOffset = offset.coerceAtLeast(0)
         val matchQuery = buildFtsMatchQuery(keyword, ::simpleQuery) ?: return@withContext results
         val filters = mutableListOf<String>()
         val args = mutableListOf<Any>(matchQuery)
@@ -164,9 +168,9 @@ class MessageFtsManager(private val database: AppDatabase) {
             WHERE message_fts.text MATCH ?
             ${filters.joinToString(" ")}
             ORDER BY ${sort.orderBy}
-            LIMIT 50
+            LIMIT ? OFFSET ?
             """.trimIndent(),
-            args.toTypedArray()
+            (args + listOf<Any>(safeLimit, safeOffset)).toTypedArray()
         )
         Log.i(TAG, "search: $keyword")
         cursor.use {
@@ -184,6 +188,10 @@ class MessageFtsManager(private val database: AppDatabase) {
             }
         }
         results
+    }
+
+    suspend fun isEmpty(): Boolean = withContext(Dispatchers.IO) {
+        db.query("SELECT 1 FROM message_fts LIMIT 1").use { !it.moveToFirst() }
     }
 
     // simple 扩展生成的查询，带拼音展开和前缀匹配
@@ -216,9 +224,28 @@ internal fun buildFtsMatchQuery(keyword: String, asciiQuery: (String) -> String)
 }
 
 private fun nearQuery(text: String): String {
-    val chars = text.codePoints().toArray().map { "\"${String(Character.toChars(it)).replace("\"", "\"\"")}\"" }
+    val chars = text.codePoints().toArray()
+        .filterNot { codePoint ->
+            Character.isWhitespace(codePoint) ||
+                isPunctuationCodePoint(codePoint)
+        }
+        .map { "\"${String(Character.toChars(it)).replace("\"", "\"\"")}\"" }
+    if (chars.isEmpty()) return ""
     if (chars.size == 1) return chars.single()
     return "NEAR(${chars.joinToString(" ")}, ${chars.size - 2 + CJK_NEAR_SLACK})"
+}
+
+private fun isPunctuationCodePoint(codePoint: Int): Boolean {
+    return when (Character.getType(codePoint).toByte()) {
+        Character.CONNECTOR_PUNCTUATION,
+        Character.DASH_PUNCTUATION,
+        Character.END_PUNCTUATION,
+        Character.FINAL_QUOTE_PUNCTUATION,
+        Character.INITIAL_QUOTE_PUNCTUATION,
+        Character.OTHER_PUNCTUATION,
+        Character.START_PUNCTUATION -> true
+        else -> false
+    }
 }
 
 private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'

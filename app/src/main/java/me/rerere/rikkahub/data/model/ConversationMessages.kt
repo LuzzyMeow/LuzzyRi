@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.model
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -98,6 +100,45 @@ internal fun Conversation.cancelInterruptedTools(): Conversation? {
     val updatedMessage = lastNode.currentMessage.finishPendingTools(::cancelToolByUser)
     if (updatedMessage === lastNode.currentMessage) return null
     return upsertMessage(lastNode.id, updatedMessage)
+}
+
+/**
+ * 进程中断/重启后给无法自动续跑的工具调用补恢复结果，保留同一条助手消息里已经提交的其他结果。
+ *
+ * 不能把整条助手消息删掉：那样会让之前已经执行过的副作用从历史中消失，模型重试时可能重复执行。
+ */
+internal fun UIMessage.markInterruptedTools(): UIMessage {
+    var changed = false
+    val updatedParts = parts.map { part ->
+        if (part is UIMessagePart.Tool && !part.isExecuted &&
+            (!part.canResumeExecution || part.startedAt != null)
+        ) {
+            changed = true
+            part.copy(
+                output = listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("status", "interrupted")
+                            put("outcome", "unknown")
+                            put(
+                                "error",
+                                if (part.startedAt != null) {
+                                    "Tool execution was interrupted before a result was recorded. " +
+                                        "Verify external state before retrying."
+                                } else {
+                                    "Tool call was interrupted before execution started."
+                                }
+                            )
+                        }.toString()
+                    )
+                ),
+                finishedAt = part.finishedAt ?: part.startedAt,
+            )
+        } else {
+            part
+        }
+    }
+    return if (changed) copy(parts = updatedParts) else this
 }
 
 private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool = tool.copy(

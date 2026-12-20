@@ -19,6 +19,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
@@ -234,7 +235,12 @@ class AssistantDetailVM(
         if (old.avatar == new.avatar) return
         // 角色卡导入时头像与背景可能指向同一文件，仍被背景引用时不能删。
         if (oldAvatar.url == new.background) return
-        filesManager.deleteChatFiles(listOf(oldAvatar.url.toUri()))
+        val snapshot = settingsStore.settingsFlow.value.let { settings ->
+            settings.copy(
+                assistants = settings.assistants.map { if (it.id == new.id) new else it },
+            )
+        }
+        deleteIfUnreferenced(oldAvatar.url, protectedMediaReferencedBySettings(snapshot))
     }
 
     fun checkBackgroundDelete(old: Assistant, new: Assistant) {
@@ -245,12 +251,25 @@ class AssistantDetailVM(
             oldBackground != (new.avatar as? Avatar.Image)?.url
         ) {
             try {
-                val oldUri = oldBackground.toUri()
-                if (oldUri.scheme == "content" || oldUri.scheme == "file") {
-                    filesManager.deleteChatFiles(listOf(oldUri))
+                val snapshot = settingsStore.settingsFlow.value.let { settings ->
+                    settings.copy(
+                        assistants = settings.assistants.map { if (it.id == new.id) new else it },
+                    )
                 }
+                deleteIfUnreferenced(oldBackground, protectedMediaReferencedBySettings(snapshot))
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to delete background file: $oldBackground", e)
+            }
+        }
+    }
+
+    private fun deleteIfUnreferenced(url: String, referenced: Set<String>) {
+        if (filesManager.isProtectedMediaUrl(url)) {
+            if (url !in referenced) filesManager.deleteProtectedMedia(url)
+        } else {
+            val uri = url.toUri()
+            if (uri.scheme == "content" || uri.scheme == "file") {
+                filesManager.deleteChatFiles(listOf(uri))
             }
         }
     }

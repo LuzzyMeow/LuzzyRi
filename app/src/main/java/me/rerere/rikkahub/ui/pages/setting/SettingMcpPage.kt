@@ -57,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.hugeicons.HugeIcons
@@ -317,6 +319,7 @@ private fun McpServerItem(
                         when (item) {
                             is McpServerConfig.SseTransportServer -> Text("SSE")
                             is McpServerConfig.StreamableHTTPServer -> Text("Streamable HTTP")
+                            is McpServerConfig.StdioTransportServer -> Text("Stdio")
                         }
                     }
                 }
@@ -392,15 +395,44 @@ private fun parseMcpServersFromJson(json: String): List<McpServerConfig> {
     val mcpServers = root["mcpServers"]?.jsonObject ?: return emptyList()
     return mcpServers.entries.mapNotNull { (name, element) ->
         val obj = element.jsonObject
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: "streamable_http"
-        val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val command = obj["command"]?.jsonPrimitive?.contentOrNull?.trim()
+        val type = obj["type"]?.jsonPrimitive?.contentOrNull
+            ?: if (!command.isNullOrEmpty()) "stdio" else "streamable_http"
         val headers = obj["headers"]?.jsonObject?.entries?.map { (k, v) ->
             k to (v.jsonPrimitive.contentOrNull ?: "")
         } ?: emptyList()
         val commonOptions = McpCommonOptions(name = name, headers = headers)
         when (type) {
-            "sse" -> McpServerConfig.SseTransportServer(commonOptions = commonOptions, url = url)
-            else -> McpServerConfig.StreamableHTTPServer(commonOptions = commonOptions, url = url)
+            "sse" -> {
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                McpServerConfig.SseTransportServer(commonOptions = commonOptions, url = url)
+            }
+            "stdio" -> {
+                if (command.isNullOrEmpty()) return@mapNotNull null
+                val args = obj["args"]?.let { element ->
+                    runCatching {
+                        element.jsonArray.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                    }.getOrNull()
+                }.orEmpty()
+                val env = obj["env"]?.let { element ->
+                    runCatching {
+                        element.jsonObject.entries.map { (k, v) ->
+                            k to ((v as? JsonPrimitive)?.contentOrNull ?: "")
+                        }
+                    }.getOrNull()
+                }.orEmpty()
+                McpServerConfig.StdioTransportServer(
+                    commonOptions = commonOptions.copy(oauth = null, headers = emptyList()),
+                    command = command,
+                    args = args,
+                    env = env,
+                    cwd = obj["cwd"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+            }
+            else -> {
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                McpServerConfig.StreamableHTTPServer(commonOptions = commonOptions, url = url)
+            }
         }
     }
 }

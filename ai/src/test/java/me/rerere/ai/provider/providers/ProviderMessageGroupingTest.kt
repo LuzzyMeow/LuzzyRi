@@ -3,6 +3,7 @@ package me.rerere.ai.provider.providers
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.withToolBatchMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -212,6 +213,33 @@ class ProviderMessageGroupingTest {
         assertEquals(1, result.size)
         assertTrue(result[0] is PartGroup.Tools)
         assertEquals(3, (result[0] as PartGroup.Tools).tools.size)
+    }
+
+    @Test
+    fun `tool batches from different steps are serialized separately`() {
+        val first = createExecutedTool("call1", "tool1").withToolBatchMetadata("msg-1:1", 1)
+        val second = createExecutedTool("call2", "tool2").withToolBatchMetadata("msg-1:2", 2)
+        val secondSibling = createExecutedTool("call3", "tool3").withToolBatchMetadata("msg-1:2", 2)
+
+        val result = groupPartsByToolBoundary(listOf(first, second, secondSibling))
+
+        assertEquals(2, result.size)
+        assertTrue(result[0] is PartGroup.Tools)
+        assertEquals(listOf("call1"), (result[0] as PartGroup.Tools).tools.map { it.toolCallId })
+        assertTrue(result[1] is PartGroup.Tools)
+        assertEquals(listOf("call2", "call3"), (result[1] as PartGroup.Tools).tools.map { it.toolCallId })
+    }
+
+    @Test
+    fun `legacy untagged tool followed by tagged batch is split`() {
+        val legacy = createExecutedTool("call1", "tool1")
+        val tagged = createExecutedTool("call2", "tool2").withToolBatchMetadata("msg-1:1", 1)
+
+        val result = groupPartsByToolBoundary(listOf(legacy, tagged))
+
+        assertEquals(2, result.size)
+        assertTrue(result[0] is PartGroup.Tools)
+        assertTrue(result[1] is PartGroup.Tools)
     }
 
     @Test

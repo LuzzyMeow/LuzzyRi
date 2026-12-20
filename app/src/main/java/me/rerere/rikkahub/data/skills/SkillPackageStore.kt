@@ -3,14 +3,70 @@ package me.rerere.rikkahub.data.skills
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.utils.JsonInstant
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.uuid.Uuid
 
-internal const val SKILL_PACKAGE_MAX_FILES = 200
-internal const val SKILL_PACKAGE_MAX_FILE_BYTES = 2 * 1024 * 1024
-internal const val SKILL_PACKAGE_MAX_TOTAL_BYTES = 10 * 1024 * 1024
+internal const val SKILL_DISK_PACKAGE_MAX_FILES = 5000
+internal const val SKILL_DISK_PACKAGE_MAX_FILE_BYTES = 16 * 1024 * 1024
+internal const val SKILL_DISK_PACKAGE_MAX_TOTAL_BYTES = 128L * 1024 * 1024
+
+internal const val SKILL_INLINE_PACKAGE_MAX_FILES = 200
+internal const val SKILL_INLINE_PACKAGE_MAX_FILE_BYTES = 2 * 1024 * 1024
+internal const val SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES = 10L * 1024 * 1024
+
+// 兼容已有调用方：默认无额外参数的校验保持较小的内联 JSON 包限额。
+internal const val SKILL_PACKAGE_MAX_FILES = SKILL_INLINE_PACKAGE_MAX_FILES
+internal const val SKILL_PACKAGE_MAX_FILE_BYTES = SKILL_INLINE_PACKAGE_MAX_FILE_BYTES
+internal const val SKILL_PACKAGE_MAX_TOTAL_BYTES = SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES
+
 private const val SKILL_HISTORY_LIMIT = 20
+private const val COPY_BUFFER_BYTES = 64 * 1024
+
+data class SkillPackageLimits(
+    val maxFiles: Int,
+    val maxFileBytes: Long,
+    val maxTotalBytes: Long,
+    val label: String,
+)
+
+val InlineSkillPackageLimits = SkillPackageLimits(
+    maxFiles = SKILL_INLINE_PACKAGE_MAX_FILES,
+    maxFileBytes = SKILL_INLINE_PACKAGE_MAX_FILE_BYTES.toLong(),
+    maxTotalBytes = SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES,
+    label = "内联 Skill 包",
+)
+
+val DiskSkillPackageLimits = SkillPackageLimits(
+    maxFiles = SKILL_DISK_PACKAGE_MAX_FILES,
+    maxFileBytes = SKILL_DISK_PACKAGE_MAX_FILE_BYTES.toLong(),
+    maxTotalBytes = SKILL_DISK_PACKAGE_MAX_TOTAL_BYTES,
+    label = "Skill 目录",
+)
+
+data class SkillFileEntry(
+    val relativePath: String,
+    val size: Long,
+    val isText: Boolean,
+)
+
+data class SkillFileChunk(
+    val relativePath: String,
+    val size: Long,
+    val offset: Long,
+    val bytes: ByteArray,
+    val truncated: Boolean,
+)
+
+@Serializable
+data class SkillPackageFileRef(
+    val path: String,
+    val blob: String,
+    val size: Long = 0,
+)
 
 @Serializable
 data class SkillRevisionRecord(
@@ -21,6 +77,8 @@ data class SkillRevisionRecord(
     val reason: String,
     val version: String? = null,
     val revision_hash: String = "",
+    val package_digest: String = "",
+    val package_files: List<SkillPackageFileRef> = emptyList(),
 )
 
 @Serializable
@@ -32,27 +90,30 @@ data class SkillArchiveRecord(
     val archived_at: Long,
     val reason: String = "",
     val bound_assistant_ids: List<String> = emptyList(),
+    val package_digest: String = "",
+    val package_files: List<SkillPackageFileRef> = emptyList(),
 )
 
 internal object SkillPackageFiles {
     fun normalizeAndValidate(
         raw: Map<String, ByteArray>,
         requireSkillMd: Boolean = true,
+        limits: SkillPackageLimits = InlineSkillPackageLimits,
     ): Map<String, ByteArray> {
-        require(raw.size <= SKILL_PACKAGE_MAX_FILES) {
-            "Skill 包最多包含 $SKILL_PACKAGE_MAX_FILES 个文件"
+        require(raw.size <= limits.maxFiles) {
+            "${limits.label}最多包含 ${limits.maxFiles} 个文件"
         }
         var total = 0L
         val result = linkedMapOf<String, ByteArray>()
         raw.forEach { (rawPath, bytes) ->
             val path = normalizePath(rawPath)
             require(path !in result) { "Skill 包存在重复路径：$path" }
-            require(bytes.size <= SKILL_PACKAGE_MAX_FILE_BYTES) {
-                "文件 $path 超过单文件 ${SKILL_PACKAGE_MAX_FILE_BYTES / 1024} KB 上限"
+            require(bytes.size.toLong() <= limits.maxFileBytes) {
+                "文件 $path 超过单文件 ${limits.maxFileBytes / 1024 / 1024} MB 上限"
             }
             total += bytes.size
-            require(total <= SKILL_PACKAGE_MAX_TOTAL_BYTES) {
-                "Skill 包总大小超过 ${SKILL_PACKAGE_MAX_TOTAL_BYTES / 1024 / 1024} MB 上限"
+            require(total <= limits.maxTotalBytes) {
+                "${limits.label}总大小超过 ${limits.maxTotalBytes / 1024 / 1024} MB 上限"
             }
             result[path] = bytes
         }
@@ -73,10 +134,175 @@ internal object SkillPackageFiles {
         return path
     }
 
-    fun collect(root: File): Map<String, ByteArray> {
-        if (!root.isDirectory) return emptyMap()
+    fun collect(
+        root: File,
+        limits: SkillPackageLimits = DiskSkillPackageLimits,
+    ): Map<String, ByteArray> {
+        val entries = listEntries(root, limits)
+        var total = 0L
+        return linkedMapOf<String, ByteArray>().also { result ->
+            entries.forEach { entry ->
+                val file = SkillPaths.resolveSkillFile(root, entry.relativePath)
+                    ?: error("Skill 文件路径越界：${entry.relativePath}")
+                val bytes = file.readBytes()
+                total += bytes.size
+                require(total <= limits.maxTotalBytes) {
+                    "${limits.label}总大小超过 ${limits.maxTotalBytes / 1024 / 1024} MB 上限"
+                }
+                result[entry.relativePath] = bytes
+            }
+        }
+    }
+
+    /**
+     * 只扫描文件元数据，不加载文件内容。Skill 列表、详情页和模型侧的目录接口都走这里，
+     * 避免内置的数百/上千个附属文件被反复整包读入内存。
+     */
+    fun listEntries(
+        root: File,
+        limits: SkillPackageLimits = DiskSkillPackageLimits,
+    ): List<SkillFileEntry> {
+        val files = filesIn(root)
+        require(files.size <= limits.maxFiles) {
+            "${limits.label}文件数超过 ${limits.maxFiles} 上限"
+        }
+        var total = 0L
+        val result = ArrayList<SkillFileEntry>(files.size)
+        files.forEach { file ->
+            val relative = file.relativeTo(root.canonicalFile).invariantSeparatorsPath
+            val size = file.length()
+            require(size <= limits.maxFileBytes) {
+                "文件 $relative 超过单文件 ${limits.maxFileBytes / 1024 / 1024} MB 上限"
+            }
+            total += size
+            require(total <= limits.maxTotalBytes) {
+                "${limits.label}总大小超过 ${limits.maxTotalBytes / 1024 / 1024} MB 上限"
+            }
+            result += SkillFileEntry(
+                relativePath = relative,
+                size = size,
+                isText = isTextPath(relative),
+            )
+        }
+        return result
+    }
+
+    fun readEntry(
+        root: File,
+        relativePath: String,
+        offset: Long = 0,
+        maxBytes: Int = 64 * 1024,
+    ): SkillFileChunk? {
+        val normalized = runCatching { normalizePath(relativePath) }.getOrNull() ?: return null
+        val file = SkillPaths.resolveSkillFile(root, normalized)?.takeIf { it.isFile } ?: return null
+        val size = file.length()
+        val safeOffset = offset.coerceAtLeast(0).coerceAtMost(size)
+        val readLimit = maxBytes.coerceAtLeast(0)
+        val remaining = (size - safeOffset).coerceAtMost(readLimit.toLong()).toInt()
+        val bytes = ByteArray(remaining)
+        if (remaining > 0) {
+            RandomAccessFile(file, "r").use { input ->
+                input.seek(safeOffset)
+                input.readFully(bytes)
+            }
+        }
+        return SkillFileChunk(
+            relativePath = normalized,
+            size = size,
+            offset = safeOffset,
+            bytes = bytes,
+            truncated = safeOffset + remaining < size,
+        )
+    }
+
+    fun readText(root: File, relativePath: String, maxBytes: Int = 2 * 1024 * 1024): String? {
+        val normalized = runCatching { normalizePath(relativePath) }.getOrNull() ?: return null
+        if (!isTextPath(normalized)) return null
+        val chunk = readEntry(root, normalized, offset = 0, maxBytes = maxBytes) ?: return null
+        if (chunk.truncated) return null
+        return decodeUtf8Strict(chunk.bytes)
+    }
+
+    fun copyDirectory(
+        sourceRoot: File,
+        targetRoot: File,
+        limits: SkillPackageLimits = DiskSkillPackageLimits,
+    ) {
+        val entries = listEntries(sourceRoot, limits)
+        val canonicalSource = sourceRoot.canonicalFile
+        entries.forEach { entry ->
+            val source = File(canonicalSource, entry.relativePath)
+            val target = SkillPaths.resolveSkillFile(targetRoot, entry.relativePath)
+                ?: error("目标路径越界：${entry.relativePath}")
+            target.parentFile?.mkdirs()
+            source.inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output, COPY_BUFFER_BYTES) }
+            }
+            if (entry.isText && source.hasShebang()) target.setExecutable(true, false)
+        }
+    }
+
+    fun packageDigest(root: File): String = packageDigestFromEntries(
+        listEntries(root, DiskSkillPackageLimits).map { entry ->
+            entry.relativePath to SkillPaths.resolveSkillFile(root, entry.relativePath)
+                ?.let(::sha256File)
+                .orEmpty()
+        },
+    )
+
+    fun packageDigest(files: Map<String, ByteArray>): String = packageDigestFromEntries(
+        files.entries.sortedBy { it.key }.map { it.key to sha256Hex(it.value) },
+    )
+
+    private fun packageDigestFromEntries(fileHashes: List<Pair<String, String>>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fileHashes.sortedBy { it.first }.forEach { (path, fileHash) ->
+            digest.update(path.toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            digest.update(fileHash.toByteArray(Charsets.UTF_8))
+            digest.update('\n'.code.toByte())
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun directoryFingerprint(root: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        filesIn(root).forEach { file ->
+            val relative = file.relativeTo(root.canonicalFile).invariantSeparatorsPath
+            digest.update(relative.toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            digest.update(file.length().toString().toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            digest.update(file.lastModified().toString().toByteArray(Charsets.UTF_8))
+            digest.update('\n'.code.toByte())
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    fun isTextPath(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext in setOf(
+            "md", "markdown", "txt", "json", "yaml", "yml", "toml", "xml", "html", "htm", "css",
+            "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "sh", "bash", "ps1", "bat",
+            "kt", "kts", "java", "c", "h", "cpp", "hpp", "cs", "go", "rs", "rb", "php",
+            "csv", "tsv", "sql", "ini", "cfg", "conf", "gitignore", "gitattributes", "editorconfig",
+            "properties", "env", "lock",
+        )
+    }
+
+    fun decodeUtf8Strict(bytes: ByteArray): String? {
+        return runCatching {
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        }.getOrNull()
+    }
+
+    private fun filesIn(root: File): List<File> {
+        if (!root.isDirectory) return emptyList()
         val canonicalRoot = root.canonicalFile
-        val allFiles = canonicalRoot.walkTopDown()
+        return canonicalRoot.walkTopDown()
             .filter { it.isFile }
             .filter { candidate ->
                 val canonical = candidate.canonicalFile
@@ -84,34 +310,6 @@ internal object SkillPackageFiles {
             }
             .sortedBy { it.relativeTo(canonicalRoot).invariantSeparatorsPath }
             .toList()
-        require(allFiles.size <= SKILL_PACKAGE_MAX_FILES) {
-            "Skill 目录文件数超过 $SKILL_PACKAGE_MAX_FILES 上限"
-        }
-        var total = 0L
-        val result = linkedMapOf<String, ByteArray>()
-        allFiles.forEach { file ->
-            val relative = file.relativeTo(canonicalRoot).invariantSeparatorsPath
-            val bytes = file.readBytes()
-            require(bytes.size <= SKILL_PACKAGE_MAX_FILE_BYTES) {
-                "文件 $relative 超过单文件 ${SKILL_PACKAGE_MAX_FILE_BYTES / 1024} KB 上限"
-            }
-            total += bytes.size
-            require(total <= SKILL_PACKAGE_MAX_TOTAL_BYTES) {
-                "Skill 目录总大小超过 ${SKILL_PACKAGE_MAX_TOTAL_BYTES / 1024 / 1024} MB 上限"
-            }
-            result[relative] = bytes
-        }
-        return result
-    }
-
-    fun isTextPath(path: String): Boolean {
-        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        return ext in setOf(
-            "md", "txt", "json", "yaml", "yml", "toml", "xml", "html", "htm", "css",
-            "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "sh", "bash", "ps1", "bat",
-            "kt", "kts", "java", "c", "h", "cpp", "hpp", "cs", "go", "rs", "rb", "php",
-            "csv", "tsv", "sql", "ini", "cfg", "conf", "gitignore",
-        )
     }
 }
 
@@ -120,8 +318,94 @@ internal fun sha256Hex(bytes: ByteArray): String =
         .digest(bytes)
         .joinToString("") { "%02x".format(it) }
 
+internal fun sha256File(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(COPY_BUFFER_BYTES)
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            digest.update(buffer, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+internal class SkillBlobStore(
+    private val root: File,
+) {
+    fun put(bytes: ByteArray): String {
+        val hash = sha256Hex(bytes)
+        val target = resolve(hash) ?: error("Blob 路径不合法")
+        if (target.isFile && target.length() == bytes.size.toLong()) return hash
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, ".$hash-${System.nanoTime()}.tmp")
+        try {
+            temp.writeBytes(bytes)
+            if (!temp.renameTo(target)) {
+                target.delete()
+                check(temp.renameTo(target)) { "无法写入内容寻址 Blob" }
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+        return hash
+    }
+
+    fun put(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(COPY_BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        val target = resolve(hash) ?: error("Blob 路径不合法")
+        if (target.isFile && target.length() == file.length()) return hash
+        target.parentFile?.mkdirs()
+        val temp = File(target.parentFile, ".$hash-${System.nanoTime()}.tmp")
+        try {
+            file.inputStream().use { input ->
+                temp.outputStream().use { output -> input.copyTo(output, COPY_BUFFER_BYTES) }
+            }
+            if (!temp.renameTo(target)) {
+                target.delete()
+                check(temp.renameTo(target)) { "无法写入内容寻址 Blob" }
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+        return hash
+    }
+
+    fun read(hash: String): ByteArray? {
+        val file = resolve(hash) ?: return null
+        if (!file.isFile) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        return bytes.takeIf { sha256Hex(it) == hash }
+    }
+
+    fun exists(hash: String): Boolean = resolve(hash)?.isFile == true
+
+    fun resolve(hash: String): File? {
+        if (hash.length != 64) return null
+        if (hash.any { it !in "0123456789abcdef" }) return null
+        root.mkdirs()
+        val file = root.resolve(hash).canonicalFile
+        val canonicalRoot = root.canonicalFile
+        return file.takeIf {
+            it.parentFile == canonicalRoot &&
+                it.path.startsWith(canonicalRoot.path + File.separator)
+        }
+    }
+}
+
 internal class SkillHistoryStore(
     private val root: File,
+    private val blobs: SkillBlobStore = SkillBlobStore(root.resolve("blobs")),
 ) {
     fun record(
         skill: SkillMetadata,
@@ -129,38 +413,85 @@ internal class SkillHistoryStore(
         reason: String,
     ): SkillRevisionRecord? {
         if (files.isEmpty()) return null
+        val refs = runCatching {
+            files.toSortedMap().map { (path, bytes) ->
+                val safePath = SkillPackageFiles.normalizePath(path)
+                SkillPackageFileRef(
+                    path = safePath,
+                    blob = blobs.put(bytes),
+                    size = bytes.size.toLong(),
+                )
+            }
+        }.getOrNull() ?: return null
+        val skillMd = files["SKILL.md"]?.toString(Charsets.UTF_8).orEmpty()
+        return writeRecord(skill, refs, SkillPackageFiles.packageDigest(files), skillMd, reason)
+    }
+
+    fun recordDirectory(
+        skill: SkillMetadata,
+        skillDir: File,
+        reason: String,
+    ): SkillRevisionRecord? {
+        if (!skillDir.isDirectory) return null
+        val entries = runCatching { SkillPackageFiles.listEntries(skillDir) }.getOrNull() ?: return null
+        if (entries.isEmpty()) return null
+        val refs = runCatching {
+            entries.map { entry ->
+                val file = SkillPaths.resolveSkillFile(skillDir, entry.relativePath)
+                    ?: error("历史快照路径越界：${entry.relativePath}")
+                SkillPackageFileRef(
+                    path = entry.relativePath,
+                    blob = blobs.put(file),
+                    size = entry.size,
+                )
+            }
+        }.getOrNull() ?: return null
+        val digestEntries = refs.map { it.path to it.blob }
+        val digest = packageDigestFromBlobRefs(digestEntries)
+        val skillMd = SkillPackageFiles.readText(skillDir, "SKILL.md", maxBytes = 4 * 1024 * 1024).orEmpty()
+        return writeRecord(skill, refs, digest, skillMd, reason)
+    }
+
+    private fun writeRecord(
+        skill: SkillMetadata,
+        refs: List<SkillPackageFileRef>,
+        packageDigest: String,
+        skillMd: String,
+        reason: String,
+    ): SkillRevisionRecord? {
         val skillRoot = historyDir(skill.name)
-        skillRoot.mkdirs()
-        val skillMdHash = files["SKILL.md"]?.let { sha256Hex(it).take(8) }.orEmpty()
-        var revision = "${System.currentTimeMillis()}-$skillMdHash"
+        if (!skillRoot.mkdirs() && !skillRoot.isDirectory) return null
+        val shortHash = packageDigest.take(8).ifEmpty {
+            refs.firstOrNull { it.path == "SKILL.md" }?.blob?.take(8).orEmpty()
+        }
+        val timestamp = System.currentTimeMillis()
+        var revision = "$timestamp-$shortHash"
         var suffix = 2
         while (skillRoot.resolve(revision).exists()) {
-            revision = "${System.currentTimeMillis()}-$skillMdHash-$suffix"
+            revision = "$timestamp-$shortHash-$suffix"
             suffix++
         }
         val record = SkillRevisionRecord(
             revision = revision,
             skill_name = skill.name,
             directory_name = skill.skillDir.name,
-            created_at = System.currentTimeMillis(),
+            created_at = timestamp,
             reason = reason,
-            version = SkillFrontmatterParser.parse(files.getValue("SKILL.md").toString(Charsets.UTF_8))["version"],
-            revision_hash = skillMdHash,
+            version = SkillDocumentValidator.inspect(skillMd).version ?: skill.version,
+            revision_hash = shortHash,
+            package_digest = packageDigest,
+            package_files = refs,
         )
         val revisionDir = skillRoot.resolve(revision)
-        val packageDir = revisionDir.resolve("package")
-        packageDir.mkdirs()
         val written = runCatching {
-            files.forEach { (relativePath, bytes) ->
-                val safePath = SkillPackageFiles.normalizePath(relativePath)
-                val target = packageDir.resolve(safePath).canonicalFile
-                require(target.path.startsWith(packageDir.canonicalPath + File.separator)) {
-                    "历史快照路径越界：$safePath"
-                }
-                target.parentFile?.mkdirs()
-                target.writeBytes(bytes)
+            revisionDir.mkdirs()
+            val metadata = revisionDir.resolve("metadata.json")
+            val temp = revisionDir.resolve(".metadata.json.tmp")
+            temp.writeText(JsonInstant.encodeToString(record))
+            if (!temp.renameTo(metadata)) {
+                metadata.delete()
+                check(temp.renameTo(metadata)) { "无法写入 revision metadata" }
             }
-            revisionDir.resolve("metadata.json").writeText(JsonInstant.encodeToString(record))
         }.isSuccess
         if (!written) {
             revisionDir.deleteRecursively()
@@ -187,10 +518,26 @@ internal class SkillHistoryStore(
     }
 
     fun readPackage(skillName: String, revision: String): Map<String, ByteArray>? {
-        if (revision.contains('/') || revision.contains('\\') || revision == "." || revision == "..") return null
-        val packageDir = historyDir(skillName).resolve(revision).resolve("package")
-        if (!packageDir.isDirectory) return null
-        return runCatching { SkillPackageFiles.collect(packageDir) }.getOrNull()
+        if (!isSafeRevision(revision)) return null
+        val revisionDir = historyDir(skillName).resolve(revision)
+        val legacyPackage = revisionDir.resolve("package")
+        if (legacyPackage.isDirectory) {
+            return runCatching { SkillPackageFiles.collect(legacyPackage) }.getOrNull()
+        }
+        val metadataFile = revisionDir.resolve("metadata.json")
+        if (!metadataFile.isFile) return null
+        val record = runCatching {
+            JsonInstant.decodeFromString<SkillRevisionRecord>(metadataFile.readText())
+        }.getOrNull() ?: return null
+        if (record.package_files.isEmpty()) return null
+        val result = linkedMapOf<String, ByteArray>()
+        record.package_files.forEach { ref ->
+            val safePath = runCatching { SkillPackageFiles.normalizePath(ref.path) }.getOrNull() ?: return null
+            val bytes = blobs.read(ref.blob) ?: return null
+            if (ref.size > 0 && bytes.size.toLong() != ref.size) return null
+            result[safePath] = bytes
+        }
+        return result.takeIf { "SKILL.md" in it }
     }
 
     fun clear(skillName: String): Boolean {
@@ -265,15 +612,25 @@ internal class SkillHistoryStore(
             ?.filter { it.isDirectory }
             ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
             .orEmpty()
-        revisions.drop(SKILL_HISTORY_LIMIT).forEach { it.deleteRecursively() }
+        revisions.drop(SKILL_HISTORY_LIMIT).forEach { revisionDir ->
+            // 兼容旧测试/旧结构：保留根目录 blobs，只删除 revision 目录
+            if (revisionDir.name != "blobs") revisionDir.deleteRecursively()
+        }
     }
 
     private fun historyDir(skillName: String): File =
         root.resolve(sha256Hex(skillName.toByteArray()).take(16))
+
+    private fun isSafeRevision(revision: String): Boolean =
+        revision.isNotBlank() &&
+            !revision.contains('/') &&
+            !revision.contains('\\') &&
+            revision !in setOf(".", "..")
 }
 
 internal class SkillArchiveStore(
     private val root: File,
+    private val blobs: SkillBlobStore = SkillBlobStore(root.resolve("blobs")),
 ) {
     fun archive(
         skill: SkillMetadata,
@@ -282,10 +639,64 @@ internal class SkillArchiveStore(
         boundAssistantIds: List<String>,
     ): SkillArchiveRecord? {
         if (skill.builtin || files.isEmpty()) return null
+        val refs = runCatching {
+            files.toSortedMap().map { (relativePath, bytes) ->
+                val safePath = SkillPackageFiles.normalizePath(relativePath)
+                SkillPackageFileRef(
+                    path = safePath,
+                    blob = blobs.put(bytes),
+                    size = bytes.size.toLong(),
+                )
+            }
+        }.getOrNull() ?: return null
+        return writeArchive(
+            skill = skill,
+            refs = refs,
+            packageDigest = SkillPackageFiles.packageDigest(files),
+            reason = reason,
+            boundAssistantIds = boundAssistantIds,
+        )
+    }
+
+    fun archiveDirectory(
+        skill: SkillMetadata,
+        skillDir: File,
+        reason: String,
+        boundAssistantIds: List<String>,
+    ): SkillArchiveRecord? {
+        if (skill.builtin || !skillDir.isDirectory) return null
+        val entries = runCatching { SkillPackageFiles.listEntries(skillDir) }.getOrNull() ?: return null
+        if (entries.isEmpty()) return null
+        val refs = runCatching {
+            entries.map { entry ->
+                val file = SkillPaths.resolveSkillFile(skillDir, entry.relativePath)
+                    ?: error("归档路径越界：${entry.relativePath}")
+                SkillPackageFileRef(
+                    path = entry.relativePath,
+                    blob = blobs.put(file),
+                    size = entry.size,
+                )
+            }
+        }.getOrNull() ?: return null
+        return writeArchive(
+            skill = skill,
+            refs = refs,
+            packageDigest = packageDigestFromBlobRefs(refs.map { it.path to it.blob }),
+            reason = reason,
+            boundAssistantIds = boundAssistantIds,
+        )
+    }
+
+    private fun writeArchive(
+        skill: SkillMetadata,
+        refs: List<SkillPackageFileRef>,
+        packageDigest: String,
+        reason: String,
+        boundAssistantIds: List<String>,
+    ): SkillArchiveRecord? {
         val id = "skill-${System.currentTimeMillis()}-${Uuid.random().toString().take(8)}"
         val archiveDir = root.resolve(id)
-        val packageDir = archiveDir.resolve("package")
-        if (!packageDir.exists() && !packageDir.mkdirs()) return null
+        if (!archiveDir.mkdirs() && !archiveDir.isDirectory) return null
         val record = SkillArchiveRecord(
             id = id,
             skill_name = skill.name,
@@ -294,18 +705,17 @@ internal class SkillArchiveStore(
             archived_at = System.currentTimeMillis(),
             reason = reason,
             bound_assistant_ids = boundAssistantIds.distinct(),
+            package_digest = packageDigest,
+            package_files = refs,
         )
         val written = runCatching {
-            files.forEach { (relativePath, bytes) ->
-                val safePath = SkillPackageFiles.normalizePath(relativePath)
-                val target = packageDir.resolve(safePath).canonicalFile
-                require(target.path.startsWith(packageDir.canonicalPath + File.separator)) {
-                    "归档路径越界：$safePath"
-                }
-                target.parentFile?.mkdirs()
-                target.writeBytes(bytes)
+            val metadata = archiveDir.resolve("metadata.json")
+            val temp = archiveDir.resolve(".metadata.json.tmp")
+            temp.writeText(JsonInstant.encodeToString(record))
+            if (!temp.renameTo(metadata)) {
+                metadata.delete()
+                check(temp.renameTo(metadata)) { "无法写入归档 metadata" }
             }
-            archiveDir.resolve("metadata.json").writeText(JsonInstant.encodeToString(record))
         }.isSuccess
         if (!written) {
             archiveDir.deleteRecursively()
@@ -316,7 +726,7 @@ internal class SkillArchiveStore(
 
     fun list(): List<SkillArchiveRecord> =
         root.listFiles()
-            ?.filter { it.isDirectory }
+            ?.filter { it.isDirectory && it.name != "blobs" }
             ?.mapNotNull { dir ->
                 val metadata = dir.resolve("metadata.json")
                 if (!metadata.isFile) return@mapNotNull null
@@ -329,9 +739,25 @@ internal class SkillArchiveStore(
 
     fun readFiles(archiveId: String): Map<String, ByteArray>? {
         if (!isSafeArchiveId(archiveId)) return null
-        val packageDir = root.resolve(archiveId).resolve("package")
-        if (!packageDir.isDirectory) return null
-        return runCatching { SkillPackageFiles.collect(packageDir) }.getOrNull()
+        val archiveDir = root.resolve(archiveId)
+        val legacyPackage = archiveDir.resolve("package")
+        if (legacyPackage.isDirectory) {
+            return runCatching { SkillPackageFiles.collect(legacyPackage) }.getOrNull()
+        }
+        val metadataFile = archiveDir.resolve("metadata.json")
+        if (!metadataFile.isFile) return null
+        val record = runCatching {
+            JsonInstant.decodeFromString<SkillArchiveRecord>(metadataFile.readText())
+        }.getOrNull() ?: return null
+        if (record.package_files.isEmpty()) return null
+        val result = linkedMapOf<String, ByteArray>()
+        record.package_files.forEach { ref ->
+            val safePath = runCatching { SkillPackageFiles.normalizePath(ref.path) }.getOrNull() ?: return null
+            val bytes = blobs.read(ref.blob) ?: return null
+            if (ref.size > 0 && bytes.size.toLong() != ref.size) return null
+            result[safePath] = bytes
+        }
+        return result.takeIf { "SKILL.md" in it }
     }
 
     fun delete(archiveId: String): Boolean {
@@ -347,3 +773,18 @@ internal class SkillArchiveStore(
             !archiveId.contains('\\') &&
             archiveId !in setOf(".", "..")
 }
+
+private fun packageDigestFromBlobRefs(refs: List<Pair<String, String>>): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    refs.sortedBy { it.first }.forEach { (path, blob) ->
+        digest.update(path.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(blob.toByteArray(Charsets.UTF_8))
+        digest.update('\n'.code.toByte())
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+private fun File.hasShebang(): Boolean = runCatching {
+    inputStream().use { input -> input.read() == '#'.code && input.read() == '!'.code }
+}.getOrDefault(false)

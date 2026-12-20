@@ -39,10 +39,19 @@ class ChatRequestCompactionTest {
     fun `normal memory still masks old tool output`() {
         val messages = messagesWithLargeToolOutput()
 
-        val result = applyWeaveCompaction(messages, AssistantMemoryMode.NORMAL, 200_000, null)
+        val result = applyWeaveCompaction(messages, AssistantMemoryMode.NORMAL, 2_048, null)
 
         val text = (result.first().parts.single() as UIMessagePart.Tool)
             .output.filterIsInstance<UIMessagePart.Text>().single().text
         assertTrue(text.contains("[weave-mask"))
+    }
+
+    @Test
+    fun `normal memory skips masking below pressure threshold`() {
+        val messages = messagesWithLargeToolOutput()
+
+        val result = applyWeaveCompaction(messages, AssistantMemoryMode.NORMAL, 200_000, null)
+
+        assertSame(messages, result)
     }
 }

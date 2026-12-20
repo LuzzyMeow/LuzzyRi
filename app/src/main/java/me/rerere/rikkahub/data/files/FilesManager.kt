@@ -174,6 +174,74 @@ class FilesManager(
     fun createChatFilesByContents(uris: List<Uri>): List<Uri> =
         createChatFileCopies(uris).map(ChatFileCopy::uri)
 
+    /**
+     * 用户头像、角色卡图片与背景等受保护媒体复制到独立目录。
+     * 不写 ManagedFileEntity，因此不会出现在文件管理里，也不受上传目录清理影响。
+     */
+    fun createProtectedFileCopy(
+        uri: Uri,
+        displayName: String? = null,
+        mimeType: String? = null,
+    ): Uri? {
+        val dir = context.filesDir.resolve(FileFolders.PROTECTED_MEDIA)
+        if (!dir.exists()) dir.mkdirs()
+        return runCatching {
+            val sourceName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: getFileNameFromUri(uri)
+                ?: uri.lastPathSegment
+                ?: "image.png"
+            val sourceMime = mimeType?.trim()?.takeIf { it.isNotEmpty() }
+                ?: getFileMimeType(uri)
+                ?: runCatching { FileUtils.guessMimeType(File(dir, sourceName), sourceName) }.getOrNull()
+            val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
+            val file = dir.resolve(fileName)
+            val input = if (uri.scheme == "file") uri.toFile().inputStream() else context.contentResolver.openInputStream(uri)
+            input?.use { stream ->
+                file.outputStream().use { output -> stream.copyTo(output) }
+            } ?: error("Failed to open input stream for $uri")
+            file.toUri()
+        }.onFailure {
+            Log.e(TAG, "createProtectedFileCopy: Failed to save file from $uri", it)
+        }.getOrNull()
+    }
+
+    fun createProtectedFilesByByteArrays(
+        byteArrays: List<ByteArray>,
+        displayName: String = "image.png",
+        mimeType: String = "image/png",
+    ): List<Uri> {
+        val dir = context.filesDir.resolve(FileFolders.PROTECTED_MEDIA)
+        if (!dir.exists()) dir.mkdirs()
+        return byteArrays.map { bytes ->
+            val fileName = buildUuidFileName(displayName = displayName, mimeType = mimeType)
+            val file = dir.resolve(fileName)
+            file.outputStream().use { it.write(bytes) }
+            file.toUri()
+        }
+    }
+
+    fun isProtectedMediaUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val file = runCatching { Uri.parse(url).toFile() }.getOrNull() ?: return false
+        return getRelativePathInFilesDir(file)?.startsWith("${FileFolders.PROTECTED_MEDIA}/") == true
+    }
+
+    fun deleteProtectedMedia(url: String?) {
+        if (url.isNullOrBlank()) return
+        val file = runCatching { Uri.parse(url).toFile() }.getOrNull() ?: return
+        val relative = getRelativePathInFilesDir(file) ?: return
+        if (relative.startsWith("${FileFolders.PROTECTED_MEDIA}/")) {
+            runCatching { file.delete() }
+        }
+    }
+
+    /** 迁移旧版数据用：返回 URL 指向的上传目录文件；非文件 URL 或不在 upload 下则返回 null。 */
+    fun resolveUploadFile(url: String): File? {
+        val file = runCatching { Uri.parse(url).toFile() }.getOrNull() ?: return null
+        val relative = getRelativePathInFilesDir(file) ?: return null
+        return file.takeIf { relative.startsWith("${FileFolders.UPLOAD}/") }
+    }
+
     fun createChatFilesByByteArrays(
         byteArrays: List<ByteArray>,
         displayName: String = "image.png",
@@ -239,7 +307,10 @@ class FilesManager(
         val relativePaths = mutableSetOf<String>()
         uris.filter { it.toString().startsWith("file:") }.forEach { uri ->
             val file = uri.toFile()
-            getRelativePathInFilesDir(file)?.let { relativePaths.add(it) }
+            val relative = getRelativePathInFilesDir(file)
+            // 受保护媒体由头像/角色卡显式管理，不随会话消息删除或清理
+            if (relative != null && relative.startsWith("${FileFolders.PROTECTED_MEDIA}/")) return@forEach
+            relative?.let { relativePaths.add(it) }
             if (file.exists()) {
                 file.delete()
             }
@@ -499,25 +570,9 @@ class FilesManager(
     }
 
     private fun trackManagedFile(folder: String, file: File, displayName: String, mimeType: String) {
-        val relativePath = buildRelativePath(folder, file)
         appScope.launch(Dispatchers.IO) {
             runCatching {
-                val existing = repository.getByPath(relativePath)
-                if (existing != null) {
-                    return@runCatching
-                }
-                val now = System.currentTimeMillis()
-                repository.insert(
-                    ManagedFileEntity(
-                        folder = folder,
-                        relativePath = relativePath,
-                        displayName = displayName,
-                        mimeType = mimeType,
-                        sizeBytes = file.length(),
-                        createdAt = now,
-                        updatedAt = now,
-                    )
-                )
+                ensureManagedFile(folder = folder, file = file, displayName = displayName, mimeType = mimeType)
             }.onFailure {
                 Log.e(TAG, "trackManagedFile: Failed to track file ${file.absolutePath}", it)
                 Logging.log(
@@ -525,6 +580,32 @@ class FilesManager(
                     "trackManagedFile: Failed to track file ${file.absolutePath} ${it.message} | ${it.stackTraceToString()}"
                 )
             }
+        }
+    }
+
+    /**
+     * 同步确认文件已进入 managed_files 表，供需要立即按托管 displayName 校验归属的调用方使用
+     * （例如画图工具完成后模型紧接着调用 draw_image_show）。
+     */
+    suspend fun ensureManagedFile(
+        folder: String,
+        file: File,
+        displayName: String,
+        mimeType: String,
+    ) = withContext(Dispatchers.IO) {
+        val relativePath = buildRelativePath(folder, file)
+        val existing = repository.getByPath(relativePath)
+        if (existing == null) {
+            createManagedFileEntity(folder, file, displayName, mimeType)
+        } else if (existing.displayName != displayName || existing.mimeType != mimeType) {
+            repository.insert(
+                existing.copy(
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    sizeBytes = file.length(),
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
         }
     }
 
@@ -568,6 +649,7 @@ data class SyncResult(
 
 object FileFolders {
     const val UPLOAD = "upload"
+    const val PROTECTED_MEDIA = "protected_media"
     const val SKILLS = "skills"
     const val BUILTIN_SKILLS = "builtin_skills"
     const val FONTS = "fonts"

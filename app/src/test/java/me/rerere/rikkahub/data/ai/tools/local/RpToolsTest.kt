@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -52,5 +54,33 @@ class RpToolsTest {
             tool.execute(Json.parseToJsonElement("""{"choices":["a"],"min":1,"max":2}"""))
         }
         assertTrue(result.isFailure)
+    }
+
+    @Test
+    fun `parallel grep tools keep independent names and conversation context`() = runBlocking {
+        val toolA = buildRpGrepTool(userName = "Alice", characterName = "BotA", resultCount = 5)
+        val toolB = buildRpGrepTool(userName = "Bob", characterName = "BotB", resultCount = 5)
+        val messagesA = listOf(
+            UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("alice finds the lantern"))),
+        )
+        val messagesB = listOf(
+            UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("bob finds the compass"))),
+        )
+
+        val resultA = async(Dispatchers.Default) {
+            toolA.systemPrompt(me.rerere.ai.provider.Model(), messagesA)
+            toolA.execute(Json.parseToJsonElement("""{"query":"lantern"}"""))
+        }
+        val resultB = async(Dispatchers.Default) {
+            toolB.systemPrompt(me.rerere.ai.provider.Model(), messagesB)
+            toolB.execute(Json.parseToJsonElement("""{"query":"compass"}"""))
+        }
+        val payloadA = Json.parseToJsonElement((resultA.await().single() as UIMessagePart.Text).text).jsonObject
+        val payloadB = Json.parseToJsonElement((resultB.await().single() as UIMessagePart.Text).text).jsonObject
+
+        assertEquals("Alice", payloadA["results"]!!.jsonArray.first().jsonObject["speaker"]?.jsonPrimitive?.content)
+        assertEquals("Bob", payloadB["results"]!!.jsonArray.first().jsonObject["speaker"]?.jsonPrimitive?.content)
+        assertTrue(payloadA.toString().contains("lantern"))
+        assertTrue(payloadB.toString().contains("compass"))
     }
 }

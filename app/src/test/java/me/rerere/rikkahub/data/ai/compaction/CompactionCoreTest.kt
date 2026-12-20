@@ -3,7 +3,9 @@ package me.rerere.rikkahub.data.ai.compaction
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.rtk.RtkCompressor
 import me.rerere.rikkahub.data.model.MessageNode
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +76,81 @@ class CompactionCoreTest {
         val result = CompactionAudit.audit(CompactionProfile.NORMAL, source, summary)
         assertFalse(result.ok)
         assertTrue(result.issues.any { it.startsWith("polarity") })
+    }
+
+    @Test
+    fun `estimator counts reasoning and tool parameters`() {
+        val reasoning = "想".repeat(400)
+        val input = "x".repeat(400)
+        val tool = UIMessagePart.Tool(
+            toolCallId = "call-1",
+            toolName = "workspace_shell",
+            input = input,
+            output = listOf(UIMessagePart.Text("y".repeat(400))),
+        )
+        val message = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Reasoning(reasoning = reasoning), tool),
+        )
+
+        val estimated = CompactionEstimator.estimateMessages(listOf(message))
+
+        assertTrue(estimated >= RtkCompressor.estimateTokens(reasoning) + RtkCompressor.estimateTokens(input))
+    }
+
+    @Test
+    fun `snip counts tool output when measuring context pressure and savings`() {
+        val tool = UIMessagePart.Tool(
+            toolCallId = "call-1",
+            toolName = "workspace_shell",
+            input = "{}",
+            output = listOf(UIMessagePart.Text("x".repeat(30_000))),
+        )
+        val messages = listOf(
+            UIMessage.user("start"),
+            UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool)),
+            UIMessage.user("z".repeat(40_000)),
+            UIMessage.user("two"),
+            UIMessage.user("three"),
+        )
+
+        val result = CompactionSnip.snip(messages)
+
+        assertTrue(result.applied)
+        assertTrue(result.savedTokens > NativeCompactionDefaults.SNIP_MIN_SAVINGS_TOKENS)
+        val text = (result.messages[1].parts.single() as UIMessagePart.Tool)
+            .output.filterIsInstance<UIMessagePart.Text>().single().text
+        assertTrue(text.contains("[weave-snip"))
+    }
+
+    @Test
+    fun `compaction stats do not double count repeated mask entries`() {
+        val store = CompactionStatsStore(tempFolder.newFile("compaction-stats.json"))
+        val first = MaskedTextEntry("message-1:call-1:0", savedChars = 100, savedTokens = 25.0)
+        val second = MaskedTextEntry("message-2:call-2:0", savedChars = 60, savedTokens = 15.0)
+
+        store.recordMask(listOf(first))
+        store.recordMask(listOf(first))
+        store.recordMask(listOf(first, second))
+
+        val snapshot = store.stats.value
+        assertEquals(2, snapshot.maskCount)
+        assertEquals(160L, snapshot.maskSavedChars)
+    }
+
+    @Test
+    fun `context overflow detection follows the cause chain`() {
+        val error = RuntimeException(
+            "request failed",
+            IOException("This model's maximum context length is 65536 tokens"),
+        )
+
+        assertTrue(error.isContextOverflowError())
+        assertTrue(
+            RuntimeException("""{"error":{"code":"context_length_exceeded","message":"too long"}}""")
+                .isContextOverflowError()
+        )
+        assertFalse(RuntimeException("invalid tool arguments").isContextOverflowError())
     }
 
     @Test

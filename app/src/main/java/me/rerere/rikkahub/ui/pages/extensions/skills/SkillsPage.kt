@@ -1,8 +1,9 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.annotation.StringRes
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,13 +12,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -26,16 +29,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,7 +56,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.rikkahub.R
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Alert01
@@ -62,13 +65,19 @@ import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Search01
+import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.skills.InvalidSkillDir
 import me.rerere.rikkahub.data.skills.InvalidSkillReason
+import me.rerere.rikkahub.data.skills.SkillDocumentValidator
+import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
+import me.rerere.rikkahub.data.skills.SkillImportConflictPolicy
 import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.skills.SkillOrigins
 import me.rerere.rikkahub.data.skills.SkillValidationError
 import me.rerere.rikkahub.data.skills.SkillValidationException
 import me.rerere.rikkahub.data.skills.SkillValidator
-import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.skills.normalizeMetadataMap
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -79,6 +88,7 @@ import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.fileSizeToString
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -92,30 +102,44 @@ fun SkillsPage() {
     val toaster = LocalToaster.current
     val context = LocalContext.current
     var showImportSheet by rememberSaveable { mutableStateOf(false) }
-    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
     val invalidSkillDirs by vm.invalidSkillDirs.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
     var invalidDeleteTarget by remember { mutableStateOf<InvalidSkillDir?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var originFilter by rememberSaveable { mutableStateOf("all") }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
+    var conflictPolicy by rememberSaveable { mutableStateOf(SkillImportConflictPolicy.REJECT) }
+
+    val allTags = remember(skills) {
+        skills.flatMap { it.tags }.map { it.trim() }.filter(String::isNotEmpty).distinct().sorted()
+    }
     val filteredInvalidSkillDirs = remember(invalidSkillDirs, searchQuery) {
         invalidSkillDirs.filter { it.dirName.contains(searchQuery, ignoreCase = true) }
     }
-    val filteredSkills = remember(skills, searchQuery) {
-        if (searchQuery.isBlank()) {
-            skills
-        } else {
-            skills.filter { skill ->
+    val filteredSkills = remember(skills, searchQuery, originFilter, selectedTag) {
+        skills.filter { skill ->
+            val matchesSearch = searchQuery.isBlank() ||
                 skill.name.contains(searchQuery, ignoreCase = true) ||
-                    skill.description.contains(searchQuery, ignoreCase = true)
+                skill.description.contains(searchQuery, ignoreCase = true) ||
+                skill.tags.any { it.contains(searchQuery, ignoreCase = true) } ||
+                skill.category?.contains(searchQuery, ignoreCase = true) == true
+            val matchesOrigin = when (originFilter) {
+                SkillOrigins.BUILTIN -> skill.origin == SkillOrigins.BUILTIN
+                SkillOrigins.USER -> skill.origin == SkillOrigins.USER
+                SkillOrigins.IMPORT -> skill.origin == SkillOrigins.IMPORT
+                else -> true
             }
+            val matchesTag = selectedTag == null || selectedTag in skill.tags
+            matchesSearch && matchesOrigin && matchesTag
         }
     }
     val fileImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        vm.importSkillFromFile(uri) { success, message ->
+        vm.importSkillFromFile(uri, conflictPolicy) { success, message ->
             if (success) {
                 toaster.show(context.getString(R.string.skills_page_import_success, message))
             } else {
@@ -191,6 +215,59 @@ fun SkillsPage() {
                         ),
                     )
                 }
+
+                item(key = "filters") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = originFilter == "all",
+                                onClick = { originFilter = "all" },
+                                label = { Text(stringResource(R.string.skill_list_filter_all)) },
+                            )
+                            FilterChip(
+                                selected = originFilter == SkillOrigins.BUILTIN,
+                                onClick = { originFilter = SkillOrigins.BUILTIN },
+                                label = { Text(stringResource(R.string.skill_list_filter_builtin)) },
+                            )
+                            FilterChip(
+                                selected = originFilter == SkillOrigins.USER,
+                                onClick = { originFilter = SkillOrigins.USER },
+                                label = { Text(stringResource(R.string.skill_list_filter_user)) },
+                            )
+                            FilterChip(
+                                selected = originFilter == SkillOrigins.IMPORT,
+                                onClick = { originFilter = SkillOrigins.IMPORT },
+                                label = { Text(stringResource(R.string.skill_list_filter_import)) },
+                            )
+                        }
+                        if (allTags.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilterChip(
+                                    selected = selectedTag == null,
+                                    onClick = { selectedTag = null },
+                                    label = { Text(stringResource(R.string.skill_list_filter_tags)) },
+                                )
+                                allTags.forEach { tag ->
+                                    FilterChip(
+                                        selected = selectedTag == tag,
+                                        onClick = { selectedTag = if (selectedTag == tag) null else tag },
+                                        label = { Text(tag, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if (skills.isNotEmpty() && filteredSkills.isEmpty()) {
@@ -215,7 +292,6 @@ fun SkillsPage() {
                 )
             }
 
-            // 空目录、缺少 SKILL.md 等无法识别的目录不会出现在技能列表里，单独列出供清理
             if (filteredInvalidSkillDirs.isNotEmpty()) {
                 item(key = "invalid_skill_dirs") {
                     InvalidSkillDirsGroup(
@@ -229,10 +305,12 @@ fun SkillsPage() {
 
     if (showImportSheet) {
         SkillImportSheet(
+            conflictPolicy = conflictPolicy,
+            onConflictPolicyChange = { conflictPolicy = it },
             onDismiss = { showImportSheet = false },
             onAddManually = {
                 showImportSheet = false
-                showAddDialog = true
+                showAddSheet = true
             },
             onImportFromFile = {
                 showImportSheet = false
@@ -252,13 +330,15 @@ fun SkillsPage() {
         )
     }
 
-    if (showAddDialog) {
-        AddSkillDialog(
-            onDismiss = { showAddDialog = false },
+    if (showAddSheet) {
+        SkillEditorSheet(
+            onDismiss = { showAddSheet = false },
             onConfirm = { name, content ->
-                vm.saveSkill(name, content) { success ->
-                    showAddDialog = false
-                    if (!success) {
+                vm.saveSkill(name, content, SkillImportConflictPolicy.REJECT) { success ->
+                    showAddSheet = false
+                    if (success) {
+                        toaster.show(context.getString(R.string.skills_page_import_success, name))
+                    } else {
                         toaster.show(context.getString(R.string.skills_page_save_failed))
                     }
                 }
@@ -270,7 +350,7 @@ fun SkillsPage() {
         ImportSkillDialog(
             onDismiss = { showImportDialog = false },
             onConfirm = { repoUrl ->
-                vm.importSkillFromGitHub(repoUrl) { success, message ->
+                vm.importSkillFromGitHub(repoUrl, conflictPolicy) { success, message ->
                     showImportDialog = false
                     if (success) {
                         toaster.show(context.getString(R.string.skills_page_import_success, message))
@@ -321,7 +401,6 @@ private fun invalidSkillReasonText(reason: InvalidSkillReason): String = stringR
     }
 )
 
-// 页面和 SkillsVM 的导入提示共用
 @get:StringRes
 internal val SkillValidationError.messageRes: Int
     get() = when (this) {
@@ -395,7 +474,7 @@ private fun SkillCard(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -408,8 +487,15 @@ private fun SkillCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    skill.version?.takeIf { it.isNotBlank() }?.let {
+                        Tag {
+                            Text(stringResource(R.string.skill_list_version, it))
+                        }
+                    }
                     if (skill.builtin) {
                         Tag { Text(stringResource(R.string.skills_page_builtin_tag)) }
+                    } else if (skill.origin == SkillOrigins.IMPORT) {
+                        Tag { Text(stringResource(R.string.skill_list_origin_import)) }
                     }
                 }
                 Text(
@@ -419,6 +505,24 @@ private fun SkillCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    text = stringResource(
+                        R.string.skill_list_file_stats,
+                        skill.fileCount,
+                        skill.totalBytes.fileSizeToString(),
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (skill.tags.isNotEmpty()) {
+                    Text(
+                        text = skill.tags.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (!skill.compatibility.isNullOrBlank()) {
                     Text(
                         text = skill.compatibility,
@@ -427,7 +531,6 @@ private fun SkillCard(
                     )
                 }
             }
-            // 内置技能只读，不提供删除
             if (!skill.builtin) {
                 ItemActionMenu(
                     actions = listOf(
@@ -446,6 +549,8 @@ private fun SkillCard(
 
 @Composable
 private fun SkillImportSheet(
+    conflictPolicy: SkillImportConflictPolicy,
+    onConflictPolicyChange: (SkillImportConflictPolicy) -> Unit,
     onDismiss: () -> Unit,
     onAddManually: () -> Unit,
     onImportFromFile: () -> Unit,
@@ -453,11 +558,15 @@ private fun SkillImportSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -483,64 +592,267 @@ private fun SkillImportSheet(
                     leadingContent = { CardGroupIcon(HugeIcons.Download01) },
                 )
             }
+            Text(
+                text = stringResource(R.string.skill_import_conflict_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp, start = 8.dp),
+            )
+            Text(
+                text = stringResource(R.string.skill_import_conflict_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = conflictPolicy == SkillImportConflictPolicy.REJECT,
+                    onClick = { onConflictPolicyChange(SkillImportConflictPolicy.REJECT) },
+                    label = { Text(stringResource(R.string.skill_import_conflict_reject)) },
+                )
+                FilterChip(
+                    selected = conflictPolicy == SkillImportConflictPolicy.OVERWRITE,
+                    onClick = { onConflictPolicyChange(SkillImportConflictPolicy.OVERWRITE) },
+                    label = { Text(stringResource(R.string.skill_import_conflict_overwrite)) },
+                )
+                FilterChip(
+                    selected = conflictPolicy == SkillImportConflictPolicy.RENAME,
+                    onClick = { onConflictPolicyChange(SkillImportConflictPolicy.RENAME) },
+                    label = { Text(stringResource(R.string.skill_import_conflict_rename)) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun AddSkillDialog(
+private fun SkillEditorSheet(
     onDismiss: () -> Unit,
     onConfirm: (name: String, content: String) -> Unit,
 ) {
-    var content by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var license by rememberSaveable { mutableStateOf("") }
+    var compatibility by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("") }
+    var tagsText by rememberSaveable { mutableStateOf("") }
+    var body by rememberSaveable { mutableStateOf("") }
+    var metadata by remember { mutableStateOf<Map<String, Any?>>(emptyMap()) }
+    var rawContent by remember { mutableStateOf("") }
+    var rawDirty by remember { mutableStateOf(false) }
+    var formError by remember { mutableStateOf<String?>(null) }
 
-    val validation = remember(content) { SkillValidator.validate(content) }
-    val name = validation.getOrNull()
-    val nameError = content.isNotBlank() && name == null
-    val validationError = (validation.exceptionOrNull() as? SkillValidationException)?.error
+    fun buildStructuredContent(): String {
+        val values = linkedMapOf<String, Any?>(
+            "name" to name.trim(),
+            "description" to description.trim(),
+        )
+        license.trim().takeIf { it.isNotEmpty() }?.let { values["license"] = it }
+        compatibility.trim().takeIf { it.isNotEmpty() }?.let { values["compatibility"] = it }
+        category.trim().takeIf { it.isNotEmpty() }?.let { values["category"] = it }
+        tagsText.split(',', '，').map { it.trim() }.filter(String::isNotEmpty).distinct()
+            .takeIf { it.isNotEmpty() }
+            ?.let { values["tags"] = it }
+        metadata.takeIf { it.isNotEmpty() }?.let { values["metadata"] = it }
+        return SkillFrontmatterParser.compose(values, body)
+    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.skills_page_add_title)) },
-        text = {
-            OutlinedTextField(
-                value = content,
-                onValueChange = { content = it },
-                label = { Text(stringResource(R.string.skills_page_skill_content_label)) },
-                placeholder = {
-                    Text(
-                        "---\nname: my-skill\ndescription: \"...\"\n---\n\n" +
-                            stringResource(R.string.skills_page_skill_body_placeholder),
-                        fontFamily = FontFamily.Monospace,
-                    )
-                },
-                supportingText = {
-                    if (nameError) Text(
-                        validationError?.let { stringResource(it.messageRes, *it.formatArgs) }.orEmpty(),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                    else if (name != null) Text(stringResource(R.string.skills_page_skill_name, name))
-                    else Text(stringResource(R.string.skills_page_paste_hint))
-                },
-                isError = nameError,
-                minLines = 8,
-                maxLines = 14,
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { name?.let { onConfirm(it, content) } },
-                enabled = name != null,
-            ) {
-                Text(stringResource(R.string.skills_page_save))
+    fun selectTab(next: Int) {
+        if (tab == 3 && next != 3 && rawDirty) {
+            val frontmatter = SkillFrontmatterParser.parse(rawContent)
+            val parsedName = frontmatter["name"]
+            if (parsedName.isNullOrBlank()) {
+                formError = context.getString(
+                    R.string.skill_editor_invalid_frontmatter,
+                    context.getString(R.string.skill_editor_required_name),
+                )
+                return
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        },
-    )
+            name = parsedName
+            description = frontmatter["description"].orEmpty()
+            license = frontmatter["license"].orEmpty()
+            compatibility = frontmatter["compatibility"].orEmpty()
+            category = frontmatter["category"].orEmpty()
+            tagsText = frontmatter.getStringList("tags").joinToString(", ")
+            metadata = normalizeMetadataMap(frontmatter.raw("metadata") as? Map<*, *>)
+            body = SkillFrontmatterParser.extractBody(rawContent)
+            rawDirty = false
+        }
+        if (next == 3 && !rawDirty) {
+            rawContent = buildStructuredContent()
+        }
+        formError = null
+        tab = next
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                stringResource(R.string.skill_editor_title_add),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    R.string.skill_editor_tab_basic,
+                    R.string.skill_editor_tab_metadata,
+                    R.string.skill_editor_tab_body,
+                    R.string.skill_editor_tab_raw,
+                ).forEachIndexed { index, labelRes ->
+                    FilterChip(
+                        selected = tab == index,
+                        onClick = { selectTab(index) },
+                        label = { Text(stringResource(labelRes)) },
+                    )
+                }
+            }
+            when (tab) {
+                0 -> {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_name)) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_description)) },
+                        minLines = 2,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = license,
+                        onValueChange = { license = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_license)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = compatibility,
+                        onValueChange = { compatibility = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_compatibility)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = category,
+                        onValueChange = { category = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_category)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = tagsText,
+                        onValueChange = { tagsText = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_tags)) },
+                        supportingText = { Text(stringResource(R.string.skill_editor_tags_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                1 -> {
+                    Text(
+                        text = stringResource(R.string.skill_editor_raw_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MetadataTreeEditor(
+                        metadata = metadata,
+                        onMetadataChange = { metadata = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                2 -> {
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { body = it },
+                        label = { Text(stringResource(R.string.skill_editor_field_body)) },
+                        minLines = 8,
+                        maxLines = 18,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                else -> {
+                    Text(
+                        text = stringResource(R.string.skill_editor_raw_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = rawContent,
+                        onValueChange = {
+                            rawContent = it
+                            rawDirty = true
+                            formError = null
+                        },
+                        label = { Text(stringResource(R.string.skill_editor_field_raw)) },
+                        minLines = 14,
+                        maxLines = 24,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            formError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
+                TextButton(onClick = {
+                    val content = if (tab == 3 || rawDirty) rawContent else buildStructuredContent()
+                    val validation = SkillDocumentValidator.inspect(content)
+                    if (!validation.valid || validation.name.isNullOrBlank()) {
+                        val reason = validation.issues.firstOrNull()
+                            ?.message
+                            ?: context.getString(R.string.skill_editor_required_name)
+                        formError = context.getString(R.string.skill_editor_invalid_frontmatter, reason)
+                        return@TextButton
+                    }
+                    if (validation.description.isNullOrBlank()) {
+                        formError = context.getString(R.string.skill_editor_required_description)
+                        return@TextButton
+                    }
+                    onConfirm(validation.name, content)
+                }) {
+                    Text(stringResource(R.string.skill_editor_save))
+                }
+            }
+        }
+    }
 }
 
 @Composable

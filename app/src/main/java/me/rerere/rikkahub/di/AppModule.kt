@@ -9,6 +9,9 @@ import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.MemoryFileEmbeddingManager
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.AgentWorkStore
+import me.rerere.rikkahub.data.ai.tools.SemanticSearchToolFactory
+import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
+import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
 import me.rerere.rikkahub.data.ai.rtk.RtkStatsStore
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
@@ -130,8 +133,8 @@ val appModule = module {
         RtkStatsStore(get())
     }
 
-    single {
-        CompactionStatsStore(get())
+    single<CompactionStatsStore> {
+        CompactionStatsStore(get<android.content.Context>())
     }
 
     single {
@@ -158,6 +161,13 @@ val appModule = module {
             craftCatalog = get(),
             agentWorkStore = get(),
             settingsStore = get(),
+            subAgentCoordinator = get<SubAgentCoordinator>(),
+            subAgentToolRegistry = get<SubAgentToolRegistry>(),
+            semanticSearchFactory = SemanticSearchToolFactory(
+                settingsStore = get(),
+                providerManager = get(),
+                conversationRepository = get(),
+            ),
         )
     }
 
@@ -220,6 +230,7 @@ val appModule = module {
             folderRepository = get(),
             backgroundShellManager = get(),
             compactionStats = get(),
+            subAgentCoordinator = get(),
         )
     }
 

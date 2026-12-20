@@ -9,6 +9,14 @@ package me.rerere.rikkahub.data.skills
 object SkillValidator {
     const val MAX_NAME_LENGTH = 64
     const val MAX_DESCRIPTION_LENGTH = 1024
+    const val MAX_LICENSE_LENGTH = 256
+    const val MAX_COMPATIBILITY_LENGTH = 256
+    const val MAX_CATEGORY_LENGTH = 64
+    const val MAX_TAGS = 64
+    const val MAX_TAG_LENGTH = 64
+    const val MAX_METADATA_DEPTH = 8
+    const val MAX_METADATA_NODES = 512
+    const val MAX_METADATA_BYTES = 64 * 1024
 
     /** 通过时返回技能名，失败时为 [SkillValidationException] */
     fun validate(content: String): Result<String> = runCatching {

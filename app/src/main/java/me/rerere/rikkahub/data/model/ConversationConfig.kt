@@ -28,6 +28,18 @@ data class ConversationConfig(
     val enabledSkills: Set<String> = emptySet(),
 )
 
+/**
+ * 幂等补充会话快照的 Skill 绑定，不覆盖会话中已有的其他选择。
+ * 用于内置 Skill 首次随升级启用时补齐老会话。
+ */
+fun Conversation.withEnabledSkillsAdded(skillNames: Set<String>): Conversation {
+    if (skillNames.isEmpty()) return this
+    val current = config ?: return this
+    val updatedSkills = current.enabledSkills + skillNames
+    if (updatedSkills == current.enabledSkills) return this
+    return copy(config = current.copy(enabledSkills = updatedSkills))
+}
+
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
 private fun Assistant.toConversationConfig() = ConversationConfig(
     chatModelId = chatModelId,

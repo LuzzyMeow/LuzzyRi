@@ -710,13 +710,13 @@ class ResponseAPI(
 
     private fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
         if (jsonObject == null) return null
+        val details = jsonObject["input_tokens_details"]?.jsonObjectOrNull
         return TokenUsage(
             promptTokens = jsonObject["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = jsonObject["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens =
-            jsonObject["input_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: 0
+            cachedTokens = details?.get("cached_tokens")?.jsonPrimitive?.intOrNull ?: 0,
+            cacheWriteTokens = details?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull ?: 0,
         )
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
@@ -34,6 +35,9 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.service.BackgroundShellManager
+import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
+import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
+import me.rerere.rikkahub.data.subagents.buildSubAgentTools
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.rikkahub.data.craft.CraftApp
 import me.rerere.rikkahub.data.craft.CraftCatalog
@@ -68,7 +72,8 @@ internal fun enabledCraftAppIds(
         .distinct()
 }
 
-// 搜索和 B站结果的列表 UI、引用与 JSON 消费都依赖完整结构，不参与文本截断
+// 搜索和 B站结果的列表 UI、引用与 JSON 消费都依赖完整结构：
+// 执行结果与持久消息保持全量，只在组装模型请求时按 32 KiB 字节预算截断请求副本。
 private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = setOf(
     "search_web",
     "bilibili_video",
@@ -108,6 +113,9 @@ class ChatToolFactory(
     private val craftCatalog: CraftCatalog,
     private val agentWorkStore: AgentWorkStore,
     private val settingsStore: SettingsStore,
+    private val subAgentCoordinator: SubAgentCoordinator,
+    private val subAgentToolRegistry: SubAgentToolRegistry,
+    private val semanticSearchFactory: SemanticSearchToolFactory,
 ) {
     private val rtkSpillDir = File(context.filesDir, FileFolders.TOOL_OUTPUTS).apply { mkdirs() }
     private val compactionArchive = CompactionArchive(File(context.filesDir, "compaction"))
@@ -140,8 +148,48 @@ class ChatToolFactory(
                     assistantId = assistant.id.toString(),
                     workspaceRepository = workspaceRepository,
                     preferredWorkspaceId = assistant.workspaceId?.toString(),
+                    conversationId = conversationId.toString(),
+                    conversationImages = {
+                        conversationRepository.getConversationById(conversationId)
+                            ?.currentMessages
+                            ?.lastOrNull {
+                                it.role == MessageRole.USER &&
+                                    !it.isSynthetic &&
+                                    !it.isContextCheckpoint
+                            }
+                            ?.parts
+                            ?.filterIsInstance<UIMessagePart.Image>()
+                            ?.map { it.url }
+                            ?.filter { it.isNotBlank() }
+                            .orEmpty()
+                    },
+                    conversationReferencedImages = {
+                        conversationRepository.getConversationById(conversationId)
+                            ?.currentMessages
+                            ?.flatMap { it.parts }
+                            ?.filterIsInstance<UIMessagePart.Image>()
+                            ?.map { it.url }
+                            ?.filter { it.isNotBlank() }
+                            ?.toSet()
+                            .orEmpty()
+                    },
                 )
             )
+            if (LocalToolOption.AgentTeam in assistant.effectiveLocalTools) {
+                addAll(
+                    buildSubAgentTools(
+                        conversationId = conversationId.toString(),
+                        assistantId = assistant.id.toString(),
+                        coordinator = subAgentCoordinator,
+                        defaultWorkspaceCwd = workspaceCwd,
+                    )
+                )
+            }
+            if (LocalToolOption.SemanticSearch in assistant.effectiveLocalTools) {
+                if (semanticSearchFactory.isAvailable(settings, assistant)) {
+                    add(semanticSearchFactory.build(conversationId, assistant))
+                }
+            }
             val ownerId = assistant.id.toString()
             if (LocalToolOption.UiScriptManagement in assistant.effectiveLocalTools) {
                 addAll(buildUiScriptManagementTools(context, settingsStore, ownerId))
@@ -209,11 +257,19 @@ class ChatToolFactory(
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
         val spillDir = if (weaveEnabled && canReadToolOutputs) rtkSpillDir else null
         val withRtk = if (weaveEnabled) {
-            tools.map { tool -> withRtkCompression(tool, conversationId.toString(), spillDir) }
+            tools.map { tool ->
+                if (RtkToolAdapter.isEligibleTool(tool.name)) {
+                    withRtkCompression(tool, conversationId.toString(), spillDir)
+                } else {
+                    tool
+                }
+            }
         } else {
             tools
         }
-        return withRtk.map { tool -> withOutputTruncation(tool, canReadToolOutputs) }
+        val finalTools = withRtk.map { tool -> withOutputTruncation(tool, canReadToolOutputs) }
+        subAgentToolRegistry.register(conversationId.toString(), finalTools)
+        return finalTools
     }
 
     private fun withRtkCompression(tool: Tool, conversationId: String, spillDir: File?): Tool {
@@ -301,6 +357,24 @@ class ChatToolFactory(
             return emptyList()
         }
         return createWorkspaceTools(workspaceId, workspaceRepository, cwd, conversationId, backgroundShellManager)
+    }
+
+    /**
+     * 子代理可以用自己的 workspace_cwd 重建工作区工具，替换继承自主会话的默认目录。
+     * 仅当工作区已就绪且确实提供了不同目录时才重建；失败时保留原工具，不影响派遣。
+     */
+    suspend fun workspaceToolsForSubAgent(
+        assistantId: String,
+        conversationId: Uuid,
+        workspaceCwd: String?,
+    ): List<Tool> {
+        if (workspaceCwd.isNullOrBlank()) return emptyList()
+        val assistant = settingsStore.awaitLoaded().assistants
+            .firstOrNull { it.id.toString() == assistantId }
+            ?: return emptyList()
+        return runCatching {
+            createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd.trim(), conversationId)
+        }.getOrDefault(emptyList())
     }
 
     /**

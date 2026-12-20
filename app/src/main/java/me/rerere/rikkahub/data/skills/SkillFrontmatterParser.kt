@@ -41,6 +41,20 @@ object SkillFrontmatterParser {
     }
 
     /**
+     * 把单个顶层字段编码成 YAML 块（不含结尾换行），供保留其他字段原样文本的字段级编辑器使用。
+     */
+    internal fun encodeEntry(key: String, value: Any?, newline: String = "\n"): String {
+        val dumped = createDumper().dump(mapOf(key to value)).trimEnd('\r', '\n')
+        return if (newline == "\n") dumped else dumped.replace("\n", newline)
+    }
+
+    internal fun encodeEntries(entries: Map<String, Any?>, newline: String = "\n"): String {
+        if (entries.isEmpty()) return ""
+        val dumped = createDumper().dump(entries).trimEnd('\r', '\n')
+        return if (newline == "\n") dumped else dumped.replace("\n", newline)
+    }
+
+    /**
      * 详细检查 frontmatter 的结构与解析结果，保留每个顶层字段所在行号，供工具校验和字段级编辑使用。
      * 行号均为 1-based。
      */
@@ -159,8 +173,32 @@ class SkillFrontmatter internal constructor(
 
     fun toMap(): Map<String, Any?> = values
 
+    fun raw(key: String): Any? = values[key]
+
+    fun getMap(key: String): Map<String, Any?> =
+        (values[key] as? Map<*, *>).orEmpty().entries.mapNotNull { (k, v) ->
+            (k as? String)?.let { it to v }
+        }.toMap()
+
     fun getList(key: String): List<String> =
         (values[key] as? List<*>).orEmpty().mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+
+    fun getStringList(key: String): List<String> = when (val value = values[key]) {
+        is List<*> -> value.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+        is String -> value.split(',').map { it.trim() }.filter(String::isNotEmpty)
+        else -> emptyList()
+    }
+
+    fun metadataMap(): Map<String, Any?> = getMap("metadata")
+
+    fun metadataVersion(): String? {
+        val version = metadataMap()["version"] ?: return null
+        return when (version) {
+            is String -> version.trim().takeIf(String::isNotEmpty)
+            is Number, is Boolean -> version.toString()
+            else -> null
+        }
+    }
 
     companion object {
         internal val Empty = SkillFrontmatter(emptyMap())

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.note
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -107,6 +109,7 @@ import org.koin.compose.koinInject
 @Composable
 fun NoteListPage() {
     val repository: NoteRepository = koinInject()
+    val noteColors = rememberAntheiaNoteColors()
     val navController = LocalNavController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -348,8 +351,11 @@ fun NoteListPage() {
                 },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = noteColors.surface,
+                    scrolledContainerColor = noteColors.surfaceAlt,
+                    titleContentColor = noteColors.text,
+                    navigationIconContentColor = noteColors.textMuted,
+                    actionIconContentColor = noteColors.textMuted,
                 ),
             )
         },
@@ -357,8 +363,8 @@ fun NoteListPage() {
             if (!trashMode) {
                 ExtendedFloatingActionButton(
                     onClick = { showTemplateSheet = true },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = noteColors.accent,
+                    contentColor = noteColors.bg,
                     icon = { Icon(HugeIcons.Add01, contentDescription = null) },
                     text = { Text(stringResource(R.string.note_new)) },
                 )
@@ -366,37 +372,46 @@ fun NoteListPage() {
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = noteColors.bg,
     ) { innerPadding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (transferBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            val colors = MaterialTheme.colorScheme
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.widthIn(max = 768.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 singleLine = true,
-                shape = CircleShape,
+                shape = RoundedCornerShape(7.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = colors.surfaceContainer,
-                    focusedContainerColor = colors.surfaceContainerLow,
-                    unfocusedBorderColor = Color.Transparent,
+                    unfocusedContainerColor = noteColors.surface,
+                    focusedContainerColor = noteColors.surface,
+                    unfocusedBorderColor = noteColors.border,
+                    focusedBorderColor = noteColors.borderStrong,
+                    cursorColor = noteColors.accent,
+                    focusedTextColor = noteColors.text,
+                    unfocusedTextColor = noteColors.text,
                 ),
-                placeholder = { Text(stringResource(R.string.note_search_hint)) },
-                leadingIcon = { Icon(HugeIcons.Search01, null) },
+                placeholder = {
+                    Text(stringResource(R.string.note_search_hint), color = noteColors.textFaint)
+                },
+                leadingIcon = { Icon(HugeIcons.Search01, null, tint = noteColors.textFaint) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
                         IconButton(onClick = { query = "" }) {
-                            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.note_clear))
+                            Icon(
+                                HugeIcons.Cancel01,
+                                contentDescription = stringResource(R.string.note_clear),
+                                tint = noteColors.textMuted,
+                            )
                         }
                     }
                 } else null,
             )
             LazyColumn(
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                modifier = Modifier.widthIn(max = 768.dp).fillMaxSize(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 100.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -424,19 +439,20 @@ fun NoteListPage() {
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(HugeIcons.FolderOpen, stringResource(R.string.note_folder_choose),
-                                        Modifier.size(20.dp), tint = colors.primary)
+                                        Modifier.size(20.dp), tint = noteColors.accent)
                                     Text(label, Modifier.weight(1f, fill = false), maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                                    Icon(HugeIcons.ArrowDown01, null, Modifier.size(16.dp))
+                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium,
+                                        color = noteColors.text)
+                                    Icon(HugeIcons.ArrowDown01, null, Modifier.size(16.dp), tint = noteColors.textMuted)
                                 }
                             }
                         }
                         Text(notes.size.toString(), style = MaterialTheme.typography.labelLarge,
-                            color = colors.onSurfaceVariant)
+                            color = noteColors.textFaint)
                         if (trashMode && notes.isNotEmpty()) {
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = { confirmEmptyTrash = true }) {
-                                Text(stringResource(R.string.note_empty_trash), color = colors.error)
+                                Text(stringResource(R.string.note_empty_trash), color = noteColors.danger)
                             }
                         }
                     }
@@ -449,6 +465,18 @@ fun NoteListPage() {
                                     label = { Text("#$tag", maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.widthIn(max = 200.dp)) },
                                     shape = CircleShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = noteColors.surfaceAlt,
+                                        selectedLabelColor = noteColors.text,
+                                        containerColor = Color.Transparent,
+                                        labelColor = noteColors.textMuted,
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selectedTag == tag,
+                                        borderColor = noteColors.border,
+                                        selectedBorderColor = noteColors.borderStrong,
+                                    ),
                                 )
                             }
                         }
@@ -469,7 +497,7 @@ fun NoteListPage() {
                                 },
                                 contentDescription = null,
                                 modifier = Modifier.size(40.dp),
-                                tint = colors.primary,
+                                tint = noteColors.accentMuted,
                             )
                             Text(
                                 stringResource(when {
@@ -478,7 +506,7 @@ fun NoteListPage() {
                                     else -> R.string.note_empty_list
                                 }),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.onSurfaceVariant,
+                                color = noteColors.textMuted,
                             )
                         }
                     }
@@ -1042,16 +1070,20 @@ private fun NoteCard(
     onDeleteForever: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val noteColors = rememberAntheiaNoteColors()
     val pinned = note.isPinned && !trashMode
     val content: @Composable () -> Unit = {
         Surface(
             modifier = Modifier.fillMaxWidth()
-                .clip(MaterialTheme.shapes.large)
+                .clip(RoundedCornerShape(12.dp))
                 .then(if (trashMode) Modifier else Modifier.clickable(onClick = onOpen)),
-            shape = MaterialTheme.shapes.large,
-            color = if (pinned) colors.primaryContainer else colors.surfaceContainerLow,
-            contentColor = if (pinned) colors.onPrimaryContainer else colors.onSurface,
+            shape = RoundedCornerShape(12.dp),
+            color = if (pinned) noteColors.surfaceAlt else noteColors.surface,
+            contentColor = noteColors.text,
+            border = BorderStroke(
+                1.dp,
+                if (pinned) noteColors.borderStrong else noteColors.border,
+            ),
         ) {
             Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1061,7 +1093,9 @@ private fun NoteCard(
                     }
                     Text(
                         text = note.title.ifBlank { stringResource(R.string.note_untitled) },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = noteColors.heading,
+                        ),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1106,7 +1140,7 @@ private fun NoteCard(
                         }
                     )
                 }
-                val muted = if (pinned) colors.onPrimaryContainer.copy(alpha = 0.82f) else colors.onSurfaceVariant
+                val muted = noteColors.textMuted
                 if (note.excerpt.isNotBlank()) {
                     Text(
                         text = note.excerpt.trim(),
@@ -1133,7 +1167,7 @@ private fun NoteCard(
                     Text(
                         text = tags.joinToString("   ") { "#$it" },
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (pinned) colors.onPrimaryContainer else colors.tertiary,
+                        color = noteColors.info,
                         modifier = Modifier.padding(top = 6.dp, end = 12.dp),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1149,7 +1183,7 @@ private fun NoteCard(
         SwipeToDelete(
             onDelete = onTrash,
             modifier = modifier,
-            shape = MaterialTheme.shapes.large,
+            shape = RoundedCornerShape(12.dp),
         ) {
             content()
         }

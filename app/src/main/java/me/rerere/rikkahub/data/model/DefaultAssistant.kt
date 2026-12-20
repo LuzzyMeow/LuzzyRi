@@ -42,6 +42,9 @@ object DefaultAssistant {
     var builtinSkillNames: Set<String> = emptySet()
 
     @Volatile
+    var defaultEnabledBuiltinSkillNames: Set<String> = emptySet()
+
+    @Volatile
     var assetsReady: Boolean = false
 
 
@@ -66,7 +69,7 @@ object DefaultAssistant {
         timeReminderIntervalMinutes = 1,
         enableWebSearch = true,
         toolCallStrategy = ToolChoiceMode.AUTO,
-        localTools = ALL_LOCAL_TOOL_OPTIONS + CRAFT_TOOL_OPTIONS +
+        localTools = (ALL_LOCAL_TOOL_OPTIONS - LocalToolOption.Location) + CRAFT_TOOL_OPTIONS +
             LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase + FIXED_SYSTEM_TOOLS,
         modeInjectionIds = emptySet(),
         lorebookIds = emptySet(),
@@ -75,6 +78,8 @@ object DefaultAssistant {
         workspaceId = Uuid.parse(workspaceId),
         background = backgroundUrl.takeIf { it.isNotBlank() },
         backgroundOpacity = BACKGROUND_OPACITY,
+        enabledSkills = defaultEnabledBuiltinSkillNames,
+        builtInSkillsSeen = builtinSkillNames,
         allowConversationSystemPrompt = true,
         isBuiltIn = true,
     )
@@ -89,9 +94,15 @@ object DefaultAssistant {
             !assistant.defaultEmbeddingPicked -> embeddingModelId
             else -> null
         }
-        val newSkills = builtinSkillNames - assistant.builtInSkillsSeen
+        val newSkills = defaultEnabledBuiltinSkillNames - assistant.builtInSkillsSeen
         val fixedTools = if (assistant.id == id) {
-            listOf(LocalToolOption.BilibiliVideo, LocalToolOption.KnowledgeBase, LocalToolOption.TimeInfo) + FIXED_SYSTEM_TOOLS
+            listOf(
+                LocalToolOption.BilibiliVideo,
+                LocalToolOption.KnowledgeBase,
+                LocalToolOption.TimeInfo,
+                LocalToolOption.AgentTeam,
+                LocalToolOption.SemanticSearch,
+            ) + FIXED_SYSTEM_TOOLS
         } else {
             emptyList()
         }

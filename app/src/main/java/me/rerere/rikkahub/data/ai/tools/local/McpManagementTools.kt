@@ -292,6 +292,10 @@ internal class ManagerMcpToolBackend(
                     id = Uuid.random(),
                     commonOptions = server.commonOptions.copy(name = newName),
                 )
+                is McpServerConfig.StdioTransportServer -> server.copy(
+                    id = Uuid.random(),
+                    commonOptions = server.commonOptions.copy(name = newName),
+                )
             }
             val validation = validateMcpConfig(newConfig)
             if (validation.isNotEmpty()) throwValidation(validation)
@@ -380,16 +384,16 @@ internal fun mcpTools(
     jsonTool(
         name = "mcp_create",
         description = "创建并绑定 MCP 服务器。支持名称、URL、传输协议、启用状态、请求头、OAuth、" +
-            "连接/读取/写入/调用超时、重连次数与退避、是否跟随重定向。保存前校验；dry_run=true 只预览。",
+            "连接/读取/写入/调用超时、重连次数与退避、是否跟随重定向。HTTP/SSE 配置会直接写入；" +
+            "stdio 配置只允许 dry_run=true 校验预览，实际写入必须由用户在 设置 → MCP 手动完成，避免模型启动任意本地进程。" +
+            "保存前校验；dry_run=true 只预览。",
         properties = mcpConfigFields + mapOf(
             "dry_run" to boolField("仅校验并预览，默认 false"),
         ),
-        required = listOf("name", "url"),
+        required = listOf("name"),
     ) { args ->
         val targetName = args.nonBlankStringField("name")
             ?: toolFailure("invalid_argument", "name 必填", "field" to "name")
-        val targetUrl = args.nonBlankStringField("url")
-            ?: toolFailure("invalid_argument", "url 必填", "field" to "url")
         val config = parseNewMcpServer(args)
         val validation = validateMcpConfig(config)
         val dryRun = args.boolFieldValue("dry_run") ?: false
@@ -403,9 +407,14 @@ internal fun mcpTools(
                 "would_create" to validation.isEmpty(),
                 "validation" to validation.toJson(),
                 "preview" to sanitizeMcpConfigCore(config),
-                "preview_summary" to obj("name" to targetName, "url" to sanitizeMcpUrl(targetUrl)),
+                "preview_summary" to obj(
+                    "name" to targetName,
+                    "transport" to config.transportName(),
+                    "url" to sanitizeMcpUrl(config.serverUrl),
+                ),
             )
         }
+        rejectModelStdioWrite("mcp_create", config)
         if (validation.isNotEmpty()) throwValidation(validation)
         val saved = backend.createAndBind(config)
         obj(
@@ -472,6 +481,7 @@ internal fun mcpTools(
                 "current_revision" to current.configFingerprint(),
             )
         }
+        rejectModelStdioWrite("mcp_update", current, preview)
         if (validation.isNotEmpty()) throwValidation(validation)
         val mutation = backend.updateBound(id) { latest ->
             requireExpectedRevision(latest, expectedRevision)
@@ -532,6 +542,7 @@ internal fun mcpTools(
                 "oauth_tokens_cleared" to (source.commonOptions.oauth != null),
             )
         }
+        rejectModelStdioWrite("mcp_copy", copy)
         if (validation.isNotEmpty()) throwValidation(validation)
         val saved = backend.createAndBind(copy)
         obj(
@@ -560,11 +571,13 @@ internal fun mcpTools(
         ),
     ) { args ->
         val id = args.uuidFieldValue("server_id") ?: args.uuidFieldValue("id")
+        var existingConfig: McpServerConfig? = null
         val config = if (id != null) {
             if (args.containsKey("config")) {
                 toolFailure("invalid_argument", "提供 id 时不能同时传 config；请使用 overrides 或顶层字段")
             }
             val current = backend.readBound(id)
+            existingConfig = current
             val overridesElement = args["overrides"]
             if (overridesElement != null && overridesElement !is JsonNull && overridesElement !is JsonObject) {
                 toolFailure("invalid_argument", "overrides 必须是对象", "field" to "overrides")
@@ -606,6 +619,9 @@ internal fun mcpTools(
                 "connection_status" to "not_tested",
                 "tested_scope" to if (id != null) "saved_with_overrides" else "draft",
             )
+        }
+        if (config is McpServerConfig.StdioTransportServer) {
+            rejectModelStdioWrite("mcp_test_connection", config)
         }
         val result = try {
             backend.testConnection(config)
@@ -1297,6 +1313,11 @@ private suspend fun importMcp(
             "existing_id" to existing?.id?.toString(),
         )
     }
+    if (candidate is McpServerConfig.StdioTransportServer ||
+        existing is McpServerConfig.StdioTransportServer
+    ) {
+        rejectModelStdioWrite("mcp_import", existing ?: candidate, candidate)
+    }
     if (validation.isNotEmpty()) throwValidation(validation)
     val actualWarnings: List<String>
     val actualDiff: McpConfigDiff?
@@ -1421,6 +1442,9 @@ private suspend fun restoreMcpArchive(
                 }
             },
         )
+    }
+    if (candidate is McpServerConfig.StdioTransportServer) {
+        rejectModelStdioWrite("mcp_restore", candidate)
     }
     if (validation.isNotEmpty()) throwValidation(validation)
     val restored = backend.restoreArchive(archive, newName, bind)
@@ -1549,6 +1573,21 @@ private fun JsonObject.requireMcpId(): Uuid =
             "field" to "server_id",
         )
 
+private fun rejectModelStdioWrite(
+    operation: String,
+    vararg configs: McpServerConfig,
+) {
+    if (configs.none { it is McpServerConfig.StdioTransportServer }) return
+    toolFailure(
+        "manual_configuration_required",
+        "出于安全考虑，模型不能通过 $operation 创建、修改、复制、导入、恢复或试连 stdio MCP 服务器。" +
+            "stdio 会启动本机进程，只能由用户在 设置 → MCP 中手动配置 command/args/env/cwd；" +
+            "模型可用 dry_run=true 预览配置；已保存的 stdio 服务器请用户在设置页测试连接。",
+        "operation" to operation,
+        "required_action" to "user_manual_setup",
+    )
+}
+
 private val serverIdProps: Map<String, JsonObject> = mapOf(
     "server_id" to strField("MCP 服务器 UUID（也兼容旧参数 id）"),
     "id" to strField("旧参数别名，等同于 server_id"),
@@ -1556,8 +1595,12 @@ private val serverIdProps: Map<String, JsonObject> = mapOf(
 
 private val mcpConfigFields: Map<String, JsonObject> = mapOf(
     "name" to strField("服务器名称（ASCII 字母数字）"),
-    "url" to strField("MCP 服务器地址（http/https）"),
-    "transport" to strField("传输协议", enumValues = listOf("streamable_http", "sse")),
+    "url" to strField("MCP 服务器地址（http/https）；transport 为 streamable_http/sse 时必填"),
+    "transport" to strField("传输协议", enumValues = listOf("streamable_http", "sse", "stdio")),
+    "command" to strField("stdio 可执行命令；模型仅可 dry_run 预览，实际保存需用户在设置页配置"),
+    "args" to arrayField("stdio 命令参数数组", strField("参数")),
+    "env" to anyField("stdio 环境变量对象 {Name: Value} 或 [{name,value}]；敏感值脱敏"),
+    "cwd" to strField("stdio 工作目录"),
     "enabled" to boolField("是否启用"),
     "headers" to anyField("请求头对象 {Name: Value} 或 [{name,value}]；脱敏值 •••••••• 可保留旧敏感值"),
     "remove_headers" to arrayField("按名称移除的请求头"),
