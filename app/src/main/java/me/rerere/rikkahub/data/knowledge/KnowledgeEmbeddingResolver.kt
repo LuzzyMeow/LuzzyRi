@@ -8,8 +8,12 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.common.android.Logging
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
+import me.rerere.rikkahub.data.model.Lorebook
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import org.koin.core.component.KoinComponent
@@ -110,6 +114,22 @@ data class EmbeddingModelResolution(
 interface KnowledgeEmbeddingGateway {
     /** 已绑定的库必须命中绑定。未绑定的库才进行自动预选。 */
     suspend fun resolveForBase(base: KnowledgeBaseEntity): ResolvedEmbeddingModel?
+
+    /** 世界书合并后的解析入口；生产实现按显式世界书模型或记忆模式解析，不回退 Gemini 首选。 */
+    suspend fun resolveForWorldbook(
+        book: Lorebook,
+        assistant: Assistant? = null,
+    ): EmbeddingModelResolution = resolveForBaseDetailed(
+        KnowledgeBaseEntity(
+            id = book.id.toString(),
+            name = book.name,
+            embeddingModelId = book.knowledgeEmbeddingModelId?.toString(),
+            topK = book.knowledgeTopK,
+            threshold = book.knowledgeThreshold,
+            createdAt = 0L,
+            updatedAt = 0L,
+        )
+    )
 
     /**
      * Detailed resolution with fallback diagnostics.
@@ -233,32 +253,10 @@ class KnowledgeEmbeddingResolver(
 
     private fun findEmbeddingModel(
         providers: List<ProviderSetting>, modelId: String, providerId: String?,
-    ): ResolvedEmbeddingModel? = providers.asSequence()
-        .filter { supportsKnowledgeEmbeddings(it) && (providerId == null || it.id.toString() == providerId) }
-        .flatMap { provider -> provider.models.asSequence().map { ResolvedEmbeddingModel(provider, it) } }
-        .filter { it.modelId == modelId && supportsKnowledgeModel(it.providerSetting, it.model) }
-        .singleOrNull()
+    ): ResolvedEmbeddingModel? = findUsableEmbeddingModel(providers, modelId, providerId)
 
     private fun availableEmbeddingModels(providers: List<ProviderSetting>): List<AvailableEmbeddingModel> =
-        providers.asSequence()
-            .filter(::supportsKnowledgeEmbeddings)
-            .flatMap { provider ->
-                provider.models.asSequence()
-                    .filter { supportsKnowledgeModel(provider, it) }
-                    .map { model ->
-                        AvailableEmbeddingModel(
-                            modelId = model.id.toString(),
-                            providerId = provider.id.toString(),
-                            providerName = provider.name,
-                            modelName = model.displayName.ifBlank { model.modelId },
-                            modelKey = model.modelId,
-                            supportsMedia = provider is ProviderSetting.Google &&
-                                model.modelId.removePrefix("models/") == "gemini-embedding-2",
-                        )
-                    }
-            }
-            .distinctBy { it.modelId }
-            .toList()
+        listUsableEmbeddingModels(providers)
 
     /**
      * 自动预选只用文本嵌入。向 Gemini 发送原始文件需要用户显式选择对应模型。
@@ -320,4 +318,153 @@ class KnowledgeEmbeddingResolver(
             ),
         ).embeddings
     }
+
+    /**
+     * 世界书合并后的嵌入解析：
+     * - 世界书显式选择模型时使用该模型；
+     * - 否则跟随记忆设置内启用的嵌入模型（RP 读 `rpMemory.embeddingModelId`，NORMAL 可回退角色模型）；
+     * - 不回退 Gemini 首选，也不在未绑定/无效时静默选择其它模型。
+     */
+    override suspend fun resolveForWorldbook(
+        book: Lorebook,
+        assistant: Assistant?,
+    ): EmbeddingModelResolution {
+        val settings = settingsStore.awaitLoaded()
+        return resolveWorldbookEmbeddingSelection(
+            book = book,
+            assistant = assistant,
+            settings = settings,
+            providers = settings.providers,
+        )
+    }
+}
+
+internal fun findUsableEmbeddingModel(
+    providers: List<ProviderSetting>,
+    modelId: String,
+    providerId: String? = null,
+): ResolvedEmbeddingModel? = providers.asSequence()
+    .filter { supportsKnowledgeEmbeddings(it) && (providerId == null || it.id.toString() == providerId) }
+    .flatMap { provider -> provider.models.asSequence().map { ResolvedEmbeddingModel(provider, it) } }
+    .filter { it.modelId == modelId && supportsKnowledgeModel(it.providerSetting, it.model) }
+    .singleOrNull()
+
+internal fun listUsableEmbeddingModels(
+    providers: List<ProviderSetting>,
+): List<AvailableEmbeddingModel> = providers.asSequence()
+    .filter(::supportsKnowledgeEmbeddings)
+    .flatMap { provider ->
+        provider.models.asSequence()
+            .filter { supportsKnowledgeModel(provider, it) }
+            .map { model ->
+                AvailableEmbeddingModel(
+                    modelId = model.id.toString(),
+                    providerId = provider.id.toString(),
+                    providerName = provider.name,
+                    modelName = model.displayName.ifBlank { model.modelId },
+                    modelKey = model.modelId,
+                    supportsMedia = provider is ProviderSetting.Google &&
+                        model.modelId.removePrefix("models/") == "gemini-embedding-2",
+                )
+            }
+    }
+    .distinctBy { it.modelId }
+    .toList()
+
+/**
+ * 世界书嵌入模型选择：
+ * 1. 世界书显式模型有效时优先；
+ * 2. 显式模型已失效时回退到记忆设置的模型（自动提示重建索引）；
+ * 3. 未显式选择时跟随记忆设置；
+ * 4. 记忆设置没有可用模型时明确报错，不静默猜测其他模型。
+ */
+internal fun resolveWorldbookEmbeddingSelection(
+    book: Lorebook,
+    assistant: Assistant?,
+    settings: Settings,
+    providers: List<ProviderSetting> = settings.providers,
+): EmbeddingModelResolution {
+    val available = listUsableEmbeddingModels(providers)
+    fun invalid(message: String, configuredId: String? = null) =
+        EmbeddingModelResolution(
+            resolved = null,
+            configuredModelId = configuredId ?: book.knowledgeEmbeddingModelId?.toString(),
+            configuredModelValid = false,
+            usedFallback = false,
+            message = message,
+            available = available,
+        )
+
+    val memoryModelId = resolveWorldbookMemoryEmbeddingModelId(settings, assistant)
+    val memoryModel = memoryModelId?.let { id ->
+        findUsableEmbeddingModel(providers, id.toString())
+    }
+    val explicit = book.knowledgeEmbeddingModelId
+    if (explicit != null) {
+        val found = findUsableEmbeddingModel(providers, explicit.toString())
+        if (found != null) {
+            return EmbeddingModelResolution(
+                resolved = found,
+                configuredModelId = found.modelId,
+                configuredModelValid = true,
+                usedFallback = false,
+                message = null,
+                available = available,
+            )
+        }
+        if (memoryModel != null) {
+            return EmbeddingModelResolution(
+                resolved = memoryModel,
+                configuredModelId = explicit.toString(),
+                configuredModelValid = false,
+                usedFallback = true,
+                message = "世界书选择的嵌入模型 $explicit 已失效，已回退到记忆设置的嵌入模型 " +
+                    "${memoryModel.modelId}（${memoryModel.providerSetting.name} / " +
+                    "${memoryModel.model.displayName.ifBlank { memoryModel.model.modelId }}），请重建索引。",
+                available = available,
+            )
+        }
+        return invalid(
+            "世界书选择的嵌入模型 $explicit 已失效且记忆设置没有可用的嵌入模型；" +
+                "请在记忆设置中绑定嵌入模型，或重新为本世界书选择模型。",
+            configuredId = explicit.toString(),
+        )
+    }
+
+    if (memoryModelId == null) {
+        return invalid(
+            "世界书未选择嵌入模型，且记忆设置没有绑定可用的嵌入模型；请在记忆设置中选择嵌入模型，或为本世界书显式选择模型。",
+            configuredId = null,
+        )
+    }
+    val found = memoryModel
+        ?: return invalid("记忆设置绑定的嵌入模型 $memoryModelId 已失效或不是可用的 EMBEDDING 模型")
+    return EmbeddingModelResolution(
+        resolved = found,
+        configuredModelId = found.modelId,
+        configuredModelValid = true,
+        usedFallback = false,
+        message = null,
+        available = available,
+    )
+}
+
+/**
+ * 世界书默认嵌入模型来源：世界书显式模型之外，必须来自启用的记忆设置。
+ * - 优先使用启用状态下已绑定的 `settings.rpMemory.embeddingModelId`，让同一本世界书在
+ *   不同角色（含群聊）之间共享稳定的向量空间；
+ * - 全局记忆没有启用/未绑定时，NORMAL 角色可回退到 `assistant.memoryEmbeddingModelId`；
+ * - RP 角色或无角色上下文在全局记忆不可用时返回 null，不静默改用其它模型。
+ */
+internal fun resolveWorldbookMemoryEmbeddingModelId(
+    settings: me.rerere.rikkahub.data.datastore.Settings,
+    assistant: Assistant?,
+): kotlin.uuid.Uuid? {
+    if (settings.rpMemory.enabled && settings.rpMemory.embeddingModelId != null) {
+        return settings.rpMemory.embeddingModelId
+    }
+    if (assistant != null && assistant.memoryMode == AssistantMemoryMode.NORMAL) {
+        return assistant.memoryEmbeddingModelId
+    }
+    return null
 }

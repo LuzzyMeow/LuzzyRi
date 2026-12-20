@@ -12,6 +12,7 @@ import me.rerere.rikkahub.data.ai.tools.AgentWorkStore
 import me.rerere.rikkahub.data.ai.tools.SemanticSearchToolFactory
 import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
 import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
+import me.rerere.rikkahub.data.groups.GroupChatExecutor
 import me.rerere.rikkahub.data.ai.rtk.RtkStatsStore
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
@@ -201,6 +202,7 @@ val appModule = module {
             workspaceRepository = get(),
             compactionStats = get(),
             settingsStore = get(),
+            subAgentCoordinator = get(),
         )
     }
 
@@ -231,6 +233,7 @@ val appModule = module {
             backgroundShellManager = get(),
             compactionStats = get(),
             subAgentCoordinator = get(),
+            groupChatExecutor = get<GroupChatExecutor>(),
         )
     }
 

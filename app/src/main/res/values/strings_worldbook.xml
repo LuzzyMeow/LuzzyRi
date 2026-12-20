@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <!-- 世界书与知识库合并（2.4.1） -->
+  <string name="assistant_page_local_tools_worldbook_title">Worldbook</string>
+  <string name="assistant_page_local_tools_worldbook_desc">Search and recall bound worldbook entries and imported file knowledge, add or edit notes, manage items, test recall, and rebuild indexes</string>
+  <string name="assistant_page_local_tools_worldbook_locked">Worldbook is enabled for Luxi by default, so it can search and organize bound worldbook knowledge right away</string>
+
+  <string name="worldbook_knowledge_section_title">Knowledge content</string>
+  <string name="worldbook_knowledge_section_desc">Turn this worldbook into a knowledge collection: import files, write notes, and recall them with embeddings. Bind the worldbook to characters above to control who can access it.</string>
+  <string name="worldbook_knowledge_add">Add knowledge</string>
+  <string name="worldbook_knowledge_empty">No knowledge items yet. Import files, write a note, or add a link.</string>
+  <string name="worldbook_knowledge_embedding_model">Embedding model</string>
+  <string name="worldbook_knowledge_embedding_follow">Follow memory settings</string>
+  <string name="worldbook_knowledge_embedding_follow_effective">Following memory settings: %1$s</string>
+  <string name="worldbook_knowledge_embedding_unbound">No embedding model selected. Knowledge recall is disabled until you bind one in memory settings or choose one here.</string>
+  <string name="worldbook_knowledge_embedding_invalid">Invalid embedding model: %1$s</string>
+  <string name="worldbook_knowledge_recall_enabled">Auto recall in chat</string>
+  <string name="worldbook_knowledge_recall_enabled_desc">Inject relevant passages from this worldbook into the final reply request each turn.</string>
+  <string name="worldbook_knowledge_top_k">Top K</string>
+  <string name="worldbook_knowledge_threshold">Score threshold</string>
+  <string name="worldbook_knowledge_max_chars">Max characters</string>
+  <string name="worldbook_knowledge_rebuild">Rebuild index</string>
+  <string name="worldbook_knowledge_rebuild_started">Knowledge index rebuild queued</string>
+  <string name="worldbook_knowledge_recall_test">Recall test</string>
+  <string name="worldbook_knowledge_item_delete">Delete</string>
+  <string name="worldbook_knowledge_item_retry">Retry</string>
+  <string name="worldbook_knowledge_status_idle">Idle</string>
+  <string name="worldbook_knowledge_status_indexing">Indexing</string>
+  <string name="worldbook_knowledge_status_failed">Index failed</string>
+  <string name="worldbook_knowledge_status_summary">%1$s · %2$d items · %3$d chunks · generation %4$d</string>
+  <string name="worldbook_knowledge_no_embedding_hint">Choose an embedding model in memory settings, or explicitly pick one for this worldbook.</string>
+  <string name="worldbook_knowledge_model_changed_rebuild">Embedding model changed; rebuilding the index is required to switch vector spaces.</string>
+  <string name="worldbook_knowledge_save_first">Save this worldbook first to add knowledge content (files, notes, links and folders).</string>
+
+  <string name="worldbook_bound_characters">Bound characters</string>
+  <string name="worldbook_bound_characters_desc">Check the characters that can use this worldbook\'s entries and knowledge content. Built-in Luxi can also be bound; group chats are excluded.</string>
+  <string name="worldbook_bound_characters_empty">No characters available to bind yet.</string>
+</resources>

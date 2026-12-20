@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subagent_setting_desc">Configure subagent recursion depth, concurrency limits and authorized models</string>
+</resources>

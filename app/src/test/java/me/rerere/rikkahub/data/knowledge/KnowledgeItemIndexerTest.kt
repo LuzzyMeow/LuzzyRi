@@ -543,10 +543,12 @@ private class FakeIndexerBindingDao : KnowledgeBaseAssistantDao {
     override suspend fun listBasesByAssistant(assistantId: String) = emptyList<KnowledgeBaseEntity>()
     override suspend fun listAssistantIdsByBase(baseId: String) = emptyList<String>()
     override fun listAllFlow(): Flow<List<KnowledgeBaseAssistantEntity>> = MutableStateFlow(emptyList())
+    override suspend fun listAll() = emptyList<KnowledgeBaseAssistantEntity>()
     override suspend fun upsertAll(bindings: List<KnowledgeBaseAssistantEntity>) = Unit
     override suspend fun delete(baseId: String, assistantId: String) = Unit
     override suspend fun deleteByBase(baseId: String) = Unit
     override suspend fun deleteNotInAssistants(assistantIds: List<String>) = Unit
+    override suspend fun clearAll() = Unit
 }
 
 private class FakeIndexerBaseDao : KnowledgeBaseDao {

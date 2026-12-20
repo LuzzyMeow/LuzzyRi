@@ -42,7 +42,6 @@ import kotlin.uuid.Uuid
 internal val assistantAllToolOptions: List<LocalToolOption> =
     ALL_LOCAL_TOOL_OPTIONS + CRAFT_TOOL_OPTIONS + FIXED_SYSTEM_TOOLS + listOf(
         LocalToolOption.BilibiliVideo,
-        LocalToolOption.KnowledgeBase,
         LocalToolOption.RpEnhanced,
     )
 
@@ -53,7 +52,7 @@ internal fun LocalToolOption.assistantToolKey(): String =
 internal val assistantFixedBuiltInFields: Set<String> = setOf(
     "name", "avatar", "enable_memory", "memory_mode", "auto_consolidate_memory",
     "enable_recent_chats_reference", "enable_web_search", "tool_call_strategy",
-    "presets", "lorebooks", "workspace_id", "background", "background_opacity",
+    "presets", "workspace_id", "background", "background_opacity",
     "use_avatar_as_background", "use_gradient_background", "enable_time_reminder",
     "time_reminder_interval_minutes",
 )
@@ -640,7 +639,7 @@ internal fun assistantFieldSchemaJson(): List<JsonObject> = listOf(
     assistantField("skills", "array<string>", false, "installed skill names; replaces array", "all", "Bound skills."),
     assistantField("mcp_servers", "array<uuid>", false, "existing MCP IDs; replaces array", "all", "Bound MCP servers."),
     assistantField("presets", "array<uuid>", false, "visible preset IDs; replaces array", "custom_only_for_builtin", "Bound presets."),
-    assistantField("lorebooks", "array<uuid>", false, "existing worldbook IDs; replaces array", "custom_only_for_builtin", "Bound worldbooks."),
+    assistantField("lorebooks", "array<uuid>", false, "existing worldbook IDs; replaces array", "all", "Bound worldbooks."),
     assistantField("ui_scripts", "array<uuid>", false, "existing UI script IDs", "all", "Bound UI scripts."),
     assistantField("quick_messages", "array<uuid>", false, "existing quick message IDs", "all", "Enabled quick messages."),
     assistantField("workspace_id", "uuid|null", true, "existing workspace ID; null unbinds", "custom_only_for_builtin", "Bound workspace."),

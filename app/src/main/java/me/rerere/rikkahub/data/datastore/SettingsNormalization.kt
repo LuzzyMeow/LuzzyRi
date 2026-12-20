@@ -4,6 +4,7 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.groups.migrateLegacyGroupStorage
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DefaultAssistant
@@ -104,6 +105,15 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         .firstOrNull { it.type == ModelType.EMBEDDING }
         ?.id
     val normalizedAssistants = assistantsWithRoleDefaults.map { assistant ->
+        // 旧 knowledge_base 工具并入世界书知识工具；保留旧值仅用于读盘兼容
+        assistant.copy(
+            localTools = assistant.localTools.map {
+                if (it == LocalToolOption.KnowledgeBase) LocalToolOption.Worldbook else it
+            }.distinct(),
+        )
+    }.map { assistant ->
+        assistant.migrateLegacyGroupStorage()
+    }.map { assistant ->
         when {
             // 内置助手的工作区是固定的：资源还没就绪时也要绑上默认工作区，
             // 否则「+」面板会显示未绑定
@@ -274,6 +284,7 @@ private fun Settings.withValuesInRange(): Settings {
         defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
         autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
         rpMemory = rpMemory.copy(embeddingModelId = embeddingModelId).normalized(),
+        subAgentSettings = subAgentSettings.normalized(),
     )
 }
 

@@ -79,6 +79,7 @@ import me.rerere.rikkahub.data.files.releasePendingNewConversation
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
@@ -108,6 +109,9 @@ import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.RpMemoryRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
+import me.rerere.rikkahub.data.groups.GroupChatExecutor
+import me.rerere.rikkahub.data.groups.GroupRunStatus
+import me.rerere.rikkahub.data.groups.groupMemberIds
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import java.net.ConnectException
@@ -168,7 +172,72 @@ class ChatService(
     private val backgroundShellManager: BackgroundShellManager,
     private val compactionStats: CompactionStatsStore,
     private val subAgentCoordinator: SubAgentCoordinator,
+    private val groupChatExecutor: GroupChatExecutor,
 ) {
+    init {
+        groupChatExecutor.messageAppender = append@{ conversationId, message ->
+            // 会话被删除后，迟到的群聊回复绝不能创建会话；先检查数据库和服务端会话状态。
+            val exists = conversationRepo.getConversationById(conversationId) != null ||
+                sessionManager.get(conversationId)?.takeIf { it.existsInDatabase } != null
+            if (!exists || groupChatExecutor.hasActiveRun(conversationId).not()) {
+                Log.w(TAG, "group message dropped for missing or inactive conversation $conversationId")
+                return@append
+            }
+            withLoadedSession(conversationId, createIfMissing = false) { session ->
+                session.appendMessageNode(
+                    MessageNode(messages = listOf(message), selectIndex = 0)
+                )
+            }
+        }
+        groupChatExecutor.onRunFinished = finish@{ conversationId ->
+            val session = sessionManager.get(conversationId)
+            val persisted = conversationRepo.getConversationById(conversationId)
+            val live = session?.takeIf { it.isInitialized && it.existsInDatabase }?.state?.value
+            val conversation = persisted ?: live
+            if (conversation == null) {
+                Log.w(TAG, "skip group finish hooks for deleted conversation $conversationId")
+                return@finish
+            }
+            if (conversation != null) {
+                val settings = settingsStore.awaitLoaded()
+                val assistant = settings.getStoredAssistantOf(conversation)
+                if (assistant.memoryMode == AssistantMemoryMode.RP && settings.rpMemory.enabled) {
+                    memoryConsolidationScheduler.onTurnFinished(conversation)
+                }
+                sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
+                sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
+            }
+        }
+    }
+    fun groupLiveState() = groupChatExecutor.live
+    fun stopGroupChat(conversationId: Uuid) = groupChatExecutor.cancel(conversationId)
+    fun resumeGroupChat(conversationId: Uuid) {
+        val session = sessionManager.getOrCreate(conversationId)
+        synchronized(session) {
+            if (!session.canStartNextTurn) return
+            val job = launchGenerationJob(
+                conversationId = conversationId,
+                keepAliveInBackground = true,
+            ) {
+                try {
+                    val groupJob = groupChatExecutor.resume(conversationId)
+                    try {
+                        groupJob.join()
+                    } catch (e: CancellationException) {
+                        groupChatExecutor.cancel(conversationId)
+                        throw e
+                    }
+                    _generationDoneFlow.emit(conversationId)
+                } catch (e: CancellationException) {
+                    groupChatExecutor.cancel(conversationId)
+                    throw e
+                }
+            }
+            session.setJob(job)
+        }
+    }
+    fun observeGroupRun(conversationId: Uuid) = groupChatExecutor.observeLatestRun(conversationId)
+
     private val compactionArchive = CompactionArchive(File(context.filesDir, "compaction"))
 
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
@@ -651,7 +720,30 @@ class ChatService(
                 session.submittingMessage = null
 
                 // 开始补全
-                val result = if (queued.answer) runTurn(session) else null
+                val storedForGroup = latestSettings.getStoredAssistantOf(session.state.value)
+                val groupUserNode = session.state.value.messageNodes.lastOrNull()
+                val result = if (queued.answer && storedForGroup.isGroup) {
+                    if (groupUserNode != null && groupUserNode.currentMessage.role == MessageRole.USER) {
+                        val groupJob = groupChatExecutor.start(conversationId, groupUserNode.id)
+                        try {
+                            groupJob.join()
+                        } catch (e: CancellationException) {
+                            groupChatExecutor.cancel(conversationId)
+                            throw e
+                        }
+                        appEventBus.emit(
+                            AppEvent.ChatGenerationEnded(
+                                conversationId = conversationId,
+                                senderName = storedForGroup.name,
+                                contentPreview = session.state.value.currentMessages.lastOrNull()
+                                    ?.toText()?.take(50)?.trim() ?: "",
+                            )
+                        )
+                    }
+                    null
+                } else {
+                    if (queued.answer) runTurn(session) else null
+                }
 
                 queued.reply?.completeWith(runCatching {
                     check(result != TurnResult.Failed) { context.getString(R.string.chat_page_voice_generation_failed) }
@@ -739,6 +831,53 @@ class ChatService(
                     requestFactory.invalidateRpDedupCache(conversationId)
                     session.state.value.turnNumberAtMessage(messageId)?.let { turn ->
                         rpMemoryManager.deleteFromTurn(conversationId.toString(), turn)
+                    }
+
+                    val groupAssistant = settingsStore.awaitLoaded()
+                        .getStoredAssistantOf(session.state.value)
+                    if (groupAssistant.isGroup) {
+                        val anchorNode = if (node.role == MessageRole.USER) {
+                            node
+                        } else {
+                            val index = session.state.value.messageNodes.indexOfFirst { it.id == node.id }
+                            if (index <= 0) return@launchGenerationJob
+                            session.state.value.messageNodes.take(index)
+                                .lastOrNull { candidate ->
+                                    candidate.currentMessage.role == MessageRole.USER
+                                }
+                                ?: return@launchGenerationJob
+                        }
+                        session.tryUpdate { conversation ->
+                            val index = conversation.messageNodes.indexOfFirst { it.id == anchorNode.id }
+                            if (index == -1) return@tryUpdate null
+                            // 用户消息重新生成：从该用户消息重新开始；助手消息单条重新生成：保留全部节点，只替换目标节点。
+                            val regenerated = if (node.currentMessage.role == MessageRole.ASSISTANT) {
+                                conversation.messageNodes
+                            } else {
+                                conversation.messageNodes.take(index + 1)
+                            }
+                            conversation.copy(messageNodes = regenerated)
+                        } ?: return@launchGenerationJob
+                        session.flush()
+                        val groupJob = if (node.currentMessage.role == MessageRole.USER) {
+                            groupChatExecutor.start(conversationId, anchorNode.id)
+                        } else {
+                            val targetIndex = session.state.value.messageNodes.indexOfFirst { it.id == node.id }
+                            val memberId = node.currentMessage.authorAssistantId
+                            if (targetIndex >= 0 && memberId != null) {
+                                groupChatExecutor.regenerateSingle(conversationId, node.id, memberId)
+                            } else {
+                                groupChatExecutor.start(conversationId, anchorNode.id)
+                            }
+                        }
+                        try {
+                            groupJob.join()
+                        } catch (e: CancellationException) {
+                            groupChatExecutor.cancel(conversationId)
+                            throw e
+                        }
+                        _generationDoneFlow.emit(conversationId)
+                        return@launchGenerationJob
                     }
 
                     if (node.role == MessageRole.USER) {
@@ -1548,13 +1687,13 @@ class ChatService(
             val updated = update(settings.getAssistantOf(conversation))
             val assistant = updated.withoutConversationFields(conversation, stored).let { candidate ->
                 if (candidate.isBuiltIn) {
-                    candidate.copy(modeInjectionIds = emptySet(), lorebookIds = emptySet())
+                    candidate.copy(modeInjectionIds = emptySet())
                 } else {
                     candidate
                 }
             }
             val conversationView = if (updated.isBuiltIn) {
-                updated.copy(modeInjectionIds = emptySet(), lorebookIds = emptySet())
+                updated.copy(modeInjectionIds = emptySet())
             } else {
                 updated
             }
@@ -1774,6 +1913,7 @@ class ChatService(
             .map { it.url.toUri() }
         var persistedFiles: Set<android.net.Uri>? = null
         subAgentCoordinator.deleteConversation(conversationId.toString())
+        groupChatExecutor.cancelAndAwait(conversationId)
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
         session.replace(
@@ -1970,6 +2110,7 @@ class ChatService(
 
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
+        groupChatExecutor.cancel(conversationId)
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {
             session.inbox.pause()

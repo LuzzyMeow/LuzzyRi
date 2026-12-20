@@ -205,6 +205,28 @@ class KnowledgeRepositoryTest {
     }
 
     @Test
+    fun `删世界书联动清理知识库条目与文件`() = runBlocking {
+        val worldbookId = "88888888-8888-4888-8888-888888888888"
+        val base = repository.ensureBaseForLorebook(
+            baseId = worldbookId,
+            name = "世界书知识",
+            topK = 4,
+            threshold = 0.3f,
+        )
+        assertEquals(worldbookId, base.id)
+        val itemId = repository.createItem(item("item-1", worldbookId))
+        repository.upsertNote(itemId, "正文")
+        val baseDir = repository.baseDir(worldbookId).apply { mkdirs() }
+        repository.itemDir(worldbookId, itemId).mkdirs()
+
+        repository.deleteBaseForLorebook(worldbookId)
+
+        assertNull(repository.getBase(worldbookId))
+        assertEquals(0, repository.countItems(worldbookId))
+        assertFalse("世界书删除后知识目录应递归清理", baseDir.exists())
+    }
+
+    @Test
     fun `删分组不删库而是把 group_id 置空`() = runBlocking {
         val groupId = repository.createGroup("临时分组")
         val baseId = repository.createBase("库", groupId)
@@ -815,6 +837,9 @@ private class FakeKnowledgeBaseAssistantDao : KnowledgeBaseAssistantDao {
     override fun listAllFlow(): Flow<List<KnowledgeBaseAssistantEntity>> =
         rows.map { all -> all.sortedBy { it.createdAt } }
 
+    override suspend fun listAll(): List<KnowledgeBaseAssistantEntity> =
+        rows.value.sortedBy { it.createdAt }
+
     override suspend fun upsertAll(bindings: List<KnowledgeBaseAssistantEntity>) {
         val replaced = bindings.map { it.baseId to it.assistantId }.toSet()
         rows.value = rows.value.filterNot { (it.baseId to it.assistantId) in replaced } + bindings
@@ -831,6 +856,10 @@ private class FakeKnowledgeBaseAssistantDao : KnowledgeBaseAssistantDao {
     override suspend fun deleteNotInAssistants(assistantIds: List<String>) {
         val keep = assistantIds.toSet()
         rows.value = rows.value.filter { it.assistantId in keep }
+    }
+
+    override suspend fun clearAll() {
+        rows.value = emptyList()
     }
 }
 

@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<resources>
+  <!-- 世界书与知识库合并（2.4.1） -->
+  <string name="assistant_page_local_tools_worldbook_title">世界书</string>
+  <string name="assistant_page_local_tools_worldbook_desc">检索与召回已绑定世界书的条目与文件知识，新增或编辑笔记、管理条目，测试召回与重建索引</string>
+  <string name="assistant_page_local_tools_worldbook_locked">世界书工具已为鹿溪默认启用，可直接检索与整理绑定的世界书知识内容</string>
+
+  <string name="worldbook_knowledge_section_title">知识内容</string>
+  <string name="worldbook_knowledge_section_desc">把这本世界书作为知识合集：导入文件、编写笔记，并用嵌入向量召回。上方绑定角色决定谁能访问这些内容。</string>
+  <string name="worldbook_knowledge_add">添加知识</string>
+  <string name="worldbook_knowledge_empty">还没有知识条目。可以导入文件、编写笔记或添加链接。</string>
+  <string name="worldbook_knowledge_embedding_model">嵌入模型</string>
+  <string name="worldbook_knowledge_embedding_follow">跟随记忆设置</string>
+  <string name="worldbook_knowledge_embedding_follow_effective">跟随记忆设置：%1$s</string>
+  <string name="worldbook_knowledge_embedding_unbound">尚未选择嵌入模型。在记忆设置中绑定嵌入模型，或在此为世界书显式选择模型后才能召回。</string>
+  <string name="worldbook_knowledge_embedding_invalid">嵌入模型无效：%1$s</string>
+  <string name="worldbook_knowledge_recall_enabled">对话中自动召回</string>
+  <string name="worldbook_knowledge_recall_enabled_desc">每轮最终正文请求时注入这本世界书的相关知识片段。</string>
+  <string name="worldbook_knowledge_top_k">召回条数</string>
+  <string name="worldbook_knowledge_threshold">相似度阈值</string>
+  <string name="worldbook_knowledge_max_chars">最大字符数</string>
+  <string name="worldbook_knowledge_rebuild">重建索引</string>
+  <string name="worldbook_knowledge_rebuild_started">已加入知识索引重建队列</string>
+  <string name="worldbook_knowledge_recall_test">召回测试</string>
+  <string name="worldbook_knowledge_item_delete">删除</string>
+  <string name="worldbook_knowledge_item_retry">重试</string>
+  <string name="worldbook_knowledge_status_idle">空闲</string>
+  <string name="worldbook_knowledge_status_indexing">索引中</string>
+  <string name="worldbook_knowledge_status_failed">索引失败</string>
+  <string name="worldbook_knowledge_status_summary">%1$s · %2$d 个条目 · %3$d 个分块 · 第 %4$d 代索引</string>
+  <string name="worldbook_knowledge_no_embedding_hint">请在记忆设置中选择嵌入模型，或为本世界书显式选择嵌入模型。</string>
+  <string name="worldbook_knowledge_model_changed_rebuild">嵌入模型已变更，需要重建索引以切换向量空间。</string>
+  <string name="worldbook_knowledge_save_first">请先保存世界书，再添加知识内容（文件、笔记、链接与目录）。</string>
+
+  <string name="worldbook_bound_characters">绑定角色</string>
+  <string name="worldbook_bound_characters_desc">勾选可以使用这本世界书条目与知识内容的角色。内置鹿溪也可绑定；群聊不在此列表。</string>
+  <string name="worldbook_bound_characters_empty">还没有可绑定的角色。</string>
+</resources>

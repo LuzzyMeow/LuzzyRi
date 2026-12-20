@@ -32,7 +32,9 @@ class KnowledgeBaseToolScope(
     private val repository: KnowledgeRepository,
     private val assistantId: String,
     private val recall: suspend (baseId: String, query: String, topK: Int, threshold: Float) -> List<KnowledgeRecallHit>,
-    private val enqueueIndex: (baseId: String, itemId: String?) -> Unit = { _, _ -> },
+    private val accessibleBaseIdsProvider: (suspend () -> Set<String>?)? = null,
+    private val updateWorldbookBinding: (suspend (baseId: String, bound: Boolean) -> Boolean)? = null,
+    private val enqueueIndex: suspend (baseId: String, itemId: String?) -> Unit = { _, _ -> },
     private val diagnoseRecall: (suspend (String) -> KnowledgeRecallDiagnosis?)? = null,
     private val importFileResolver: KnowledgeImportFileResolver? = null,
     private val queryWorkState: suspend (String) -> String? = { null },
@@ -40,6 +42,11 @@ class KnowledgeBaseToolScope(
 
     override suspend fun accessibleBases(): List<KnowledgeBaseEntity> {
         if (assistantId.isBlank()) return emptyList()
+        val explicit = accessibleBaseIdsProvider?.invoke()
+        if (explicit != null) {
+            return explicit.mapNotNull { repository.getBase(it) }
+                .sortedByDescending { it.updatedAt }
+        }
         return repository.accessibleBases(assistantId)
     }
 
@@ -48,8 +55,8 @@ class KnowledgeBaseToolScope(
         query: String,
         topK: Int,
     ): List<KnowledgeRecallHit> {
-        if (base.id !in repository.accessibleBaseIds(assistantId)) {
-            error("Library ${base.id} is not available to this character")
+        if (!isBound(base.id)) {
+            error("Worldbook knowledge content ${base.id} is not available to this character")
         }
         val configuredTopK = base.topK.coerceIn(1, KB_SEARCH_MAX_TOP_K)
         val configuredThreshold = base.threshold.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
@@ -121,9 +128,7 @@ class KnowledgeBaseToolScope(
         require(item.type != KnowledgeItemEntity.TYPE_DIRECTORY) {
             "Directories cannot be deleted with this tool"
         }
-        check(repository.deleteBoundItem(itemId, base.id, assistantId)) {
-            "The item or its character binding is no longer available"
-        }
+        repository.deleteItem(itemId)
     }
 
     override suspend fun rebuildLibrary(base: KnowledgeBaseEntity) {
@@ -258,7 +263,7 @@ class KnowledgeBaseToolScope(
             sizeBytes = size,
             relativePath = relativePath,
             sourceUri = item.sourceUri,
-            message = "Imported and queued for indexing. Use kb_job_status to follow progress.",
+            message = "Imported and queued for indexing. Use worldbook_job_status to follow progress.",
         )
     }
 
@@ -290,8 +295,12 @@ class KnowledgeBaseToolScope(
             else -> fresh.status
         }
         val run = latest?.copy(state = state)
+        val modelMismatch = diagnosis != null &&
+            diagnosis.resolvedModelId != null &&
+            fresh.embeddingModelId != diagnosis.resolvedModelId
         val embeddingMessage = when {
             diagnosis == null -> null
+            modelMismatch -> diagnosis.reason
             !diagnosis.configuredModelValid && diagnosis.configuredModelId != null -> diagnosis.reason
             diagnosis.resolvedModelId == null -> diagnosis.reason ?: "No usable embedding model is configured."
             diagnosis.usedFallback -> diagnosis.reason
@@ -366,7 +375,7 @@ class KnowledgeBaseToolScope(
                 if (relativePath == null) {
                     previewError = "条目缺少 relative_path"
                 } else if (knowledgeImageMime(item.title) != null) {
-                    previewError = "图片条目在索引时通过 Gemini 多模态嵌入或本地 OCR 解析；可先调用 kb_job_status 查看索引进度"
+                    previewError = "图片条目在索引时通过 Gemini 多模态嵌入或本地 OCR 解析；可先调用 worldbook_job_status 查看索引进度"
                 } else {
                     val file = repository.resolve(relativePath)
                     when (val parsed = parser.parse(file, item.title)) {
@@ -454,9 +463,7 @@ class KnowledgeBaseToolScope(
                 require(item.type != KnowledgeItemEntity.TYPE_DIRECTORY) {
                     "Directories cannot be deleted with this tool"
                 }
-                check(repository.deleteBoundItem(id, base.id, assistantId)) {
-                    "The item or its character binding is no longer available"
-                }
+                repository.deleteItem(id)
             }.onSuccess {
                 deleted += id
             }.onFailure { error ->
@@ -485,6 +492,7 @@ class KnowledgeBaseToolScope(
             embeddingModelId = base.embeddingModelId,
             updatedAt = base.updatedAt,
         )
+        val bindingUpdater = updateWorldbookBinding
         return when (action) {
             "list" -> {
                 val boundIds = accessibleBases().mapTo(hashSetOf()) { it.id }
@@ -495,6 +503,9 @@ class KnowledgeBaseToolScope(
                 )
             }
             "create" -> {
+                if (bindingUpdater != null) {
+                    error("Worldbook knowledge content follows its worldbook; create a worldbook first.")
+                }
                 val cleanName = name?.trim().orEmpty()
                 require(cleanName.isNotEmpty()) { "name is required to create a library" }
                 val cleanGroup = groupId?.trim()?.takeIf { it.isNotEmpty() }
@@ -520,6 +531,9 @@ class KnowledgeBaseToolScope(
                 )
             }
             "rename" -> {
+                if (bindingUpdater != null) {
+                    error("Rename the worldbook itself instead of its knowledge content.")
+                }
                 val base = requireManageBase(baseId)
                 val cleanName = name?.trim().orEmpty()
                 require(cleanName.isNotEmpty()) { "name is required to rename a library" }
@@ -541,7 +555,11 @@ class KnowledgeBaseToolScope(
                     name = base.name,
                     bound = false,
                     deleted = true,
-                    message = "Library deleted with its items and index.",
+                    message = if (bindingUpdater != null) {
+                        "Worldbook knowledge content deleted with its items and index."
+                    } else {
+                        "Library deleted with its items and index."
+                    },
                 )
             }
             "bind" -> {
@@ -549,24 +567,44 @@ class KnowledgeBaseToolScope(
                 require(id.isNotEmpty()) { "base_id is required" }
                 val base = repository.getBase(id) ?: error("Library $id was not found")
                 if (assistantId.isBlank()) error("This character has no stable id and cannot be bound")
-                repository.bindAssistant(base.id, assistantId)
+                val updated = if (bindingUpdater != null) {
+                    bindingUpdater(base.id, true)
+                } else {
+                    repository.bindAssistant(base.id, assistantId)
+                    true
+                }
+                require(updated) { "Worldbook $id was not found or cannot be bound to this character" }
                 KnowledgeLibraryManageResult(
                     action = action,
                     baseId = base.id,
                     name = base.name,
                     bound = true,
-                    message = "Library bound to this character.",
+                    message = if (bindingUpdater != null) {
+                        "Worldbook knowledge content bound to this character."
+                    } else {
+                        "Library bound to this character."
+                    },
                 )
             }
             "unbind" -> {
                 val base = requireManageBase(baseId)
-                repository.unbindAssistant(base.id, assistantId)
+                val updated = if (bindingUpdater != null) {
+                    bindingUpdater(base.id, false)
+                } else {
+                    repository.unbindAssistant(base.id, assistantId)
+                    true
+                }
+                require(updated) { "Worldbook ${base.id} could not be unbound from this character" }
                 KnowledgeLibraryManageResult(
                     action = action,
                     baseId = base.id,
                     name = base.name,
                     bound = false,
-                    message = "Library unbound from this character.",
+                    message = if (bindingUpdater != null) {
+                        "Worldbook knowledge content unbound from this character."
+                    } else {
+                        "Library unbound from this character."
+                    },
                 )
             }
             else -> error("Unsupported library action: $action")
@@ -584,9 +622,15 @@ class KnowledgeBaseToolScope(
     }
 
     private suspend fun requireBound(baseId: String) {
-        if (assistantId.isBlank() || baseId !in repository.accessibleBaseIds(assistantId)) {
-            error("Library $baseId is not available to this character")
+        if (assistantId.isBlank() || !isBound(baseId)) {
+            error("Worldbook knowledge content $baseId is not available to this character")
         }
+    }
+
+    private suspend fun isBound(baseId: String): Boolean {
+        val explicit = accessibleBaseIdsProvider?.invoke()
+        if (explicit != null) return baseId in explicit
+        return baseId in repository.accessibleBaseIds(assistantId)
     }
 
     private suspend fun ensureEmbeddingConfigured(base: KnowledgeBaseEntity) {

@@ -134,6 +134,11 @@ import me.rerere.rikkahub.data.subagents.TaskCreateRequest
 import me.rerere.rikkahub.data.subagents.TaskUpdateRequest
 import me.rerere.rikkahub.ui.components.subagent.SubAgentTeamPanel
 import me.rerere.rikkahub.ui.components.subagent.SubAgentTeamSummaryBar
+import me.rerere.rikkahub.ui.pages.group.GroupChatSummaryBar
+import me.rerere.rikkahub.ui.pages.group.buildGroupSummary
+import me.rerere.rikkahub.data.groups.GroupChatLiveState
+import me.rerere.rikkahub.data.groups.GroupRunStatus
+import me.rerere.rikkahub.data.groups.groupEffectiveUiScripts
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.tools.AgentWorkState
 import me.rerere.rikkahub.data.ai.tools.AgentWorkStore
@@ -551,13 +556,18 @@ private fun ChatPageContent(
     val workspaceRepository: WorkspaceRepository = koinInject()
     val subAgentCoordinator: SubAgentCoordinator = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+    val groupLive by vm.groupLiveState.collectAsStateWithLifecycle()
+    val groupRun by vm.groupLatestRun.collectAsStateWithLifecycle()
+    val groupSummary = remember(groupLive, groupRun, conversation.id) {
+        buildGroupSummary(conversation.id.toString(), groupLive, groupRun)
+    }
+    val inputLoading = loadingJob != null || groupSummary.isRunning
 
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
-    var showNotePicker by remember { mutableStateOf(false) }
     val subAgentTeam by remember(conversation.id) {
         subAgentCoordinator.observeTeam(conversation.id.toString())
     }.collectAsStateWithLifecycle(initialValue = null)
@@ -613,8 +623,8 @@ private fun ChatPageContent(
     }
 
     // 稳定标识只看启用集合，脚本内容变化不改变这个 key
-    val activeUiScriptIds = remember(setting.uiScripts, setting.uiScriptSettings, assistant.uiScriptIds) {
-        setting.activeUiScriptsOf(assistant).map { it.id }
+    val activeUiScriptIds = remember(setting.uiScripts, setting.uiScriptSettings, assistant, setting.assistants) {
+        setting.groupEffectiveUiScripts(assistant).map { it.id }
     }
     val activeUiScripts = setting.uiScripts.filter { it.id in activeUiScriptIds }
     val chatBackgroundColor = rememberChatBackgroundColor(assistant)
@@ -655,9 +665,8 @@ private fun ChatPageContent(
                     drawerState = drawerState,
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
-                    showTeamEntry = subAgentTeam != null ||
-                        LocalToolOption.AgentTeam in setting.getStoredAssistantOf(conversation).effectiveLocalTools,
-                    onOpenTeam = { showSubAgentTeamPanel = true },
+                    showTeamEntry = false,
+                    onOpenTeam = {},
                     onNewChat = {
                         navigateToChatPage(navController)
                     },
@@ -707,6 +716,11 @@ private fun ChatPageContent(
                             onClick = { showSubAgentTeamPanel = true },
                         )
                     }
+                    GroupChatSummaryBar(
+                        state = groupSummary,
+                        onCancel = { vm.stopGroupChat() },
+                        onResume = { vm.resumeGroupChat() },
+                    )
                     ChatInput(
                     onStartVoiceMode = onStartVoiceMode,
                     voiceState = voiceState,
@@ -719,7 +733,7 @@ private fun ChatPageContent(
                     onResumeMessageQueue = vm::resumeMessageQueue,
                     runningBackgroundTasks = backgroundTasks.count { it.status == BackgroundShellStatus.RUNNING },
                     onShowBackgroundTasks = { showBackgroundTasks = true },
-                    loading = loadingJob != null,
+                    loading = inputLoading,
                     settings = setting,
                     assistant = assistant,
                     chatModel = currentChatModel,
@@ -771,7 +785,7 @@ private fun ChatPageContent(
             containerColor = Color.Transparent,
         ) { innerPadding ->
             val showStudio = conversationLoaded && conversation.messageNodes.isEmpty() &&
-                loadingJob == null && errors.isEmpty() && !previewMode
+                !inputLoading && errors.isEmpty() && !previewMode
             if (showStudio) {
                 ChatStudioHome(
                     navController = navController,
@@ -795,7 +809,7 @@ private fun ChatPageContent(
                 previewListState = previewListState,
                 selectionState = selectionState,
                 scrollAnchor = chatScrollAnchor,
-                loading = loadingJob != null,
+                loading = inputLoading,
                 compressing = sessionActivity == SessionActivity.Compressing,
                 processingStatus = processingStatus,
                 previewMode = previewMode,
@@ -824,7 +838,7 @@ private fun ChatPageContent(
                     }
                 },
                 onDelete = {
-                    if (loadingJob != null) {
+                    if (inputLoading) {
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
                         vm.deleteMessage(it)
@@ -897,20 +911,7 @@ private fun ChatPageContent(
                 vm = vm,
                 attachmentPickerActions = attachmentPickerActions,
                 onStartVoiceMode = onStartVoiceMode,
-                onOpenNotePicker = {
-                    showFilesSheet = false
-                    showNotePicker = true
-                },
                 onDismiss = { showFilesSheet = false },
-            )
-        }
-
-        if (showNotePicker) {
-            NoteChatPickerSheet(
-                conversationId = conversation.id,
-                inputState = inputState,
-                onDismiss = { showNotePicker = false },
-                onApplied = { vm.flushDraft() },
             )
         }
 
@@ -1042,7 +1043,6 @@ private fun ChatFilesPickerSheet(
     vm: ChatVM,
     attachmentPickerActions: ChatAttachmentPickerActions,
     onStartVoiceMode: () -> Unit,
-    onOpenNotePicker: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
@@ -1063,13 +1063,6 @@ private fun ChatFilesPickerSheet(
         sheetState = filesSheetState,
         onDismissRequest = { dismissAll() },
     ) {
-        NoteChatPickerEntryRow(
-            onClick = onOpenNotePicker,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 8.dp, bottom = 4.dp),
-        )
         FilesPicker(
             conversation = conversation,
             state = inputState,

@@ -45,6 +45,10 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
+import me.rerere.rikkahub.data.model.effectiveLocalTools
+import me.rerere.rikkahub.data.groups.withEffectiveGroupMemoryMode
+import me.rerere.rikkahub.data.groups.groupMembers
+import me.rerere.ai.provider.CustomBody
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,10 +63,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.stroke.MessageAdd01
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.Settings
@@ -85,6 +91,7 @@ import me.rerere.rikkahub.ui.hooks.heroAnimation
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantImporter
 import me.rerere.rikkahub.ui.pages.assistant.detail.MemoryChoiceDialog
+import me.rerere.rikkahub.ui.pages.group.GroupCreationSheet
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -114,10 +121,12 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     // 待复制的助手(仅在有独立记忆时需要询问是否一并复制)
     var cloneTarget by remember { mutableStateOf<Assistant?>(null) }
     var cloneWithMemories by remember { mutableStateOf(false) }
+    var showCreateGroup by remember { mutableStateOf(false) }
 
     // 根据搜索关键词和选中的标签过滤助手
     val filteredAssistants = remember(settings.assistants, selectedTagIds, searchQuery) {
         val filtered = settings.assistants.filter { assistant ->
+            if (assistant.isGroup) return@filter false
             val matchesSearch = searchQuery.isBlank() ||
                 assistant.name.contains(searchQuery, ignoreCase = true)
             val matchesTags = selectedTagIds.isEmpty() ||
@@ -138,6 +147,9 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     BackButton()
                 },
                 actions = {
+                    IconButton(onClick = { showCreateGroup = true }) {
+                        Icon(HugeIcons.UserGroup, stringResource(R.string.group_create_title))
+                    }
                     IconButton(
                         onClick = {
                             createState.open(Assistant())
@@ -218,6 +230,11 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                 }
             )
 
+            // 群聊与角色同级，位于角色清单中；多选至少两个角色创建。
+            val existingGroups = settings.assistants.filter { group ->
+                group.isGroup && (searchQuery.isBlank() || group.name.contains(searchQuery, ignoreCase = true))
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -226,6 +243,49 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 state = lazyListState,
             ) {
+                if (existingGroups.isNotEmpty()) {
+                    item("groups-title") {
+                        Text(
+                            stringResource(R.string.group_list_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    items(existingGroups, key = { group -> "group-${group.id}" }) { group ->
+                        val members = settings.groupMembers(group)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { navController.navigate(Screen.GroupDetail(group.id.toString())) },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                UIAvatar(value = group.avatar, name = group.name, modifier = Modifier.size(44.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(group.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        members.joinToString("、") { it.name },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        vm.selectForNewChat(group)
+                                        navigateToChatPage(navController)
+                                    }
+                                }) {
+                                    Icon(HugeIcons.MessageAdd01, contentDescription = stringResource(R.string.chat_page_new_chat))
+                                }
+                            }
+                        }
+                    }
+                }
                 if (filteredAssistants.isEmpty()) {
                     item("empty-characters") {
                         StudioStatusPanel(
@@ -284,6 +344,18 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     }
 
     AssistantCreationSheet(createState)
+
+    if (showCreateGroup) {
+        ModalBottomSheet(
+            onDismissRequest = { showCreateGroup = false },
+            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        ) {
+            GroupCreationSheet(
+                onDismiss = { showCreateGroup = false },
+                onCreate = { group -> vm.addAssistant(group.withEffectiveGroupMemoryMode()) },
+            )
+        }
+    }
 
     RikkaConfirmDialog(
         show = deleteTarget != null,

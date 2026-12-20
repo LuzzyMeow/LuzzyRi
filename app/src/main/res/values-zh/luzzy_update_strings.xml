@@ -12,6 +12,12 @@
     <string name="luzzy_update_dialog_update_now">立即更新</string>
     <string name="luzzy_update_dialog_later">稍后</string>
     <string name="luzzy_update_dialog_ignore_version">忽略此版本</string>
+    <string name="luzzy_update_dialog_image_loading">正在加载更新图片…</string>
+    <string name="luzzy_update_dialog_image_failed">更新图片加载失败</string>
+    <string name="luzzy_update_dialog_image_retry">重试</string>
+    <string name="luzzy_update_dialog_image_alt">LuzzyRi %1$s 发布示意图</string>
+    <string name="luzzy_update_dialog_image_open">查看大图</string>
+    <string name="luzzy_update_dialog_image_close">关闭</string>
 
     <!-- 应用内下载页 -->
     <string name="luzzy_update_sheet_title">下载更新 %1$s</string>

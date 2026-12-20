@@ -39,8 +39,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
+import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallDiagnosis
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallHit
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Lorebook
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.knowledge.formatKnowledgeScore
 import me.rerere.rikkahub.ui.pages.knowledge.formatThreshold
 import me.rerere.rikkahub.ui.pages.knowledge.knowledgeScoreKindLabelRes
@@ -60,10 +64,12 @@ import me.rerere.rikkahub.ui.pages.knowledge.rememberKnowledgeRepository
 @Composable
 fun RecallTestSheet(
     baseId: String,
+    worldbookOverride: Lorebook? = null,
     onDismiss: () -> Unit,
 ) {
     val repository = rememberKnowledgeRepository()
     val tester = rememberKnowledgeRecallTester()
+    val settings = LocalSettings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberBottomSheetState(
@@ -86,18 +92,48 @@ fun RecallTestSheet(
     var hits by remember { mutableStateOf<List<KnowledgeRecallHit>>(emptyList()) }
     var ranOnce by remember { mutableStateOf(false) }
     var diagnosis by remember { mutableStateOf<KnowledgeRecallDiagnosis?>(null) }
+    val storedWorldbook: Lorebook? = remember(baseId, settings.lorebooks) {
+        settings.lorebooks.firstOrNull { it.id.toString() == baseId }
+    }
+    val worldbook: Lorebook? = worldbookOverride?.takeIf { it.id.toString() == baseId } ?: storedWorldbook
+    val assistant: Assistant? = remember(worldbook?.id, settings.assistants, settings.assistantId) {
+        val book = worldbook
+        if (book == null) {
+            null
+        } else {
+            val bound = settings.assistants.filter { !it.isGroup && book.id in it.lorebookIds }
+            bound.firstOrNull { it.id == settings.assistantId } ?: bound.firstOrNull()
+        }
+    }
 
-    LaunchedEffect(baseId) {
+    LaunchedEffect(
+        baseId,
+        worldbook?.id,
+        worldbook?.knowledgeEmbeddingModelId,
+        worldbook?.knowledgeTopK,
+        worldbook?.knowledgeThreshold,
+    ) {
+        val book = worldbook
+        if (book != null) {
+            repository.ensureBaseForLorebook(
+                baseId = baseId,
+                name = book.name,
+                topK = book.knowledgeTopK,
+                threshold = book.knowledgeThreshold,
+            )
+        }
         base = repository.getBase(baseId)
-        diagnosis = runCatching { tester.diagnose(baseId) }.getOrNull()
+        diagnosis = runCatching {
+            if (book != null) tester.diagnoseForWorldbook(book, assistant) else tester.diagnose(baseId)
+        }.getOrNull()
     }
 
     val loaded = base
     val noModel = loaded != null && diagnosis?.ready == false
     val diagnosing = loaded != null && diagnosis == null
     val diagnosisReason = diagnosis?.reason
-    val topK = loaded?.topK ?: 0
-    val threshold = loaded?.threshold ?: 0f
+    val topK = worldbook?.knowledgeTopK ?: loaded?.topK ?: 0
+    val threshold = worldbook?.knowledgeThreshold ?: loaded?.threshold ?: 0f
     val emptyQueryText = stringResource(R.string.knowledge_recall_empty_query)
     val noHitsText = stringResource(R.string.knowledge_recall_no_hits)
     val noModelText = stringResource(R.string.knowledge_recall_no_model)
@@ -117,12 +153,26 @@ fun RecallTestSheet(
         errorText = null
         scope.launch {
             runCatching {
-                tester.test(
-                    baseId = baseId,
-                    query = q,
-                    topK = config.topK,
-                    threshold = config.threshold,
-                )
+                val book = worldbook
+                if (book != null) {
+                    tester.testForWorldbook(
+                        book = book,
+                        assistant = assistant,
+                        query = q,
+                        topK = topK,
+                        threshold = threshold,
+                        onModelChanged = { resolved ->
+                            KnowledgeIndexWorker.enqueue(context, baseId, resolved)
+                        },
+                    )
+                } else {
+                    tester.test(
+                        baseId = baseId,
+                        query = q,
+                        topK = config.topK,
+                        threshold = config.threshold,
+                    )
+                }
             }.onSuccess {
                 hits = it
                 ranOnce = true

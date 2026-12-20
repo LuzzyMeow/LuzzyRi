@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="subagent_setting_desc">配置子代理递归深度、并发上限与可用模型</string>
+</resources>

@@ -121,13 +121,17 @@ class LocalTools(
         )
     }
 
+    private val knowledgeEmbeddingResolver: KnowledgeEmbeddingResolver by lazy {
+        KnowledgeEmbeddingResolver(
+            providerManager = providerManager,
+            settingsStore = settingsStore,
+        )
+    }
+
     private val knowledgeRecallTester: KnowledgeRecallTester by lazy {
         KnowledgeRecallTester(
             repository = knowledgeRepository,
-            resolver = KnowledgeEmbeddingResolver(
-                providerManager = providerManager,
-                settingsStore = settingsStore,
-            ),
+            resolver = knowledgeEmbeddingResolver,
             embeddingDao = database.knowledgeEmbeddingDao(),
             itemDao = database.knowledgeItemDao(),
         )
@@ -143,21 +147,136 @@ class LocalTools(
         assistantId: String,
         workspaceRepository: WorkspaceRepository? = null,
         preferredWorkspaceId: String? = null,
-    ): List<Tool> = buildKnowledgeBaseTools(
+    ): List<Tool> = worldbookKnowledgeTools(
+        assistantId = assistantId,
+        workspaceRepository = workspaceRepository,
+        preferredWorkspaceId = preferredWorkspaceId,
+    )
+
+    fun worldbookKnowledgeTools(
+        assistantId: String,
+        workspaceRepository: WorkspaceRepository? = null,
+        preferredWorkspaceId: String? = null,
+    ): List<Tool> = buildWorldbookKnowledgeTools(
         KnowledgeBaseToolScope(
             repository = knowledgeRepository,
             assistantId = assistantId,
+            accessibleBaseIdsProvider = {
+                val settings = settingsStore.awaitLoaded()
+                val assistant = settings.assistants.firstOrNull { it.id.toString() == assistantId }
+                val lorebookIds = assistant?.lorebookIds
+                if (lorebookIds == null) {
+                    knowledgeRepository.accessibleBaseIds(assistantId)
+                } else {
+                    val boundBooks = settings.lorebooks.filter { it.id in lorebookIds }
+                    boundBooks.forEach { book ->
+                        val baseId = book.id.toString()
+                        val existing = knowledgeRepository.getBase(baseId)
+                        if (existing == null) {
+                            knowledgeRepository.ensureBaseForLorebook(
+                                baseId = baseId,
+                                name = book.name,
+                                topK = book.knowledgeTopK,
+                                threshold = book.knowledgeThreshold,
+                            )
+                        }
+                        // 若库尚未绑定模型，先按世界书默认规则同步；已有绑定交给召回时检测并触发重建。
+                        if (knowledgeRepository.getBase(baseId)?.embeddingModelId == null) {
+                            knowledgeEmbeddingResolver.resolveForWorldbook(book, assistant).resolved?.let { resolved ->
+                                knowledgeRepository.syncWorldbookEmbeddingBinding(
+                                    baseId,
+                                    resolved.modelId,
+                                    resolved.providerId,
+                                )
+                            }
+                        }
+                    }
+                    boundBooks.mapTo(mutableSetOf()) { it.id.toString() }
+                }
+            },
+            updateWorldbookBinding = { baseId, bound ->
+                val settings = settingsStore.awaitLoaded()
+                val book = settings.lorebooks.firstOrNull { it.id.toString() == baseId }
+                if (book == null) {
+                    false
+                } else {
+                    settingsStore.update { latest ->
+                        latest.copy(
+                            assistants = latest.assistants.map { current ->
+                                if (current.id.toString() == assistantId) {
+                                    current.copy(
+                                        lorebookIds = if (bound) {
+                                            current.lorebookIds + book.id
+                                        } else {
+                                            current.lorebookIds - book.id
+                                        }
+                                    )
+                                } else {
+                                    current
+                                }
+                            }
+                        )
+                    }
+                    true
+                }
+            },
             recall = { baseId, query, topK, threshold ->
-                knowledgeRecallTester.test(baseId, query, topK, threshold)
+                val settings = settingsStore.awaitLoaded()
+                val assistant = settings.assistants.firstOrNull { it.id.toString() == assistantId }
+                val book = settings.lorebooks.firstOrNull { it.id.toString() == baseId }
+                if (book != null) {
+                    knowledgeRecallTester.testForWorldbook(
+                        book = book,
+                        assistant = assistant,
+                        query = query,
+                        topK = topK,
+                        threshold = threshold,
+                        onModelChanged = { resolved ->
+                            KnowledgeIndexWorker.enqueue(context, baseId, resolved)
+                        },
+                    )
+                } else {
+                    knowledgeRecallTester.test(baseId, query, topK, threshold)
+                }
             },
             enqueueIndex = { baseId, itemId ->
-                if (itemId == null) {
+                val settings = settingsStore.awaitLoaded()
+                val assistant = settings.assistants.firstOrNull { it.id.toString() == assistantId }
+                val book = settings.lorebooks.firstOrNull { it.id.toString() == baseId }
+                if (book != null) {
+                    val resolved = knowledgeEmbeddingResolver.resolveForWorldbook(book, assistant).resolved
+                    if (resolved != null) {
+                        val existing = knowledgeRepository.getBase(baseId)
+                        val needsFullRebuild = existing == null ||
+                            existing.embeddingModelId != resolved.modelId ||
+                            existing.dimensions <= 0
+                        knowledgeRepository.syncWorldbookEmbeddingBinding(
+                            baseId,
+                            resolved.modelId,
+                            resolved.providerId,
+                        )
+                        if (needsFullRebuild || itemId == null) {
+                            KnowledgeIndexWorker.enqueue(context, baseId, resolved)
+                        } else {
+                            KnowledgeIndexWorker.enqueueItem(context, baseId, itemId, resolved)
+                        }
+                    }
+                } else if (itemId == null) {
                     KnowledgeIndexWorker.enqueue(context, baseId)
                 } else {
                     KnowledgeIndexWorker.enqueueItem(context, baseId, itemId)
                 }
             },
-            diagnoseRecall = { baseId -> knowledgeRecallTester.diagnose(baseId) },
+            diagnoseRecall = { baseId ->
+                val settings = settingsStore.awaitLoaded()
+                val assistant = settings.assistants.firstOrNull { it.id.toString() == assistantId }
+                val book = settings.lorebooks.firstOrNull { it.id.toString() == baseId }
+                if (book != null) {
+                    knowledgeRecallTester.diagnoseForWorldbook(book, assistant)
+                } else {
+                    knowledgeRecallTester.diagnose(baseId)
+                }
+            },
             importFileResolver = { path ->
                 resolveKnowledgeImportSource(
                     path = path,
@@ -168,6 +287,11 @@ class LocalTools(
             queryWorkState = { baseId -> queryKnowledgeWorkState(baseId) },
         )
     )
+
+    /** 世界书被工具删除时同步清理对应知识内容与私有文件，避免重启迁移再创建孤儿世界书。 */
+    suspend fun deleteWorldbookKnowledge(lorebookId: String) {
+        knowledgeRepository.deleteBaseForLorebook(lorebookId)
+    }
 
     private suspend fun queryKnowledgeWorkState(baseId: String): String? {
         val infos = runCatching {
@@ -326,9 +450,11 @@ class LocalTools(
         if (options.contains(LocalToolOption.BilibiliVideo)) {
             tools.addAll(bilibiliTools)
         }
-        if (LocalToolOption.KnowledgeBase in options && assistantId.isNotBlank()) {
+        val worldbookKnowledgeEnabled = LocalToolOption.Worldbook in options ||
+            LocalToolOption.KnowledgeBase in options
+        if (worldbookKnowledgeEnabled && assistantId.isNotBlank()) {
             tools.addAll(
-                knowledgeBaseTools(
+                worldbookKnowledgeTools(
                     assistantId = assistantId,
                     workspaceRepository = workspaceRepository,
                     preferredWorkspaceId = preferredWorkspaceId,

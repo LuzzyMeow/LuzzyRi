@@ -16,7 +16,7 @@ object RegexInputTransformer : InputMessageTransformer {
         val scripts = ctx.settings.activeUiScriptsOf(ctx.assistant)
         if (scripts.isEmpty()) return messages
         return messages.map { message ->
-            if (message.role != MessageRole.USER) return@map message
+            if (message.role != MessageRole.USER || message.isSynthetic) return@map message
             message.copy(
                 parts = message.parts.map { part ->
                     if (part is UIMessagePart.Text) {

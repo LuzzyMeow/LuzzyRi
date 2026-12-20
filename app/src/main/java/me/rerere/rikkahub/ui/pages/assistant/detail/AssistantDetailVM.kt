@@ -174,7 +174,7 @@ class AssistantDetailVM(
                 val previous = settings.assistants.firstOrNull { it.id == assistant.id }
                 val locked = previous?.withLockedMemoryMode(assistant) ?: assistant
                 val next = if (locked.isBuiltIn) {
-                    locked.copy(modeInjectionIds = emptySet(), lorebookIds = emptySet())
+                    locked.copy(modeInjectionIds = emptySet())
                 } else {
                     locked
                 }

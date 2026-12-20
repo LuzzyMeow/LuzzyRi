@@ -421,7 +421,7 @@ private fun McpCommonOptionsConfigure(
             }
         ) {
             val transportTypes = listOf(
-                "Streamable HTTP",
+                "HTTP",
                 "SSE",
                 "Stdio"
             )
@@ -468,7 +468,7 @@ private fun McpCommonOptionsConfigure(
                         },
                         selected = index == currentTypeIndex
                     ) {
-                        Text(type)
+                        Text(type, maxLines = 1, softWrap = false)
                     }
                 }
             }

@@ -1,13 +1,13 @@
 <h1 align="center">LuzzyRi</h1>
 
 <p align="center">
-  <strong>Android 上的 AI 聊天、角色工作空间与个人知识库</strong><br>
-  把多家模型、角色卡、双模式记忆、独立知识库、本地 Markdown 笔记与可扩展工具放在同一处。
+  <strong>Android 上的 AI 聊天、多角色群聊与个人知识世界书</strong><br>
+  把多家模型、角色卡、双模式记忆、世界书知识、子代理团队与可扩展工具放在同一处。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.4.0-566b76?style=for-the-badge" alt="版本 2.4.0">
-  <img src="https://img.shields.io/badge/build-205-788d85?style=for-the-badge" alt="构建 205">
+  <img src="https://img.shields.io/badge/version-2.4.1-566b76?style=for-the-badge" alt="版本 2.4.1">
+  <img src="https://img.shields.io/badge/build-206-788d85?style=for-the-badge" alt="构建 206">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
@@ -16,8 +16,7 @@
 <p align="center">
   <a href="#功能一览">功能一览</a> ·
   <a href="#聊天与角色">聊天与角色</a> ·
-  <a href="#记忆与知识库">记忆与知识库</a> ·
-  <a href="#markdown-笔记">Markdown 笔记</a> ·
+  <a href="#记忆与世界书知识">记忆与世界书知识</a> ·
   <a href="#工作区工具与创作">工作区与创作</a> ·
   <a href="#画图与-b-站">画图与 B 站</a> ·
   <a href="#下载">下载</a> ·
@@ -26,31 +25,30 @@
 
 ---
 
-## LuzzyRi 2.4.0 · 子代理成队，笔记成书
+## LuzzyRi 2.4.1 · 群聊成局，知识入书
 
-LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，分别管理 RP 会话记忆与普通角色记忆，在独立知识库中整理和检索资料，用本地 Markdown 笔记记录想法，并通过工作区、Craft 离线创作工具、画图工具与 B 站只读工具完成更长链路的工作。
+LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，创建多助手多角色群聊，分别管理 RP 会话记忆与普通角色记忆，在世界书中绑定角色并导入文件建立可嵌入召回的知识内容，并通过工作区、子代理团队、Craft 离线创作工具、画图工具与 B 站只读工具完成更长链路的工作。
 
-**2.4.0（构建 205）完成 19 项常规更新**：新增子代理派遣、多 Agent 群聊与共享任务板，均为完整前后端能力；笔记前后端对齐 Antheia-MD 并适配手机，提供块级所见即所得编辑、可直接输入的表格网格，统一提示块、图片、公式、Mermaid 与编辑/源码/分栏/阅读模式；技能清单升级并内置完整 `luzzy-distill-skill`，绑定鹿溪默认启用；补齐图生图、位置获取、语义搜索、MCP stdio、角色级联清理、译文角色卡图片、发送模式与 PhotoCraft 统一 Craft CLI，同时收紧 Agent Loop、KV 缓存与 RTK/上下文压缩。2.3.0 的日历删除/恢复、译文 HTML、UI 脚本管理、启动更新与 PhotoCraft 全部保留，完整版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.4.1（构建 206）完成三项小更新、两项重大更新与一次知识架构合并**：多助手多角色群聊上线，层级等同角色、支持顺序发言与成员自行判断、每成员独立供应商与模型，并固定使用 RP 会话记忆；子代理与共享任务板后端对齐 DeepSeek Harness，新增 DSH 风格子代理设置页，聊天页右上角三个团队快捷按钮移除，摘要条与 todo/目标同级；世界书与知识库合并，删除前端知识库入口，知识工具统一并入世界书（`worldbook_*`），支持按世界书绑定角色、导入文件、默认跟随记忆嵌入模型与自动召回；更新弹窗支持 Markdown 与镜像轮换图文；MCP HTTP/SSE/Stdio 标签适配窄屏；笔记功能按计划彻底移除（UI、路由、附件、导入、备份/测试与数据库表）。2.4.0 的技能、图生图、语义搜索、位置、MCP stdio、日历、译文 HTML、UI 脚本、PhotoCraft 等能力保留，完整变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2.4.0 更新要点
+### 2.4.1 更新要点
 
-- **子代理团队**：`spawn_agent` / `wait_agent` / `send_message` / `interrupt_agent` 与共享任务板（CAS、依赖 DAG、写入范围提示），聊天页含团队摘要条、成员、群聊与任务看板。
-- **Antheia 笔记**：暖纸/深灰双主题令牌、H1–H6 层级与分割线、提示块、可点任务、右对齐表格横向滚动与复制/CSV、块级所见即所得编辑、单元格表格网格、图片预览、公式、Mermaid 与手机分栏策略。
-- **技能与工具升级**：技能 catalog、多层元数据编辑、内容寻址历史、完整内置 `luzzy-distill-skill` 2.1.0；新增图生图、位置获取（系统分组默认关闭）、`semantic_search`（严格绑定记忆嵌入模型）。
-- **Agent Loop / KV / RTK**：工具批次边界、单步 32/本轮 128 调用预算、中断工具恢复、Claude 真实用户缓存断点与 `cacheWriteTokens`、RTK 有损压缩必须落盘、32 KiB 模型工具输出预算与 Weave 阈值修复。
-- **体验与设置**：新增「排队发送 / 插话发送」开关；请求日志默认开启并持久化；主题多列网格；删除快速入门与赞助页；更新 B 站/知识库副标题；空白 MCP 可删并支持 stdio。
-- **媒体与安全**：头像/角色卡图片迁入受保护媒体目录，不受文件清理影响；删除角色真正级联清理独占世界书/UI 模板；译文正确显示角色卡图片正则；PhotoCraft 与其他 Craft 统一走清单 CLI。
+- **多助手多角色群聊**：角色清单内新建（≥2 个角色），默认继承首个成员头像/背景，可设群名称、共享提示词、头像/背景、发言模式、轮数、成员模型、群级工具/MCP/Skill/预设/工作区；成员私有头像、提示词、UI 模板和世界书保持不变；顺序与成员自判断（`group_speak` / `group_pass`）两模式共用持久化 run、取消、恢复、重生成与作者快照。
+- **子代理对齐 DSH**：新增 `Settings.subAgentSettings`（递归深度 0–8、活跃上限 1–64、默认模型路由、精确模型白名单开关）；`subagent` / `wait_agent` / `wait_run` / `list_agents` / `send_message` / `interrupt_agent` 与 `team_task_*` 完整工具集；fresh/fork 上下文、任务 description、推理强度、preset、workspace_cwd、运行列持久化、共享任务板 256 任务上限与 owner/Lead CAS 规则；新增设置页，底部团队摘要条与 todo/目标同级。
+- **世界书知识融合**：删除前端知识库入口与页面，只保留世界书设置与 `worldbook` 工具；单条世界书直接勾选绑定角色，设置页内嵌知识内容分区，支持导入文件/笔记/链接、索引状态、重建与召回测试；嵌入模型默认跟随记忆设置（`rpMemory.embeddingModelId` / NORMAL 角色嵌入），旧迁移失效显式模型自动回退并重建；自动召回注入最终正文尾部；旧知识库迁移为同名世界书并保留绑定。
+- **小更新**：更新弹窗使用完整 Markdown 渲染 Release 图文，文字与图片同源，图片按全部镜像轮换后回退 GitHub；MCP 传输名称改短标签适配窄屏；彻底删除笔记页面/路由/编辑器/附件/选择器/导入/备份/测试与 `note_*` 数据表（DB 46→47）。
+- **数据与兼容**：数据库升级至 v48（47→48 新增 `group_chat_run` 并扩展子代理运行字段）；覆盖安装保留会话、角色、世界书、知识内容与设置；旧知识库自动迁移为世界书，旧知识绑定迁入角色 `lorebookIds`，旧预发布群成员标记自动迁出 `presetMessages`。
 
 ## 功能一览
 
 | 区域 | 当前能力 |
 |---|---|
 | **聊天与角色** | 流式聊天、RP 分析、RP 增强内部的 RP 回复去重、排队/插话发送、思考与工具调用时间线、Markdown/代码块/表格/HTML 面板、译文 HTML 保真与角色卡图片正则、CharX 设定卡与条件宏、角色卡 v2 / CharX 导入、世界书、预设、对话分支、消息编辑/重试/朗读/翻译。 |
-| **子代理团队** | `spawn_agent` 派遣、等待、点对点/广播消息、中断；成员列表、可选目标的群聊与共享任务板（编辑/依赖/负责人/认领/完成/重开/删除），删除会话时回收团队，完整前后端与持久化。 |
+| **子代理团队** | 对齐 DSH：`subagent` 派遣、`wait_agent` 收件箱、`wait_run` 结果等待、点对点/广播消息、中断；fresh/fork、模型白名单、默认模型、并行/深度限制、任务板（owner/Lead 权限、CAS、依赖 DAG、分页、墓碑）与持久化；新增子代理设置页。 |
+| **多角色群聊** | 群聊为角色级对象，角色清单新建 ≥2 角色；顺序/成员自判断两模式；默认群头像背景取首成员；每成员独立供应商/模型；群级工具/MCP/Skill/预设/工作区；成员保留各自头像、提示词、UI 模板与世界书；RP 会话记忆；取消/恢复/重生成/删除。 |
 | **模型与服务商** | 内置 STA1N API🍪、SSLL API、DeepSeek；支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini 等协议；多 API Key、每 Key 协议/并发/消费上限、拖拽轮换与本机消费估算；自定义供应商与默认模型跟随。 |
 | **双模式记忆** | RP 按会话保存逐轮总结与召回，NORMAL 按角色管理 Markdown 记忆与来源证据；整理、补录、召回测试、记忆引用角标与压缩记忆展开；Weave 分条统计与溢出恢复。 |
-| **独立知识库** | 文档/PDF/图片 OCR 与多模态嵌入、后台代次索引、崩溃恢复、失败重试与库级诊断；`kb_import_file`、`kb_job_status`、`kb_item_chunks`、`kb_retry`、`kb_library_manage` 等 13 个知识库工具；嵌入模型校验/回退/自动预选。 |
-| **本地 Markdown 笔记** | Antheia-MD 风格阅读与块级所见即所得编辑：当前块源码、其余实时排版；提示块、可点任务、表格横滚与单元格网格编辑/复制/CSV、图片预览、公式、Mermaid、折叠详情；目录、标签、全文搜索、双链、附件、撤销重做、修订与回收站；支持文件/文件夹导入与 ZIP 备份。 |
+| **世界书与知识内容** | 世界书设置内直接绑定角色、导入文件/笔记/链接/目录、查看索引状态与召回测试；13 个 `worldbook_*` 知识工具；文档/PDF/图片 OCR 与多模态嵌入、后台代次索引、失败诊断；嵌入模型默认跟随记忆设置，无模型/失效有明确诊断；自动召回注入最终正文尾部。 |
 | **工作区与工具** | 工作区文件浏览/选择器；文件变更与“已交付”卡片；7 个 Craft 离线创作工具统一走清单 CLI（含 PhotoCraft）；日历删除/恢复；UI 脚本管理；位置获取、语义搜索、技能文件工具、MCP stdio；本地工具展示名同源。 |
 | **画图与 B 站** | `draw_image` 文生图/图生图（参考图或最近生成图），`draw_image_show` 显式嵌入正文；B 站只读视频/字幕/评论/弹幕/搜索、动态、Opus 图文、专栏与配图多模态读取。 |
 | **外部文件分享** | 从其他 Android 应用分享单个或多个文件/压缩包，先暂存到私有目录；分享页可选角色与会话，已有会话追加草稿、不自动发送，新会话按角色复用同一 pending 槽位；支持泛化 MIME、失败原因与重试、按来源去重与连续分享。 |
@@ -69,25 +67,19 @@ LuzzyRi 支持 OpenAI Chat Completions 与 Responses、Google Gemini、Anthropic
 
 RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析指令并锁定只输出分析；不足 14 项时清除本次尝试并自动重试一次；分析轮剥离正文输出模式注入并保留角色卡、世界书、记忆与自定义模式注入；校验通过后的正文阶段恢复完整预设与输出转换。
 
-鹿溪是应用提供的默认角色之一，固定绑定“鹿溪的工作区”，并固定开启助手管理、主题构建、画图工具、预设与工具管理、知识库和 B 站视频与图文等能力；其系统提示词默认留空并允许用户编辑。应用没有强制默认角色，旧内置助手 ID 只用于迁移清理。
+鹿溪是应用提供的默认角色之一，固定绑定“鹿溪的工作区”，并固定开启助手管理、主题构建、画图工具、预设与工具管理、世界书和 B 站视频与图文等能力；其系统提示词默认留空并允许用户编辑。应用没有强制默认角色，旧内置助手 ID 只用于迁移清理。
 
-聊天工具调用使用应用内受限工具管线：工作区文件操作、搜索、MCP、知识库与创作工具均受当前角色启用项和数据绑定范围控制。工具调用按发生顺序显示为可折叠活动时间线；助手管理工具会同时返回内部 key 与前端实际展示名称，模型向用户说明开关位置时可使用与设置页一致的名称。
+聊天工具调用使用应用内受限工具管线：工作区文件操作、搜索、MCP、世界书知识、子代理与创作工具均受当前角色启用项和数据绑定范围控制。工具调用按发生顺序显示为可折叠活动时间线；助手管理工具会同时返回内部 key 与前端实际展示名称，模型向用户说明开关位置时可使用与设置页一致的名称。
 
-## 记忆与知识库
+## 记忆与世界书知识
 
 **RP 与 NORMAL 是两套独立记忆模式。** RP 记忆按会话保存逐轮总结与可选向量，默认保留最近 20 楼、补录并发 5；NORMAL 记忆按角色保存 Markdown 记忆及其来源证据。启用嵌入模型后可进行相似度召回；没有可用的嵌入模型时不会把记忆标记为已向量化。RP 与 NORMAL 的召回、整理、补录与清空按模式隔离。
 
-知识库与角色记忆分开存储。索引任务由 WorkManager 在后台执行：整轮索引成功后才切换到新一代索引，失败时保留先前可用的索引；单个条目失败不会阻塞其它条目；中断任务在重启或下次启动时自动恢复并标记。知识库支持纯向量余弦召回，可设置 Top K 和相似度阈值；不宣称关键词/混合检索或自动注入每轮聊天。
+世界书知识内容与角色记忆分开存储。2.4.1 起原知识库能力并入世界书：前端不再有独立知识库入口，知识内容保存在对应世界书的「知识内容」分区中，权限来自 `assistant.lorebookIds`，工具只保留 `worldbook_*` 一套。索引任务由 WorkManager 在后台执行：整轮索引成功后才切换到新一代索引，失败时保留先前可用的索引；单个条目失败不会阻塞其它条目；中断任务在重启或下次启动时自动恢复并标记。支持纯向量余弦召回，可按世界书设置 Top K 与相似度阈值，并在每轮最终正文请求尾部自动注入相关片段（RP 分析阶段不注入）。
 
 文档与文档型办公文件解析后按文本分块建立索引；图片在无 Gemini 多模态嵌入时通过本地 ML Kit OCR 回退；选用 Gemini Developer API 的 `gemini-embedding-2` 时，PDF 页面与图片会以多模态分片建立视觉向量。嵌入模型绑定会在保存与索引前校验：失效时给出明确原因、列出可用模型并自动预选回退；模型变化会升级为整库重建，避免混用不同向量空间。知识库单文件导入上限为 50 MiB。
 
-知识库工具覆盖完整生命周期：`kb_list`、`kb_read`、`kb_search`、`kb_recall_test`、`kb_note_add`、`kb_note_edit`、`kb_item_delete`、`kb_rebuild`、`kb_import_file`、`kb_job_status`、`kb_item_chunks`、`kb_retry`、`kb_library_manage`。所有 `kb_*` 工具按角色当前绑定实时校验；召回测试会显示真实诊断，不会把“没有嵌入模型”误报成“阈值以上没有命中”。
-
-## Markdown 笔记
-
-笔记保存在应用本地数据库与私有附件目录中，不要求联网。阅读与预览对齐 Antheia-MD 的排版和配色：16sp/24sp 正文、736dp 版心、H1/H2 分割线、五类提示块、可点击任务框、圆角表头与横向滚动、列对齐与长文本换行、代码高亮/复制、公式、260dp 自适应 Mermaid、折叠详情以及等比图片预览/加载失败提示。编辑页采用块级所见即所得：当前块显示 Markdown 源码并聚焦，其余块实时排版；表格进入可直接输入的单元格网格，支持 Tab 切换、增删行列，阅读态可复制或导出 CSV。编辑器还支持标签、目录管理、全文子串搜索、`[[双链]]`、反向链接、附件、撤销/重做、修订恢复和回收站；手机提供编辑/源码/阅读切换，宽屏（≥720dp 且高 ≥480dp）可开启分栏。支持 Markdown 文件或文件夹导入，并可通过 ZIP 备份导出和恢复笔记。
-
-笔记与知识库保持独立。将笔记导入知识库会创建知识库副本，之后由知识库自己的索引任务处理；本地笔记的后续修改不会自动同步到该副本。
+世界书知识工具覆盖完整生命周期：`worldbook_search`、`worldbook_recall_test`、`worldbook_read`、`worldbook_knowledge_list`、`worldbook_note_add`、`worldbook_note_edit`、`worldbook_item_delete`、`worldbook_rebuild`、`worldbook_import_file`、`worldbook_job_status`、`worldbook_item_chunks`、`worldbook_retry`、`worldbook_manage`。所有工具按角色当前世界书绑定实时校验；召回测试会显示真实诊断，不会把“没有嵌入模型”误报成“阈值以上没有命中”。旧知识库迁移后，其嵌入模型若已失效会自动回退到记忆设置模型并触发重建。
 
 ## 工作区、工具与创作
 
@@ -99,7 +91,8 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 - **技能与 MCP**：技能包支持多层 metadata 编辑、catalog、内容寻址历史与分页文件工具；完整内置 `luzzy-distill-skill` 2.1.0 并默认绑定鹿溪，ZIP 导入优先根 `SKILL.md` 不拆散嵌套资料。MCP 支持 HTTP/SSE 与本地 stdio 子进程，空白配置也可删除；stdio 由用户在设置 → MCP 手动配置，模型侧仅可 `dry_run` 预览以防启动任意本地进程。
 - **系统工具**：位置获取默认关闭、授权后按需读取 GPS（兼容 Android 8–10 与 11+）；语义搜索按角色记忆模式复用 NORMAL 角色嵌入模型或 RP 记忆嵌入模型；图生图、日历删除恢复、UI 脚本管理与技能管理按角色开关。
 - **Agent 工作状态**：目标、计划、待办工具按会话保存在应用私有 `agent-work/`，聊天底部显示当前摘要并可打开完整面板。
-- **子代理团队**：主代理可派遣、等待、向子代理发送消息或中断；子代理可访问共享任务板并参与群聊；聊天底部团队摘要条提供成员、群聊与任务板完整面板。
+- **子代理与任务板**：主代理可派遣 fresh/fork 子代理、等待收件箱或指定 run 结果、发送消息或中断；子代理可访问共享任务板并参与协作；聊天底部团队摘要条与 todo/目标摘要同级，提供成员、群聊与任务板完整面板；设置页提供 DSH 对齐的深度、活跃上限、默认模型与白名单配置。
+- **多角色群聊**：在角色清单新建群聊并多选至少两个角色，使用顺序发言或成员自行判断；支持独立成员模型、群级工具/技能/预设/工作区与 RP 会话记忆；运行摘要条显示当前发言成员与进度，可停止/继续；群聊消息保留作者头像与名字快照。
 
 ## 画图与 B 站
 
@@ -112,7 +105,7 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 - 数据默认保存在本机应用私有空间（Room 数据库、DataStore 与应用私有文件）；API Key、Authorization 在日志/错误中脱敏，Cookie 不进入日志、工具输出、异常或 UI。
 - 用户头像、角色头像/背景、角色图片与角色卡图片保存在 `files/protected_media/`，不进入文件管理托管列表，清理上传文件或会话不会误删；更换头像只保留当前图片。旧版 `upload/` 中的相关图片在启动时幂等迁移并重写引用。
 - 备份页保留本地备份导入/导出与 Chatbox、Cherry Studio、DeepSeek 导入；设置页已移除「快速入门」与「赞助」入口及相关页面。删除角色时勾选「一并删除」会清理仅属于该角色的世界书与 UI 脚本，共享资源保持不动。
-- 数据库 v46 手写迁移仅新增子代理团队表组，既有笔记、知识库、会话与设置覆盖安装兼容；LuzzyRi 不注册 `migration` 快照 Provider，也不自动回写或读取 LuzzyRP 的 Key。
+- 数据库 v48 手写迁移：46→47 删除已下线本地笔记表，47→48 新增 `group_chat_run` 并扩展子代理运行字段；既有会话、角色、世界书、知识内容与设置覆盖安装兼容。LuzzyRi 不注册 `migration` 快照 Provider，也不自动回写或读取 LuzzyRP 的 Key。
 - HTML 面板由独立 WebView 渲染并禁用网络、文件/内容访问，清洗脚本、内联事件与危险 URL；字体由本地资源提供，不放开沙箱。
 - 应用包含的 Firebase 配置文件为非机密占位，分析与崩溃采集默认关闭；不保留隐藏 Debug/Extensions 页面或测试专用界面。
 
@@ -125,10 +118,9 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 <p align="center">
   <img src="docs/readme/theme-warm-gray.png" alt="暖灰浅色主题" width="240">
   <img src="docs/readme/theme-warm-gray-dark.png" alt="暖灰深色主题" width="240">
-  <img src="docs/readme/notes-preview.png" alt="Markdown 笔记预览" width="240">
 </p>
 
-<p align="center"><sub>暖灰浅色、暖灰深色与 Markdown 笔记预览</sub></p>
+<p align="center"><sub>暖灰浅色与暖灰深色主题</sub></p>
 
 <p align="center">
   <img src="docs/readme/architecture.svg" alt="LuzzyRi 产品功能与数据流示意图" width="100%">
@@ -138,12 +130,12 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 ## 下载
 
-当前版本为 **2.4.0，versionCode 205**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
+当前版本为 **2.4.1，versionCode 206**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
 
-- APK 大小：159,621,565 字节（约 152.2 MiB / 159.6 MB，包含内置 48 MB 的技能包）
-- SHA-256：`D4F93721B4F5BD77FDE583C491BBE239E9AB50C7886478E42D981B69E5ECB2EB`
+- APK 大小：159,559,877 字节（约 152.2 MiB / 159.6 MB，包含内置 48 MB 的技能包）
+- SHA-256：`C8A60BC6F6683218B9F842449379B21A73CB5D481FB25810A687749939648E00`
 
-最终验证：`:ai:testDebugUnitTest` 382 项、`:app:testGithubDebugUnitTest` 1,610 项，合计 1,992 项，0 失败、1 项既有跳过；`:app:assembleGithubDebug` 成功，`aapt2` 核对 versionCode 205 / versionName 2.4.0、native-code `arm64-v8a` `x86_64`。模拟器实测记录见 [CHANGELOG.md](CHANGELOG.md)。
+最终验证：`:ai:testDebugUnitTest` 382 项、`:app:testGithubDebugUnitTest` 1,623 项，合计 2,005 项，0 失败、1 项既有跳过；`:app:assembleGithubDebug` 成功，`aapt2` 核对 versionCode 206 / versionName 2.4.1、native-code `arm64-v8a` `x86_64`。模拟器实测记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 最低系统版本为 Android 8.0（API 26）。
 
@@ -161,7 +153,7 @@ Windows 环境使用 `gradlew.bat`。机器上若未配置 Android SDK 路径，
 
 | 目录 | 内容 |
 |---|---|
-| `app/` | Android 应用界面、聊天、角色、记忆、知识库、笔记、工作区与本地工具 |
+| `app/` | Android 应用界面、聊天、角色、多角色群聊、记忆、世界书、子代理、工作区与本地工具 |
 | `ai/` | 模型接口与 AI 调用逻辑 |
 | `document/`、`search/`、`speech/`、`mediagen/` | 文档解析、搜索、语音与媒体能力模块 |
 | `workspace/`、`terminal/`、`web/` | 工作区、终端与 Web 能力 |

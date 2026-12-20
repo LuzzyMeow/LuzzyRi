@@ -203,7 +203,9 @@ class AssistantLifecycleSupportTest {
         assertTrue(first != second)
         assertTrue(assistantFieldSchemaJson().all { it.containsKey("default") })
         val toolOptions = assistantAllToolOptions.distinct()
-        assertNotNull(toolOptions.firstOrNull { it.assistantToolKey() == "knowledge_base" })
+        assertNotNull(toolOptions.firstOrNull { it.assistantToolKey() == "worldbook" })
+        // KnowledgeBase 仅保留反序列化兼容，不再出现在可选工具目录。
+        assertTrue(toolOptions.none { it.assistantToolKey() == "knowledge_base" })
         assertNotNull(toolOptions.firstOrNull { it.assistantToolKey() == "assistant_management" })
         assertTrue(InputSchema.Obj(kotlinx.serialization.json.JsonObject(emptyMap())).properties.isEmpty())
     }

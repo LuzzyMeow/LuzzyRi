@@ -354,6 +354,8 @@
   <string name="chat_page_no_conversations">没有对话记录</string>
   <string name="chat_page_regenerate_title">重新生成标题</string>
   <string name="chat_page_save">保存</string>
+  <string name="mermaid_expand">展开全部</string>
+  <string name="mermaid_collapse">收起</string>
   <string name="chat_page_scroll_to_bottom">滚动到底部</string>
   <string name="chat_page_search_chats">搜索聊天</string>
   <string name="chat_page_today">今天</string>

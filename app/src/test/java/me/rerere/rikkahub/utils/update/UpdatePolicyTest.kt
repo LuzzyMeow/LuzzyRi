@@ -140,4 +140,69 @@ class UpdatePolicyTest {
             UpdateResumeProtocol.decide(206, 101L, range, 200L),
         )
     }
+
+    @Test
+    fun `release notes keep markdown and convert release page html images`() {
+        val raw = """
+            <p align="center">
+              <img src="https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.4.1/LuzzyRi-2.4.1-hero.png" alt="LuzzyRi 2.4.1 &amp; More" width="100%">
+            </p>
+
+            # LuzzyRi 2.4.1
+
+            **Bold** and <em>em</em>.
+
+            | 项目 | 内容 |
+            | --- | --- |
+            | 版本 | 2.4.1 |
+
+            ```markdown
+            ![代码中的图片不应被拆段](https://example.com/a.png)
+            ```
+
+            <script>alert('x')</script>
+        """.trimIndent()
+
+        val markdown = ReleaseNotesFormatter.toMarkdown(raw)
+        assertTrue(
+            markdown.contains(
+                "![LuzzyRi 2.4.1 & More](https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.4.1/LuzzyRi-2.4.1-hero.png)",
+            ),
+        )
+        assertTrue(markdown.contains("# LuzzyRi 2.4.1"))
+        assertTrue(markdown.contains("**Bold** and *em*."))
+        assertTrue(markdown.contains("| 版本 | 2.4.1 |"))
+        assertFalse(markdown.contains("<script"))
+        assertFalse(markdown.contains("alert('x')"))
+
+        val segments = ReleaseNotesFormatter.splitSegments(markdown)
+        assertTrue(segments.first() is ReleaseNotesFormatter.Segment.Image)
+        assertEquals(
+            "LuzzyRi 2.4.1 & More",
+            (segments.first() as ReleaseNotesFormatter.Segment.Image).alt,
+        )
+        assertTrue(segments.none {
+            it is ReleaseNotesFormatter.Segment.Image && it.url.contains("example.com")
+        })
+        val markdownSegments = segments.filterIsInstance<ReleaseNotesFormatter.Segment.Markdown>()
+        assertTrue(markdownSegments.any { it.content.contains("![代码中的图片不应被拆段]") })
+    }
+
+    @Test
+    fun `release note image candidates rotate through mirrors then fall back to github`() {
+        val raw =
+            "https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.4.1/LuzzyRi-2.4.1-hero.png"
+        val candidates = UpdateUrlPolicy.releaseNoteImageCandidates(raw)
+        assertEquals(UpdateUrlPolicy.MIRROR_PREFIXES.size + 1, candidates.size)
+        assertTrue(candidates.first().startsWith(UpdateUrlPolicy.MIRROR_PREFIXES.first()))
+        assertEquals(raw, candidates.last())
+        assertTrue(
+            UpdateUrlPolicy.releaseNoteImageCandidates(
+                "https://github.com/other/repo/releases/download/v1/hero.png",
+            ).isEmpty(),
+        )
+        assertTrue(
+            UpdateUrlPolicy.releaseNoteImageCandidates("https://example.com/hero.png").isEmpty(),
+        )
+    }
 }

@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.knowledge.KnowledgeIndexRecovery
+import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeMigration
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.DefaultAssistantInitializer
@@ -123,8 +125,13 @@ class RikkaHubApp : Application() {
         startWebServerIfEnabled()
 
         resumeMemoryConsolidation()
+        // 群聊运行态：上次进程中断时仍在 running 的群聊 run 标为 cancelled，用户可在聊天页继续
+        resumeGroupRuns()
+
         // Mark knowledge-base items left mid-index by the last process death as interrupted
         resumeKnowledgeIndexing()
+        // 幂等合并旧知识库到世界书，并把旧绑定迁入 settings.assistants.lorebookIds
+        migrateWorldbookKnowledge()
 
         // Increment launch count
         incrementLaunchCount()
@@ -159,6 +166,19 @@ class RikkaHubApp : Application() {
         }
     }
 
+    private fun resumeGroupRuns() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                val dao = get<AppDatabase>().groupChatRunDao()
+                dao.listRunning().forEach { run ->
+                    dao.updateStatus(run.id, me.rerere.rikkahub.data.groups.GroupRunStatus.CANCELLED, "process_interrupted")
+                }
+            }.onFailure {
+                Log.e(TAG, "resumeGroupRuns failed", it)
+            }
+        }
+    }
+
     private fun resumeMemoryConsolidation() {
         // 应用被切走后进程随时可能被冻结，等不到空闲计时结束，这时直接开始整理
         ProcessLifecycleOwner.get().lifecycle.addObserver(
@@ -172,6 +192,60 @@ class RikkaHubApp : Application() {
             }.onFailure {
                 Log.e(TAG, "resumeMemoryConsolidation failed", it)
             }
+        }
+    }
+
+    /**
+     * 世界书与知识库合并的启动迁移。
+     *
+     * 不在主线程执行，失败只记日志、不阻塞启动；可重复调用。
+     */
+    private fun migrateWorldbookKnowledge() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runWorldbookKnowledgeMigration()
+        }
+    }
+
+    private suspend fun runWorldbookKnowledgeMigration() {
+        runCatching {
+            val db = get<AppDatabase>()
+            val bases = db.knowledgeBaseDao().listFlow().first()
+            val bindingRows = db.knowledgeBaseAssistantDao().listAll()
+            val store = get<SettingsStore>()
+            val settings = store.awaitLoaded()
+            WorldbookKnowledgeMigration.run(
+                bases = bases,
+                bindings = bindingRows.map { it.assistantId to it.baseId },
+                lorebooks = settings.lorebooks,
+                assistants = settings.assistants,
+                updateLorebooks = { lorebooks ->
+                    store.update { latest ->
+                        val existingIds = latest.lorebooks.mapTo(mutableSetOf()) { it.id }
+                        latest.copy(
+                            lorebooks = latest.lorebooks + lorebooks.filter { it.id !in existingIds }
+                        )
+                    }
+                },
+                updateAssistants = { assistants ->
+                    val mergedById = assistants.associateBy { it.id }
+                    store.update { latest ->
+                        latest.copy(
+                            assistants = latest.assistants.map { current ->
+                                val updated = mergedById[current.id] ?: return@map current
+                                current.copy(lorebookIds = current.lorebookIds + updated.lorebookIds)
+                            }
+                        )
+                    }
+                },
+            )
+            KnowledgeIndexRecovery.pruneAssistantBindings(
+                db = db,
+                assistantIds = store.settingsFlow.value.assistants.map { it.id.toString() },
+            )
+            // 旧绑定只需要迁移一次；此后世界书绑定由世界书设置页 / 工具单独维护。
+            db.knowledgeBaseAssistantDao().clearAll()
+        }.onFailure {
+            Log.e(TAG, "migrateWorldbookKnowledge failed", it)
         }
     }
 
@@ -239,6 +313,8 @@ class RikkaHubApp : Application() {
             }.onFailure {
                 Log.e(TAG, "ensureDefaultAssistant failed", it)
             }
+            // 内置鹿溪由初始化器创建，创建后再跑一次幂等迁移，补上旧知识库绑定。
+            runWorldbookKnowledgeMigration()
         }
     }
 

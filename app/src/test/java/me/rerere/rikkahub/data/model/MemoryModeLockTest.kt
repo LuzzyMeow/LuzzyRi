@@ -44,7 +44,7 @@ class MemoryModeLockTest {
         assertEquals(AssistantMemoryMode.NORMAL, applied.memoryMode)
         assertEquals(
             (FIXED_SYSTEM_TOOLS + LocalToolOption.TimeInfo +
-                LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase +
+                LocalToolOption.BilibiliVideo + LocalToolOption.Worldbook +
                 LocalToolOption.AgentTeam + LocalToolOption.SemanticSearch).toSet(),
             applied.localTools.toSet(),
         )

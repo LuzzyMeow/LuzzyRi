@@ -12,6 +12,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
+import me.rerere.rikkahub.data.groups.groupMemberIds
+import me.rerere.rikkahub.data.groups.withGroupMembers
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.OrphanedBindings
@@ -57,7 +59,17 @@ class AssistantVM(
                 val target = settings.assistants.find { it.id == assistant.id }
                 if (target == null || settings.assistants.size <= 1) return@update settings
                 removed = target
-                settings.copy(assistants = settings.assistants.filter { it.id != target.id })
+                settings.copy(
+                    assistants = settings.assistants
+                        .filter { it.id != target.id }
+                        .map { assistant ->
+                            if (assistant.isGroup && target.id in assistant.groupMemberIds()) {
+                                assistant.withGroupMembers(assistant.groupMemberIds() - target.id)
+                            } else {
+                                assistant
+                            }
+                        },
+                )
             }
             // 只有真的删掉了才清理关联数据
             val target = removed ?: return@launch

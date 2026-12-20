@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.repository
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.db.dao.KnowledgeBaseDao
@@ -181,6 +182,93 @@ class KnowledgeRepository(
         deleteDirQuietly(baseDir(id))
     }
 
+    /** 世界书删除联动：知识库 id 直接取 lorebook.id.toString()。 */
+    suspend fun deleteBaseForLorebook(lorebookId: String) {
+        deleteBase(lorebookId)
+    }
+
+    /** 一次性读取全部知识库（启动迁移 / 世界书知识分区 inspector 用）。 */
+    suspend fun listBasesOnce(): List<KnowledgeBaseEntity> = baseDao.listFlow().first()
+
+    /**
+     * 确保世界书对应的 knowledge_base 存在；已存在时仅同步基础元数据，不改变条目与索引。
+     */
+    suspend fun ensureBaseForLorebook(
+        baseId: String,
+        name: String,
+        embeddingModelId: String? = null,
+        embeddingProviderId: String? = null,
+        topK: Int = KnowledgeBaseEntity.DEFAULT_TOP_K,
+        threshold: Float = 0f,
+    ): KnowledgeBaseEntity {
+        val existing = baseDao.getById(baseId)
+        if (existing != null) {
+            if (existing.name != name || existing.topK != topK || existing.threshold != threshold) {
+                if (existing.name != name) baseDao.rename(baseId, name, System.currentTimeMillis())
+                if (existing.topK != topK || existing.threshold != threshold) {
+                    baseDao.updateRagSettings(
+                        id = baseId,
+                        chunkSize = existing.chunkSize,
+                        chunkOverlap = existing.chunkOverlap,
+                        chunkStrategy = existing.chunkStrategy,
+                        chunkSeparator = existing.chunkSeparator,
+                        topK = topK,
+                        threshold = threshold,
+                        hybridSearch = existing.hybridSearch,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                }
+            }
+            if (embeddingModelId != null && (existing.embeddingModelId != embeddingModelId ||
+                    (embeddingProviderId != null && existing.embeddingProviderId != embeddingProviderId))) {
+                val dimensions = if (existing.embeddingModelId == embeddingModelId) {
+                    existing.dimensions
+                } else {
+                    0
+                }
+                baseDao.updateEmbeddingBinding(
+                    id = baseId,
+                    modelId = embeddingModelId,
+                    providerId = embeddingProviderId ?: existing.embeddingProviderId.orEmpty(),
+                    dimensions = dimensions,
+                )
+            }
+            return baseDao.getById(baseId) ?: existing
+        }
+        val now = System.currentTimeMillis()
+        val created = KnowledgeBaseEntity(
+            id = baseId,
+            name = name.trim().ifEmpty { "世界书" },
+            embeddingModelId = embeddingModelId,
+            embeddingProviderId = embeddingProviderId,
+            topK = topK.coerceIn(1, 20),
+            threshold = threshold.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
+            createdAt = now,
+            updatedAt = now,
+        )
+        baseDao.upsert(created)
+        return created
+    }
+
+    /** 世界书模型解析结果同步到 knowledge_base，供索引 Worker 与召回使用。 */
+    suspend fun syncWorldbookEmbeddingBinding(
+        baseId: String,
+        worldbookModelId: String?,
+        worldbookProviderId: String?,
+    ) {
+        val base = baseDao.getById(baseId) ?: return
+        if (worldbookModelId == null) return
+        val modelChanged = base.embeddingModelId != worldbookModelId
+        val providerChanged = worldbookProviderId != null && base.embeddingProviderId != worldbookProviderId
+        if (!modelChanged && !providerChanged) return
+        baseDao.updateEmbeddingBinding(
+            baseId,
+            worldbookModelId,
+            worldbookProviderId ?: base.embeddingProviderId.orEmpty(),
+            if (modelChanged) 0 else base.dimensions,
+        )
+    }
+
     // ---- 角色绑定 ----
 
     /** 该角色可访问的库 id 集合。工具的作用域强制只认这个结果。 */
@@ -232,6 +320,29 @@ class KnowledgeRepository(
      */
     suspend fun pruneAssistantBindings(assistantIds: Collection<String>) {
         bindingDao.deleteNotInAssistants(assistantIds.toList())
+    }
+
+    suspend fun allAssistantBindingsOnce(): List<KnowledgeBaseAssistantEntity> = bindingDao.listAll()
+
+    /**
+     * 以 settings.assistants.lorebookIds 为新绑定事实源，镜像维护旧关联表：
+     * - 仅用于兼容仍可能读取 `knowledge_base_assistant` 的旧入口/旧备份逻辑；
+     * - 不会反向写回或修改角色的 lorebookIds。
+     */
+    suspend fun mirrorAssistantLorebookBindings(
+        assistantId: String,
+        lorebookIds: Collection<String>,
+    ) {
+        val current = bindingDao.listBaseIdsByAssistant(assistantId).toSet()
+        val targets = lorebookIds.filterTo(mutableSetOf()) { baseId -> baseDao.getById(baseId) != null }
+        (current - targets).forEach { baseId -> bindingDao.delete(baseId, assistantId) }
+        val now = System.currentTimeMillis()
+        val toAdd = targets - current
+        if (toAdd.isNotEmpty()) {
+            bindingDao.upsertAll(
+                toAdd.map { baseId -> KnowledgeBaseAssistantEntity(baseId, assistantId, now) }
+            )
+        }
     }
 
     // ---- 条目 ----
@@ -322,52 +433,6 @@ class KnowledgeRepository(
     }
 
     suspend fun getNote(itemId: String): String? = noteDao.getByItemId(itemId)?.markdown
-
-    /**
-     * Explicitly imports a local Markdown note as an independent knowledge-base copy.
-     *
-     * Re-importing the same local note into the same base refreshes that copy and resets its
-     * indexing state. The knowledge base never reads the local note table afterwards.
-     */
-    suspend fun importLocalNote(
-        baseId: String,
-        parentId: String?,
-        sourceNoteId: String,
-        title: String,
-        markdown: String,
-    ): String {
-        require(markdown.length <= KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
-            "Markdown exceeds the knowledge-note size limit"
-        }
-        val now = System.currentTimeMillis()
-        val sourceUri = "luzzi-note://note/$sourceNoteId"
-        val existing = itemDao.listByBase(baseId).firstOrNull { it.sourceUri == sourceUri }
-        val itemId = existing?.id ?: Uuid.random().toString()
-        val item = KnowledgeItemEntity(
-            id = itemId,
-            baseId = baseId,
-            parentId = existing?.parentId ?: parentId,
-            type = KnowledgeItemEntity.TYPE_NOTE,
-            title = title.trim().ifBlank { "Untitled note" },
-            sourceUri = sourceUri,
-            sizeBytes = markdown.toByteArray(Charsets.UTF_8).size.toLong(),
-            contentHash = null,
-            status = KnowledgeItemEntity.STATUS_IDLE,
-            errorCode = null,
-            errorMessage = null,
-            chunkCount = 0,
-            indexedGeneration = 0,
-            sortOrder = existing?.sortOrder ?: 0,
-            createdAt = existing?.createdAt ?: now,
-            updatedAt = now,
-        )
-        itemDao.upsertNoteBundle(
-            item = item,
-            note = KnowledgeNoteEntity(itemId, markdown, now),
-        )
-        refreshItemCount(baseId)
-        return itemId
-    }
 
     // ---- 链接快照 ----
 

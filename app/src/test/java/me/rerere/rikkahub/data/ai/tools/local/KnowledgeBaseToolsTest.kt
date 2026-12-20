@@ -245,6 +245,12 @@ class KnowledgeBaseToolsTest {
         assertEquals(LocalToolOption.KnowledgeBase, decoded)
         // 鹿溪专属固定工具独立于通用工具列表。
         assertFalse(LocalToolOption.KnowledgeBase in ALL_LOCAL_TOOL_OPTIONS)
+        assertFalse(LocalToolOption.KnowledgeBase in FIXED_SYSTEM_TOOLS)
+        val worldbook = Json.encodeToString(LocalToolOption.serializer(), LocalToolOption.Worldbook)
+        assertEquals("""{"type":"worldbook"}""", worldbook)
+        assertEquals(LocalToolOption.Worldbook, Json.decodeFromString(LocalToolOption.serializer(), worldbook))
+        assertTrue(LocalToolCatalog.specs.any { it.option == LocalToolOption.Worldbook })
+        assertTrue(LocalToolCatalog.specs.none { it.option == LocalToolOption.KnowledgeBase })
     }
 
     // ---- 作用域：未绑定 ----

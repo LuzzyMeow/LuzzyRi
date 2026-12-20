@@ -1,8 +1,8 @@
 # 对话内工具管理协议
 
-状态：生效，对应 LuzzyRi 2.4.0 / 205。
+状态：生效，对应 LuzzyRi 2.4.1 / 206。
 
-本文是 `worldbook_*`、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
+本文是 `worldbook_*`（含合并后的世界书知识内容工具）、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
 
 ## 0. 通用约定
 
@@ -93,6 +93,28 @@
 - `sort_by` 支持 `manifest`、`title`、`priority`、`enabled`、`keyword_count`；`sort_order` 支持 `asc`、`desc`。
 - `worldbook_list` 默认不展开条目；只有 `include_entries=true` 才包含条目摘要，`include_content=true` 进一步包含正文。
 - 所有写入返回最终条目或世界书快照、`modified_fields` 与 `changed_fields`。删除返回 `snapshot`，可用于 `worldbook_restore` / `worldbook_entry_restore`。
+
+### 1.5 世界书知识内容工具（合并原知识库）
+
+2.4.1 起原 `knowledge_base` 工具并入 Code 分组的 `LocalToolOption.Worldbook`，只注册一套世界书工具；旧设置值 `knowledge_base` 在归一化时迁移，模型可见描述中不保留 `kb_*` 旧名。
+
+| 工具 | 用途 | 主要参数 |
+|---|---|---|
+| `worldbook_search` | 在已绑定世界书知识中做向量召回 | `query`、`top_k`、`base_id` 可选 |
+| `worldbook_recall_test` | 只读召回诊断与测试 | `query`、`base_id` 可选、`top_k` |
+| `worldbook_read` | 读取知识条目正文或指定分块 | `item_id`、`chunk_ordinal` 可选 |
+| `worldbook_knowledge_list` | 列出已绑定世界书知识内容及条目 | `base_id` 可选 |
+| `worldbook_note_add` / `worldbook_note_edit` | 新增/编辑知识内容 Markdown 笔记 | `base_id`、`title`、`markdown` / `item_id` |
+| `worldbook_import_file` | 从工作区/上传/URI 导入文件并排队索引 | `base_id`、`path`、`title`、`parent_id` |
+| `worldbook_item_delete` / `worldbook_rebuild` / `worldbook_retry` | 批量维护条目与索引 | `item_id`/`item_ids`、`base_id` |
+| `worldbook_job_status` / `worldbook_item_chunks` | 查看索引进度、失败原因与分块 | `base_id`、`include_items`、`item_id` |
+| `worldbook_manage` | 列出/删除知识内容或绑定/解绑当前角色 | `action`、`base_id` |
+
+- 权限统一按当前角色的 `assistant.lorebookIds` 实时校验；跨角色、未绑定世界书、旧绑定表中的孤立记录不得读取。`worldbook_manage` 的 bind/unbind 更新 `assistant.lorebookIds`；世界书本身的新建/改名/删除仍走 `worldbook_create/update/delete`。
+- 世界书 knowledge base 的 `base_id` 固定为世界书 UUID 字符串。删除世界书同时删除知识条目、向量与私有文件；删除知识内容不等同删除世界书。
+- 嵌入模型：世界书显式有效模型优先；显式失效时回退到记忆设置启用的嵌入模型（`rpMemory.embeddingModelId`；全局未启用时 NORMAL 可回退 `assistant.memoryEmbeddingModelId`）并同步重建索引；无模型/无效返回明确诊断，不混用不同向量空间。
+- 单文件导入上限 50 MiB，支持文档/PDF/图片/文本/Office 现代格式与 Markdown 笔记；旧二进 Office 格式返回错误并提示 Craft 转换。索引使用 WorkManager 单队列与代次切换，失败保留旧代索引；错误原因写入诊断/条目字段。
+- 自动召回在每轮最终正文请求尾部注入相关片段（不写 system、不写持久消息、RP 分析阶段不注入）；召回失败或未配置模型静默降级。
 
 ## 2. Skill 管理工具
 

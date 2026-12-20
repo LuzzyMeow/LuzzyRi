@@ -23,6 +23,10 @@ const val SUB_AGENT_LEAD_RUN_ID = "lead"
 class SubAgentCollaboration(
     private val store: SubAgentStore,
 ) {
+    private companion object {
+        const val MAX_TASKS = 256
+    }
+
     private val teamLocks = ConcurrentHashMap<String, Mutex>()
     private val teamCreateMutex = Mutex()
 
@@ -57,12 +61,40 @@ class SubAgentCollaboration(
     suspend fun resolveRun(teamId: String, nameOrId: String): SubAgentRunEntity? {
         val query = nameOrId.trim()
         if (query.isEmpty()) return null
-        return store.findRun(query)?.takeIf { it.teamId == teamId }
-            ?: store.listRuns(teamId).firstOrNull { it.name == query || it.displayName == query }
+        val runs = store.listRuns(teamId)
+        store.findRun(query)?.takeIf { it.teamId == teamId }?.let { return it }
+        val matchingPath = runs.filter { runPath(it, runs) == query }
+        if (matchingPath.size == 1) return matchingPath.single()
+        val matchingName = runs.filter { it.name == query || it.displayName == query }
+        return matchingName.singleOrNull()
     }
 
-    suspend fun listAgentViews(teamId: String): List<SubAgentAgentView> = store.listRuns(teamId).map {
-        SubAgentAgentView(it.id, it.name, it.displayName, it.role, it.status, it.depth, it.errorMessage)
+    suspend fun listAgentViews(teamId: String): List<SubAgentAgentView> {
+        val runs = store.listRuns(teamId)
+        return listOf(
+            SubAgentAgentView(
+                id = SUB_AGENT_LEAD_RUN_ID,
+                name = SUB_AGENT_LEAD_RUN_ID,
+                displayName = "主代理",
+                role = null,
+                status = RunStatus.RUNNING,
+                depth = 0,
+                errorMessage = null,
+            ),
+        ) + runs.map { run ->
+            SubAgentAgentView(
+                id = run.id,
+                name = runPath(run, runs),
+                displayName = run.displayName,
+                role = run.role,
+                status = run.status,
+                depth = run.depth,
+                errorMessage = run.errorMessage,
+                description = run.taskDescription,
+                providerId = run.providerId,
+                modelId = run.modelId,
+            )
+        }
     }
 
     suspend fun listMessages(teamId: String): List<SubAgentMessageEntity> = store.listMessages(teamId)
@@ -168,14 +200,24 @@ class SubAgentCollaboration(
 
     suspend fun createTask(request: TaskCreateRequest): SubAgentTaskEntity = withTeamLock(request.teamId) {
         require(request.subject.isNotBlank()) { "任务标题不能为空" }
+        require(request.description.isNotBlank()) { "任务详情不能为空" }
+        require(request.createdByRunId == SUB_AGENT_LEAD_RUN_ID ||
+            store.findRun(request.createdByRunId)?.teamId == request.teamId) {
+            "创建者 Agent 不属于当前 Team"
+        }
         val current = store.listTasks(request.teamId)
+        require(current.size < MAX_TASKS) { "任务板最多保留 $MAX_TASKS 个活动任务" }
         require(request.blockedBy.distinct().size == request.blockedBy.size) { "任务依赖不能重复" }
         require(request.blockedBy.all { id -> current.any { it.id == id } }) { "任务依赖不存在" }
+        val subject = request.subject.trim()
+        val description = request.description.trim()
+        require(subject.length <= 200) { "任务标题不能超过 200 个字符" }
+        require(description.length <= 16_384) { "任务详情不能超过 16384 个字符" }
         val task = SubAgentTaskEntity(
             id = "task-" + UUID.randomUUID(),
             teamId = request.teamId,
-            subject = request.subject.trim().take(200),
-            description = request.description.trim().take(16_384),
+            subject = subject,
+            description = description,
             blockedByJson = encodeList(request.blockedBy),
             writeScopesJson = encodeList(request.writeScopes.map(::normalizeScope).filter { it.isNotEmpty() }.distinct()),
             createdByRunId = request.createdByRunId,
@@ -210,8 +252,10 @@ class SubAgentCollaboration(
                 "执行者 Agent 不属于当前 Team"
             }
         }
+        val actorRunId = requireNotNull(request.actorRunId) { "任务修改缺少 actorRunId" }
+        val isLead = actorRunId == SUB_AGENT_LEAD_RUN_ID
         // 子代理不能把任务改派/指派给其他 Team 的 run。
-        request.ownerRunId?.takeIf { it != SUB_AGENT_LEAD_RUN_ID }?.let { owner ->
+        request.ownerRunId?.takeIf { it.isNotBlank() && it != SUB_AGENT_LEAD_RUN_ID }?.let { owner ->
             require(store.findRun(owner)?.teamId == current.teamId) {
                 "负责人 Agent 不属于当前 Team"
             }
@@ -224,6 +268,12 @@ class SubAgentCollaboration(
         require(current.revision == request.expectedRevision) { "任务 revision 已变化，请重新读取后再更新" }
         require(current.status != TaskStatus.DELETED) { "任务已经删除" }
         val all = store.listTasks(current.teamId)
+        val isOwner = current.ownerRunId == actorRunId
+        if (request.action == "reassign") {
+            require(isLead) { "只有主代理可以改派任务" }
+        } else if (request.action != "claim") {
+            require(isLead || isOwner) { "任务修改需要负责人或主代理权限" }
+        }
         val blockedBy = request.blockedBy ?: decodeList(current.blockedByJson)
         require(blockedBy.none { it == current.id }) { "任务不能依赖自己" }
         require(blockedBy.distinct().size == blockedBy.size) { "任务依赖不能重复" }
@@ -231,6 +281,9 @@ class SubAgentCollaboration(
         val nextStatus = when (request.action) {
             "claim" -> {
                 require(current.status == TaskStatus.PENDING) { "只有待处理任务可以认领" }
+                require(current.ownerRunId == null || current.ownerRunId == actorRunId) {
+                    "任务已由其他成员认领"
+                }
                 require(blockedBy.all { id -> all.first { it.id == id }.status == TaskStatus.COMPLETED }) {
                     "前置任务尚未完成"
                 }
@@ -249,15 +302,35 @@ class SubAgentCollaboration(
                 TaskStatus.PENDING
             }
             "delete" -> TaskStatus.DELETED
-            "edit", "set_dependencies", "reassign" -> current.status
+            "edit", "set_dependencies" -> current.status
+            "reassign" -> if (request.ownerRunId == null) TaskStatus.PENDING else TaskStatus.IN_PROGRESS
             else -> error("不支持的任务操作")
         }
+        if (request.action == "edit") {
+            require(request.subject != null || request.description != null || request.writeScopes != null) {
+                "edit 至少需要 subject、description 或 write_scopes"
+            }
+        }
+        if (request.action == "set_dependencies") {
+            require(request.blockedBy != null) { "set_dependencies 需要 blocked_by" }
+        }
+        if (request.action == "reassign") {
+            require(current.status == TaskStatus.PENDING || current.status == TaskStatus.IN_PROGRESS) {
+                "只有待处理或进行中的任务可以改派"
+            }
+        }
+        if (request.action == "delete") {
+            val dependent = all.firstOrNull { it.id != current.id && current.id in decodeList(it.blockedByJson) }
+            require(dependent == null) { "任务仍被活动任务依赖：" + dependent?.subject }
+        }
         require(request.subject == null || request.subject.isNotBlank()) { "任务标题不能为空" }
+        require(request.subject == null || request.subject.trim().length <= 200) { "任务标题不能超过 200 个字符" }
+        require(request.description == null || request.description.trim().length <= 16_384) { "任务详情不能超过 16384 个字符" }
         val ownerCleared = request.action in setOf("release", "reopen", "delete")
         val requestedOwner = when {
             ownerCleared -> null
-            request.ownerRunId != null -> request.ownerRunId
-            request.action == "claim" -> request.actorRunId ?: current.ownerRunId
+            request.action == "reassign" -> request.ownerRunId?.takeIf { it.isNotBlank() }
+            request.action == "claim" -> actorRunId
             else -> current.ownerRunId
         }
         val ownerChanged = requestedOwner != current.ownerRunId
@@ -265,12 +338,15 @@ class SubAgentCollaboration(
             requestedOwner == null -> null
             !ownerChanged && request.ownerName == null -> current.ownerName
             request.ownerName != null -> request.ownerName
-            else -> store.findRun(requestedOwner)?.displayName ?: requestedOwner
+            else -> store.findRun(requestedOwner)?.let { run ->
+                val runs = store.listRuns(current.teamId)
+                runPath(run, runs)
+            } ?: requestedOwner
         }
         val next = current.copy(
             revision = current.revision + 1,
-            subject = request.subject?.trim()?.take(200) ?: current.subject,
-            description = request.description?.trim()?.take(16_384) ?: current.description,
+            subject = request.subject?.trim() ?: current.subject,
+            description = request.description?.trim() ?: current.description,
             status = nextStatus,
             ownerRunId = requestedOwner,
             ownerName = resolvedOwnerName,
@@ -299,7 +375,7 @@ class SubAgentCollaboration(
         val blockedBy = decodeList(task.blockedByJson)
         val scopes = decodeList(task.writeScopesJson)
         val ready = blockedBy.all { id -> all.firstOrNull { it.id == id }?.status == TaskStatus.COMPLETED }
-        val warnings = if (task.status == TaskStatus.IN_PROGRESS) {
+        val warnings = if (task.status == TaskStatus.IN_PROGRESS || task.status == TaskStatus.PENDING) {
             all.filter { it.id != task.id && it.status == TaskStatus.IN_PROGRESS }
                 .flatMap { other ->
                     val otherScopes = decodeList(other.writeScopesJson)
@@ -332,8 +408,28 @@ class SubAgentCollaboration(
         runCatching { subAgentJson.parseToJsonElement(value).jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull } }
             .getOrDefault(emptyList())
 
-    private fun normalizeScope(value: String): String =
-        value.trim().replace('\\', '/').trim('/').lowercase()
+    private fun normalizeScope(value: String): String {
+        val normalized = value.trim().replace('\\', '/').removePrefix("./").trimEnd('/')
+        val segments = normalized.split('/')
+        require(normalized.isNotEmpty() && !normalized.startsWith('/') &&
+            !Regex("^[a-zA-Z]:").containsMatchIn(normalized) &&
+            segments.none { it.isEmpty() || it == "." || it == ".." }) {
+            "write_scope 必须是相对工作区路径，且不能包含空段、. 或 .."
+        }
+        return normalized
+    }
+
+    private fun runPath(run: SubAgentRunEntity, runs: List<SubAgentRunEntity>): String {
+        val byId = runs.associateBy { it.id }
+        val names = mutableListOf<String>()
+        var current: SubAgentRunEntity? = run
+        val seen = mutableSetOf<String>()
+        while (current != null && seen.add(current.id)) {
+            names += current.name
+            current = current.parentRunId?.let(byId::get)
+        }
+        return names.asReversed().joinToString("/")
+    }
 
     private fun scopesOverlap(left: String, right: String): Boolean =
         left == right || left.startsWith(right + "/") || right.startsWith(left + "/")

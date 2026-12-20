@@ -14,6 +14,7 @@ import me.rerere.rikkahub.data.craft.CraftUpdateChecker
 import me.rerere.rikkahub.data.craft.CraftWorkspaceCleanup
 import me.rerere.rikkahub.data.craft.PythonRuntimeManager
 import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.ProtectedMediaMigration
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -25,7 +26,6 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryEmbeddingRepository
 import me.rerere.rikkahub.data.repository.MemoryFactSourceRepository
-import me.rerere.rikkahub.data.repository.NoteRepository
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.subagents.ProviderSubAgentExecutor
@@ -33,6 +33,7 @@ import me.rerere.rikkahub.data.subagents.SubAgentCollaboration
 import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
 import me.rerere.rikkahub.data.subagents.SubAgentExecutor
 import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
+import me.rerere.rikkahub.data.groups.GroupChatExecutor
 import me.rerere.rikkahub.data.subagents.SubAgentRepository
 import me.rerere.rikkahub.data.subagents.SubAgentStore
 import me.rerere.rikkahub.data.skills.SkillManager
@@ -87,9 +88,6 @@ val repositoryModule = module {
         FavoriteRepository(get())
     }
 
-    single {
-        NoteRepository(context = get(), dao = get())
-    }
 
     single {
         val context: Context = get()
@@ -222,6 +220,30 @@ val repositoryModule = module {
     }
 
     single<SubAgentRepository> { SubAgentRepository(get()) }
+    single {
+        GroupChatExecutor(
+            settingsStore = get(),
+            providerManager = get(),
+            conversationRepository = get(),
+            requestFactory = get(),
+            runDaoProvider = { get<AppDatabase>().groupChatRunDao() },
+            appScope = get<AppScope>(),
+        )
+    }
+    single {
+        me.rerere.rikkahub.data.repository.KnowledgeRepository(
+            filesRoot = get<Context>().applicationContext.filesDir,
+            groupDao = get<AppDatabase>().knowledgeBaseGroupDao(),
+            baseDao = get<AppDatabase>().knowledgeBaseDao(),
+            bindingDao = get<AppDatabase>().knowledgeBaseAssistantDao(),
+            itemDao = get<AppDatabase>().knowledgeItemDao(),
+            noteDao = get<AppDatabase>().knowledgeNoteDao(),
+            urlSnapshotDao = get<AppDatabase>().knowledgeUrlSnapshotDao(),
+            chunkDao = get<AppDatabase>().knowledgeChunkDao(),
+            embeddingDao = get<AppDatabase>().knowledgeEmbeddingDao(),
+            indexRunDao = get<AppDatabase>().knowledgeIndexRunDao(),
+        )
+    }
     single<SubAgentStore> { get<SubAgentRepository>() }
     single { SubAgentCollaboration(get<SubAgentStore>()) }
     single { SubAgentToolRegistry() }
@@ -244,6 +266,7 @@ val repositoryModule = module {
             get(),
             get<AppScope>(),
             get<SubAgentCollaboration>(),
+            settingsStore = get(),
         ).also { coordinator ->
             get<AppScope>().launch(Dispatchers.IO) { coordinator.recoverInterruptedRuns() }
         }

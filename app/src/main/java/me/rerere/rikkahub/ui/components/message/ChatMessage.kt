@@ -66,6 +66,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
@@ -95,6 +96,7 @@ import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.RP_DEDUP_TITLE
 import me.rerere.rikkahub.data.model.RpMemoryEntry
@@ -448,6 +450,7 @@ fun ChatMessage(
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        val speakerSnapshot = message.authorAssistantId
         if (!message.parts.isEmptyUIMessage()) {
             Row(
                 modifier = Modifier
@@ -455,13 +458,35 @@ fun ChatMessage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                ChatMessageAssistantAvatar(
-                    message = message,
-                    model = model,
-                    assistant = assistant,
-                    loading = loading,
-                    modifier = Modifier.weight(1f)
-                )
+                if (speakerSnapshot != null && message.role == MessageRole.ASSISTANT) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        UIAvatar(
+                            name = message.authorName.orEmpty(),
+                            value = message.authorAvatarUrl?.takeIf { it.isNotBlank() }
+                                ?.let { Avatar.Image(it) }
+                                ?: Avatar.Dummy,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Text(
+                            text = message.authorName.orEmpty().ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    ChatMessageAssistantAvatar(
+                        message = message,
+                        model = model,
+                        assistant = assistant,
+                        loading = loading,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 ChatMessageUserAvatar(
                     message = message,
                     avatar = settings.userAvatar,

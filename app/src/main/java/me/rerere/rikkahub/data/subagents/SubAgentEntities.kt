@@ -41,6 +41,9 @@ data class SubAgentRunEntity(
     val role: String? = null,
     @ColumnInfo(name = "context_mode") val contextMode: String,
     @ColumnInfo(name = "model_id") val modelId: String? = null,
+    @ColumnInfo(name = "provider_id") val providerId: String? = null,
+    @ColumnInfo(name = "reasoning_effort") val reasoningEffort: String? = null,
+    @ColumnInfo(name = "task_description") val taskDescription: String? = null,
     @ColumnInfo(name = "agent_type") val agentType: String? = null,
     @ColumnInfo(name = "workspace_cwd") val workspaceCwd: String? = null,
     val depth: Int = 0,
@@ -58,6 +61,7 @@ data class SubAgentRunEntity(
     @ColumnInfo(name = "started_at") val startedAt: Long? = null,
     @ColumnInfo(name = "finished_at") val finishedAt: Long? = null,
     @ColumnInfo(name = "cancel_requested_at") val cancelRequestedAt: Long? = null,
+    @ColumnInfo(name = "completed_context_json") val completedContextJson: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     val revision: Long = 0,
@@ -146,6 +150,9 @@ data class SubAgentAgentView(
     val status: String,
     val depth: Int,
     val errorMessage: String?,
+    val description: String? = null,
+    val providerId: String? = null,
+    val modelId: String? = null,
 )
 
 @Serializable
@@ -160,4 +167,10 @@ data class SubAgentMessageView(
     val status: String,
     val createdAt: Long,
     val readAt: Long?,
+)
+
+@Serializable
+data class SubAgentInboxWaitResult(
+    val timedOut: Boolean,
+    val messages: List<SubAgentMessageView>,
 )

@@ -18,6 +18,8 @@ import me.rerere.rikkahub.data.db.migrations.Migration_42_43
 import me.rerere.rikkahub.data.db.migrations.Migration_43_44
 import me.rerere.rikkahub.data.db.migrations.Migration_44_45
 import me.rerere.rikkahub.data.db.migrations.Migration_45_46
+import me.rerere.rikkahub.data.db.migrations.Migration_46_47
+import me.rerere.rikkahub.data.db.migrations.Migration_47_48
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
 import java.io.File
 
@@ -41,11 +43,15 @@ internal object AppDatabaseFactory {
                 Migration_43_44,
                 Migration_44_45,
                 Migration_45_46,
+                Migration_46_47,
+                Migration_47_48,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     // 旧版本搜索用 jieba 分词，会把词典解压到这里（约 14MB），现在不再需要
                     File(context.filesDir, "simple_dict").takeIf { it.exists() }?.deleteRecursively()
+                    // 本地 Markdown 笔记功能已移除，清理旧附件与历史快照目录
+                    File(context.filesDir, "notes").takeIf { it.exists() }?.deleteRecursively()
                     createMessageFtsTables(db)
                 }
             })

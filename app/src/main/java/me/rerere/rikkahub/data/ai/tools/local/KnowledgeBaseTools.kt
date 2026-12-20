@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -36,6 +37,70 @@ object KnowledgeToolNames {
         IMPORT_FILE, JOB_STATUS, ITEM_CHUNKS, RETRY, LIBRARY_MANAGE,
     )
 }
+
+/**
+ * 世界书与知识库合并后的对外工具名。
+ *
+ * 仍沿用原 KnowledgeBase 实现，但 UI/模型侧只展示一套“世界书 · …”工具；
+ * 权限统一来自 assistant.lorebookIds，不再从 knowledge_base_assistant 读取新绑定。
+ */
+object WorldbookKnowledgeToolNames {
+    const val SEARCH = "worldbook_search"
+    const val RECALL_TEST = "worldbook_recall_test"
+    const val READ = "worldbook_read"
+    const val LIST = "worldbook_knowledge_list"
+    const val ADD_NOTE = "worldbook_note_add"
+    const val EDIT_NOTE = "worldbook_note_edit"
+    const val DELETE_ITEM = "worldbook_item_delete"
+    const val REBUILD = "worldbook_rebuild"
+    const val IMPORT_FILE = "worldbook_import_file"
+    const val JOB_STATUS = "worldbook_job_status"
+    const val ITEM_CHUNKS = "worldbook_item_chunks"
+    const val RETRY = "worldbook_retry"
+    const val MANAGE = "worldbook_manage"
+
+    val ALL = setOf(
+        SEARCH, RECALL_TEST, READ, LIST, ADD_NOTE, EDIT_NOTE, DELETE_ITEM, REBUILD,
+        IMPORT_FILE, JOB_STATUS, ITEM_CHUNKS, RETRY, MANAGE,
+    )
+
+    private val legacyToNew = mapOf(
+        KnowledgeToolNames.SEARCH to SEARCH,
+        KnowledgeToolNames.RECALL_TEST to RECALL_TEST,
+        KnowledgeToolNames.READ to READ,
+        KnowledgeToolNames.LIST to LIST,
+        KnowledgeToolNames.ADD_NOTE to ADD_NOTE,
+        KnowledgeToolNames.EDIT_NOTE to EDIT_NOTE,
+        KnowledgeToolNames.DELETE_ITEM to DELETE_ITEM,
+        KnowledgeToolNames.REBUILD to REBUILD,
+        KnowledgeToolNames.IMPORT_FILE to IMPORT_FILE,
+        KnowledgeToolNames.JOB_STATUS to JOB_STATUS,
+        KnowledgeToolNames.ITEM_CHUNKS to ITEM_CHUNKS,
+        KnowledgeToolNames.RETRY to RETRY,
+        KnowledgeToolNames.LIBRARY_MANAGE to MANAGE,
+    )
+
+    fun fromLegacyOrNew(name: String): String = legacyToNew[name] ?: name
+}
+
+private fun String.worldbookKnowledgeDescription(): String = this
+    .replace("knowledge base", "worldbook knowledge content")
+    .replace("library", "worldbook")
+    .replace("Libraries", "Worldbooks")
+    .replace("libraries", "worldbooks")
+    .replace("kb_list", WorldbookKnowledgeToolNames.LIST)
+    .replace("kb_read", WorldbookKnowledgeToolNames.READ)
+    .replace("kb_search", WorldbookKnowledgeToolNames.SEARCH)
+    .replace("kb_job_status", WorldbookKnowledgeToolNames.JOB_STATUS)
+    .replace("kb_item_chunks", WorldbookKnowledgeToolNames.ITEM_CHUNKS)
+    .replace("kb_rebuild", WorldbookKnowledgeToolNames.REBUILD)
+    .replace("kb_retry", WorldbookKnowledgeToolNames.RETRY)
+    .replace("kb_recall_test", WorldbookKnowledgeToolNames.RECALL_TEST)
+    .replace("kb_note_add", WorldbookKnowledgeToolNames.ADD_NOTE)
+    .replace("kb_note_edit", WorldbookKnowledgeToolNames.EDIT_NOTE)
+    .replace("kb_item_delete", WorldbookKnowledgeToolNames.DELETE_ITEM)
+    .replace("kb_import_file", WorldbookKnowledgeToolNames.IMPORT_FILE)
+    .replace("kb_library_manage", WorldbookKnowledgeToolNames.MANAGE)
 
 /** 单次 `kb_search` 最多返回多少条命中；`topK` 参数再大也压到这个上限。 */
 internal const val KB_SEARCH_MAX_TOP_K = 20
@@ -142,6 +207,66 @@ internal fun buildKnowledgeBaseTools(scope: KnowledgeBaseScope): List<Tool> = li
     buildKbRetryTool(scope),
     buildKbLibraryManageTool(scope),
 )
+
+/** 只注册一套世界书知识工具（显示名由中文描述中的“世界书”语义承担）。 */
+internal fun buildWorldbookKnowledgeTools(scope: KnowledgeBaseScope): List<Tool> =
+    buildKnowledgeBaseTools(scope).map { tool ->
+        val renamed = WorldbookKnowledgeToolNames.fromLegacyOrNew(tool.name)
+        if (renamed == WorldbookKnowledgeToolNames.MANAGE) {
+            tool.copy(
+                name = renamed,
+                description = "世界书 · 知识内容管理（list/delete/bind/unbind）：列出世界书知识内容状态、删除知识内容，" +
+                    "或调整当前角色与世界书知识内容的绑定；世界书本身仍通过 worldbook_create / worldbook_update 管理。",
+                parameters = {
+                    InputSchema.Obj(
+                        properties = buildJsonObject {
+                            put("action", buildJsonObject {
+                                put("type", "string")
+                                put("enum", buildJsonArray {
+                                    listOf("list", "delete", "bind", "unbind").forEach { add(JsonPrimitive(it)) }
+                                })
+                                put("description", "list | delete | bind | unbind")
+                            })
+                            put("base_id", buildJsonObject {
+                                put("type", "string")
+                                put("description", "Worldbook id (required for delete/bind/unbind)")
+                            })
+                        },
+                        required = listOf("action"),
+                    )
+                },
+            )
+        } else {
+            tool.copy(
+                name = renamed,
+                description = "世界书 · 知识内容工具（含世界书条目 + 文件知识检索/召回）。" +
+                    tool.description.worldbookKnowledgeDescription(),
+                parameters = {
+                    when (val schema = tool.parameters()) {
+                        is InputSchema.Obj -> InputSchema.Obj(
+                            properties = JsonObject(
+                                schema.properties.mapValues { (_, value) ->
+                                    val property = value as? JsonObject ?: return@mapValues value
+                                    val description = (property["description"] as? JsonPrimitive)
+                                        ?.contentOrNull
+                                        ?: return@mapValues value
+                                    JsonObject(
+                                        property + (
+                                            "description" to JsonPrimitive(
+                                                description.worldbookKnowledgeDescription()
+                                            )
+                                        )
+                                    )
+                                }
+                            ),
+                            required = schema.required,
+                        )
+                        else -> schema
+                    }
+                },
+            )
+        }
+    }
 
 private fun buildKbSearchTool(scope: KnowledgeBaseScope): Tool = Tool(
     name = KnowledgeToolNames.SEARCH,
@@ -745,9 +870,9 @@ internal fun diagnoseJson(
 
 /** 没有绑定任何库时的统一错误：模型与用户都能看懂，且不会把它误当成「库里没内容」。 */
 internal const val NOT_BOUND_MESSAGE: String =
-    "This character is not bound to any knowledge library, so there is nothing to search. " +
-        "Tell the user to open the character's tool settings, enable the knowledge base tool, " +
-        "and bind at least one library."
+    "This character is not bound to any worldbook with knowledge content, so there is nothing to search. " +
+        "Tell the user to open worldbook settings, bind at least one worldbook to the character, " +
+        "and enable the worldbook tool."
 
 internal fun errorOutput(message: String): List<UIMessagePart> = toolOutput { put("error", message) }
 

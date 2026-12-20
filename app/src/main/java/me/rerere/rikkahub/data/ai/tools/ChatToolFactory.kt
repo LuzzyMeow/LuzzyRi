@@ -209,7 +209,16 @@ class ChatToolFactory(
             }
             if (LocalToolOption.PresetToolManagement in assistant.effectiveLocalTools) {
                 addAll(buildSelfBindingTools(settingsStore, conversationRepository, ownerId))
-                addAll(buildSelfResourceTools(settingsStore, conversationRepository, skillManager, mcpManager, ownerId))
+                addAll(
+                    buildSelfResourceTools(
+                        store = settingsStore,
+                        conversations = conversationRepository,
+                        skills = skillManager,
+                        mcp = mcpManager,
+                        ownerId = ownerId,
+                        onWorldbookDeleted = { id -> localTools.deleteWorldbookKnowledge(id) },
+                    )
+                )
             }
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))

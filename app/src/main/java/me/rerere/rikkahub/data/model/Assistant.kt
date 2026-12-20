@@ -74,12 +74,24 @@ data class Assistant(
     val defaultEmbeddingPicked: Boolean = false, // 默认助手是否已经自动选过向量模型
     val builtInSkillsSeen: Set<String> = emptySet(), // 默认助手已经自动启用过的内置 Skill
     val description: String = "", // 角色简介/展示说明
+    val isGroup: Boolean = false, // 群聊与角色同为角色层级对象，成员与群聊级设置复用角色字段
+    val groupMemberIds: List<Uuid> = emptyList(), // 群聊成员；与 presetMessages 分离，避免成员配置进入聊天消息
+    val groupSpeakingMode: GroupSpeakingMode = GroupSpeakingMode.SEQUENTIAL,
+    val groupRoundLimit: Int = 1,
 )
+
+@Serializable
+enum class GroupSpeakingMode {
+    /** 按成员顺序逐一发言。 */
+    SEQUENTIAL,
+    /** 每名成员自行决定是否发言，无人发言或达到轮数上限时结束。 */
+    SELF_DECIDE,
+}
 
 /** 固定工具也在运行入口应用，覆盖导入与资源尚未初始化时的设置。 */
 val Assistant.effectiveLocalTools: List<LocalToolOption>
     get() = if (id == DefaultAssistant.id) {
-        (localTools + LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase + FIXED_SYSTEM_TOOLS).distinct()
+        (localTools + LocalToolOption.BilibiliVideo + LocalToolOption.Worldbook + FIXED_SYSTEM_TOOLS).distinct()
     } else {
         localTools
     }
@@ -286,6 +298,12 @@ data class Lorebook(
     val description: String = "",
     val enabled: Boolean = true,
     val entries: List<PromptInjection.RegexInjection> = emptyList(),
+    // 合并后的知识内容默认跟随记忆设置中的嵌入模型；null 表示跟随
+    val knowledgeEmbeddingModelId: Uuid? = null,
+    val knowledgeRecallEnabled: Boolean = true,
+    val knowledgeTopK: Int = 4,
+    val knowledgeThreshold: Float = 0.30f,
+    val knowledgeMaxChars: Int = 5000,
 )
 
 /**

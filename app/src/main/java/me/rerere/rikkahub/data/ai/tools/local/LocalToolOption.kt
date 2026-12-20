@@ -38,6 +38,7 @@ val FIXED_SYSTEM_TOOLS = listOf(
     LocalToolOption.Drawing,
     LocalToolOption.PresetToolManagement,
     LocalToolOption.UiScriptManagement,
+    LocalToolOption.Worldbook,
 )
 
 @Serializable
@@ -119,7 +120,16 @@ sealed class LocalToolOption {
     data object BilibiliVideo : LocalToolOption()
 
     /**
-     * 鹿溪固定开启，其他角色自行选择。绑定至少一个库后才注册知识库工具。
+     * 世界书知识工具：鹿溪固定开启，其他角色自行选择。
+     * 合并后仅通过 assistant.lorebookIds 限定可访问的世界书知识内容。
+     */
+    @Serializable
+    @SerialName("worldbook")
+    data object Worldbook : LocalToolOption()
+
+    /**
+     * 旧知识库工具标识，仅保留反序列化兼容；目录/ALL/FIXED 中不再出现。
+     * SettingsNormalization 会把旧值归一化为 [Worldbook]。
      */
     @Serializable
     @SerialName("knowledge_base")

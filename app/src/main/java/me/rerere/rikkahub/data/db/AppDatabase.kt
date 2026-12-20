@@ -27,7 +27,6 @@ import me.rerere.rikkahub.data.db.dao.MemoryDAO
 import me.rerere.rikkahub.data.db.dao.MemoryEmbeddingDAO
 import me.rerere.rikkahub.data.db.dao.MemoryFactSourceDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
-import me.rerere.rikkahub.data.db.dao.NoteDao
 import me.rerere.rikkahub.data.db.dao.RpMemoryDAO
 import me.rerere.rikkahub.data.db.dao.TranslationHistoryDAO
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
@@ -55,11 +54,6 @@ import me.rerere.rikkahub.data.db.entity.MemoryEmbeddingEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFactSourceEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
-import me.rerere.rikkahub.data.db.entity.NoteAttachmentEntity
-import me.rerere.rikkahub.data.db.entity.NoteEntity
-import me.rerere.rikkahub.data.db.entity.NoteFolderEntity
-import me.rerere.rikkahub.data.db.entity.NoteLinkEntity
-import me.rerere.rikkahub.data.db.entity.NoteTagEntity
 import me.rerere.rikkahub.data.db.entity.RpMemoryEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
@@ -72,6 +66,8 @@ import me.rerere.rikkahub.data.subagents.SubAgentMessageDao
 import me.rerere.rikkahub.data.subagents.SubAgentRunDao
 import me.rerere.rikkahub.data.subagents.SubAgentTaskDao
 import me.rerere.rikkahub.data.subagents.SubAgentTeamDao
+import me.rerere.rikkahub.data.groups.GroupChatRunEntity
+import me.rerere.rikkahub.data.groups.GroupChatRunDao
 import me.rerere.rikkahub.data.db.migrations.Migration_16_17
 import me.rerere.rikkahub.data.db.migrations.Migration_22_23
 import me.rerere.rikkahub.data.db.migrations.Migration_28_29
@@ -108,17 +104,13 @@ import me.rerere.rikkahub.utils.JsonInstant
         KnowledgeChunkEntity::class,
         KnowledgeEmbeddingEntity::class,
         KnowledgeIndexRunEntity::class,
-        NoteFolderEntity::class,
-        NoteEntity::class,
-        NoteTagEntity::class,
-        NoteLinkEntity::class,
-        NoteAttachmentEntity::class,
         SubAgentTeamEntity::class,
         SubAgentRunEntity::class,
         SubAgentMessageEntity::class,
         SubAgentTaskEntity::class,
+        GroupChatRunEntity::class,
     ],
-    version = 46,
+    version = 48,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -209,12 +201,11 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun importBatchDao(): ImportBatchDAO
 
-    abstract fun noteDao(): NoteDao
-
     abstract fun subAgentTeamDao(): SubAgentTeamDao
     abstract fun subAgentRunDao(): SubAgentRunDao
     abstract fun subAgentMessageDao(): SubAgentMessageDao
     abstract fun subAgentTaskDao(): SubAgentTaskDao
+    abstract fun groupChatRunDao(): GroupChatRunDao
 }
 
 object TokenUsageConverter {

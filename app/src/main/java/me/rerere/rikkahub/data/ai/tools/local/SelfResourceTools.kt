@@ -36,8 +36,9 @@ internal fun buildSelfResourceTools(
     skills: SkillManager,
     mcp: McpManager,
     ownerId: String,
+    onWorldbookDeleted: suspend (String) -> Unit = {},
 ): List<Tool> {
-    val scope = SelfResourceScope(store, conversations, mcp, Uuid.parse(ownerId))
+    val scope = SelfResourceScope(store, conversations, mcp, Uuid.parse(ownerId), onWorldbookDeleted)
     val skillBackend = ManagerSkillToolBackend(skills)
     val mcpBackend = ManagerMcpToolBackend(scope, mcp)
     return worldbookTools(scope) +
@@ -67,6 +68,8 @@ internal interface SelfResourceStore {
         previousName: String,
         newName: String,
     ) = Unit
+
+    suspend fun onWorldbookDeleted(id: Uuid) = Unit
 }
 
 private val selfResourceUpdateMutex = Mutex()
@@ -76,6 +79,7 @@ private class SelfResourceScope(
     private val conversations: ConversationRepository,
     private val mcp: McpManager,
     override val ownerId: Uuid,
+    private val onWorldbookDeleted: suspend (String) -> Unit,
 ) : SelfResourceStore {
     override suspend fun readSettings(): Settings = store.awaitLoaded().also(::checkToolEnabled)
 
@@ -114,6 +118,10 @@ private class SelfResourceScope(
         assistantIds.forEach { assistantId ->
             conversations.syncAssistantSkillRename(assistantId, previousName, newName)
         }
+    }
+
+    override suspend fun onWorldbookDeleted(id: Uuid) {
+        onWorldbookDeleted(id.toString())
     }
 
     private fun checkToolEnabled(settings: Settings) {

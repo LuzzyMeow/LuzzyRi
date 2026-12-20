@@ -115,6 +115,7 @@ private class ScopeWorldbookBackend(
                 assistants = settings.assistants.map { it.copy(lorebookIds = it.lorebookIds - id) },
             )
         }
+        scope.onWorldbookDeleted(id)
         return checkNotNull(deleted)
     }
 

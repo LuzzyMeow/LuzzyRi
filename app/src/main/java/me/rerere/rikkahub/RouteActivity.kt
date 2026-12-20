@@ -114,11 +114,8 @@ import me.rerere.rikkahub.ui.pages.preview.FilePreviewPage
 import me.rerere.rikkahub.ui.pages.preview.PreviewSource
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
-import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeBaseDetailPage
-import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeBaseListPage
-import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeNoteViewerPage
-import me.rerere.rikkahub.ui.pages.note.NoteEditorPage
-import me.rerere.rikkahub.ui.pages.note.NoteListPage
+import me.rerere.rikkahub.ui.pages.group.GroupChatListPage
+import me.rerere.rikkahub.ui.pages.group.GroupDetailPage
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
@@ -143,6 +140,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingProviderPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
+import me.rerere.rikkahub.ui.pages.setting.SettingSubAgentPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
@@ -470,18 +468,6 @@ class RouteActivity : ComponentActivity() {
                                 FavoritePage()
                             }
 
-                            entry<Screen.NoteList> {
-                                NoteListPage()
-                            }
-
-                            entry<Screen.NoteEditor> { key ->
-                                NoteEditorPage(
-                                    noteId = key.noteId,
-                                    folderId = key.folderId,
-                                    initialTitle = key.initialTitle,
-                                )
-                            }
-
                             entry<Screen.Assistant> {
                                 AssistantPage()
                             }
@@ -608,6 +594,10 @@ class RouteActivity : ComponentActivity() {
                                 SettingMcpPage()
                             }
 
+                            entry<Screen.SettingSubAgent> {
+                                SettingSubAgentPage()
+                            }
+
                             entry<Screen.SettingCraft> {
                                 me.rerere.rikkahub.ui.pages.setting.SettingCraftPage()
                             }
@@ -709,19 +699,12 @@ class RouteActivity : ComponentActivity() {
                                 StatsPage()
                             }
 
-                            entry<Screen.KnowledgeBaseList> {
-                                KnowledgeBaseListPage()
+                            entry<Screen.Groups> {
+                                GroupChatListPage()
                             }
 
-                            entry<Screen.KnowledgeBaseDetail> { key ->
-                                KnowledgeBaseDetailPage(baseId = key.id)
-                            }
-
-                            entry<Screen.KnowledgeNoteViewer> { key ->
-                                KnowledgeNoteViewerPage(
-                                    baseId = key.baseId,
-                                    itemId = key.itemId,
-                                )
+                            entry<Screen.GroupDetail> { key ->
+                                GroupDetailPage(groupId = key.id)
                             }
                         }
                     )
@@ -815,16 +798,6 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Favorite : Screen
-
-    @Serializable
-    data object NoteList : Screen
-
-    @Serializable
-    data class NoteEditor(
-        val noteId: String? = null,
-        val folderId: String? = null,
-        val initialTitle: String? = null,
-    ) : Screen
 
     @Serializable
     data object Assistant : Screen
@@ -943,6 +916,9 @@ sealed interface Screen : NavKey {
     data object SettingMcp : Screen
 
     @Serializable
+    data object SettingSubAgent : Screen
+
+    @Serializable
     data object SettingCraft : Screen
 
     @Serializable
@@ -997,16 +973,9 @@ sealed interface Screen : NavKey {
     @Serializable
     data object Stats : Screen
 
-    /** 知识库列表（`docs/knowledge-base-ui.md` §2.2）。 */
     @Serializable
-    data object KnowledgeBaseList : Screen
+    data object Groups : Screen
 
     @Serializable
-    data class KnowledgeBaseDetail(val id: String) : Screen
-
-    @Serializable
-    data class KnowledgeNoteViewer(
-        val baseId: String,
-        val itemId: String,
-    ) : Screen
+    data class GroupDetail(val id: String) : Screen
 }

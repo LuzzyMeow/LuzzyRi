@@ -349,6 +349,11 @@ class ChatVM(
     fun clearAllErrors() = chatService.clearAllErrors()
 
     val messageQueue = chatService.getInboxFlow(_conversationId)
+    val groupLiveState = chatService.groupLiveState()
+    val groupLatestRun = chatService.observeGroupRun(_conversationId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    fun stopGroupChat() = chatService.stopGroupChat(_conversationId)
+    fun resumeGroupChat() = chatService.resumeGroupChat(_conversationId)
 
     fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)
 

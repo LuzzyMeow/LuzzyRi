@@ -1,0 +1,25 @@
+<resources>
+    <string name="subagent_setting_title">Subagent settings</string>
+    <string name="subagent_setting_limits">Limits</string>
+    <string name="subagent_setting_max_depth">Maximum recursion depth</string>
+    <string name="subagent_setting_depth_help">0 disables delegation. 1 allows direct children only. Enter a whole number from 0 to 8.</string>
+    <string name="subagent_setting_depth_invalid">Enter a whole number from 0 to 8.</string>
+    <string name="subagent_setting_max_active">Maximum active subagents</string>
+    <string name="subagent_setting_active_help">Counts queued, provisioning, running, and waiting subagents in the same tree. Enter a whole number from 1 to 64.</string>
+    <string name="subagent_setting_active_invalid">Enter a whole number from 1 to 64.</string>
+    <string name="subagent_setting_models">Model selection</string>
+    <string name="subagent_setting_default_model">Default subagent model</string>
+    <string name="subagent_setting_follow_parent">Follow parent agent</string>
+    <string name="subagent_setting_allow_model_selection">Allow agents to choose subagent models</string>
+    <string name="subagent_setting_allow_model_selection_help">When enabled, each delegation must choose an authorized provider and model.</string>
+    <string name="subagent_setting_allowed_models">Authorized models</string>
+    <string name="subagent_setting_refresh_models">Refresh model list</string>
+    <string name="subagent_setting_no_models">No chat models are currently available.</string>
+    <string name="subagent_setting_unavailable_model">Saved route is not currently available. Uncheck it to remove it.</string>
+    <string name="subagent_setting_models_required">Select at least one authorized model before enabling model selection.</string>
+    <string name="subagent_setting_save">Save</string>
+    <string name="subagent_setting_discard">Discard</string>
+    <string name="subagent_setting_close">Close</string>
+    <string name="subagent_task_subject_invalid">Enter a title of 1 to 200 characters.</string>
+    <string name="subagent_task_description_invalid">Enter task details of 1 to 16384 characters.</string>
+</resources>

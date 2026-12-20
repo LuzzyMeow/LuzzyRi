@@ -78,6 +78,7 @@ import me.rerere.rikkahub.data.subagents.SubAgentRunEntity
 import me.rerere.rikkahub.data.subagents.SubAgentTaskView
 import me.rerere.rikkahub.data.subagents.TaskStatus
 import me.rerere.rikkahub.data.subagents.decodeSubAgentMessageContent
+import me.rerere.rikkahub.ui.context.LocalSettings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -296,6 +297,7 @@ private fun MemberCard(
     busy: Boolean,
     onInterrupt: () -> Unit,
 ) {
+    val settings = LocalSettings.current
     var expanded by rememberSaveable(run.id) { mutableStateOf(false) }
     Surface(
         modifier = Modifier.fillMaxWidth().semantics {
@@ -345,9 +347,15 @@ private fun MemberCard(
                 }
                 StatusChip(run.status)
             }
-            run.modelId?.takeIf { it.isNotBlank() }?.let {
+            run.modelId?.takeIf { it.isNotBlank() }?.let { rawModelId ->
+                val modelLabel = settings.providers
+                    .asSequence()
+                    .flatMap { provider -> provider.models.asSequence() }
+                    .firstOrNull { model -> model.id.toString() == rawModelId }
+                    ?.let { model -> model.displayName.ifBlank { model.modelId } }
+                    ?: rawModelId
                 Text(
-                    stringResource(R.string.subagent_model, it),
+                    stringResource(R.string.subagent_model, modelLabel),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -875,6 +883,10 @@ private fun EditTaskDialog(
                     value = subject,
                     onValueChange = { subject = it },
                     label = { Text(stringResource(R.string.subagent_task_subject)) },
+                    isError = subject.isBlank() || subject.trim().length > 200,
+                    supportingText = if (subject.isBlank() || subject.trim().length > 200) {
+                        { Text(stringResource(R.string.subagent_task_subject_invalid)) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -882,6 +894,10 @@ private fun EditTaskDialog(
                     value = description,
                     onValueChange = { description = it },
                     label = { Text(stringResource(R.string.subagent_task_description)) },
+                    isError = description.isBlank() || description.trim().length > 16_384,
+                    supportingText = if (description.isBlank() || description.trim().length > 16_384) {
+                        { Text(stringResource(R.string.subagent_task_description_invalid)) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                     maxLines = 6,
@@ -904,9 +920,10 @@ private fun EditTaskDialog(
                         scopes.split(',', '，', '\n').map { it.trim() }.filter { it.isNotEmpty() },
                     )
                 },
-                enabled = subject.isNotBlank(),
+                enabled = subject.isNotBlank() && subject.trim().length <= 200 &&
+                    description.isNotBlank() && description.trim().length <= 16_384,
             ) {
-                Text(stringResource(R.string.note_save))
+                Text(stringResource(R.string.chat_page_save))
             }
         },
         dismissButton = {
@@ -985,7 +1002,7 @@ private fun TaskDependenciesDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(selected.toList()) }) {
-                Text(stringResource(R.string.note_save))
+                Text(stringResource(R.string.chat_page_save))
             }
         },
         dismissButton = {
@@ -1004,8 +1021,10 @@ private fun TaskReassignDialog(
     onConfirm: (String?) -> Unit,
 ) {
     val leadLabel = stringResource(R.string.subagent_sender_lead)
-    val options = remember(view.task.id, runs, leadLabel) {
+    val unownedLabel = stringResource(R.string.subagent_task_owner_none)
+    val options = remember(view.task.id, runs, leadLabel, unownedLabel) {
         buildList {
+            add("" to unownedLabel)
             add(SUB_AGENT_LEAD_RUN_ID to leadLabel)
             runs.forEach { run -> add(run.id to run.displayName) }
             val current = view.task.ownerRunId
@@ -1015,7 +1034,7 @@ private fun TaskReassignDialog(
         }
     }
     var selected by rememberSaveable(view.task.id) {
-        mutableStateOf(view.task.ownerRunId ?: SUB_AGENT_LEAD_RUN_ID)
+        mutableStateOf(view.task.ownerRunId ?: "")
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1047,7 +1066,7 @@ private fun TaskReassignDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(selected) }) {
-                Text(stringResource(R.string.note_save))
+                Text(stringResource(R.string.chat_page_save))
             }
         },
         dismissButton = {
@@ -1075,6 +1094,10 @@ private fun CreateTaskDialog(
                     value = subject,
                     onValueChange = { subject = it },
                     label = { Text(stringResource(R.string.subagent_task_subject)) },
+                    isError = subject.isBlank() || subject.trim().length > 200,
+                    supportingText = if (subject.isBlank() || subject.trim().length > 200) {
+                        { Text(stringResource(R.string.subagent_task_subject_invalid)) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -1082,6 +1105,10 @@ private fun CreateTaskDialog(
                     value = description,
                     onValueChange = { description = it },
                     label = { Text(stringResource(R.string.subagent_task_description)) },
+                    isError = description.isBlank() || description.trim().length > 16_384,
+                    supportingText = if (description.isBlank() || description.trim().length > 16_384) {
+                        { Text(stringResource(R.string.subagent_task_description_invalid)) }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                     maxLines = 4,
@@ -1107,7 +1134,8 @@ private fun CreateTaskDialog(
                         )
                     }
                 },
-                enabled = subject.isNotBlank(),
+                enabled = subject.isNotBlank() && subject.trim().length <= 200 &&
+                    description.isNotBlank() && description.trim().length <= 16_384,
             ) {
                 Text(stringResource(R.string.subagent_task_create))
             }

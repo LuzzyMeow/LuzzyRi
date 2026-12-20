@@ -104,7 +104,6 @@ import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
-import me.rerere.rikkahub.ui.components.knowledge.KnowledgeBaseBindingSheet
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
@@ -112,7 +111,6 @@ import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionInfo
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
-import me.rerere.rikkahub.ui.pages.knowledge.rememberKnowledgeRepository
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.hasUsageStatsPermission
@@ -214,17 +212,6 @@ private fun AssistantLocalToolContent(
     var enableLocationAfterPermission by remember { mutableStateOf(false) }
     var bilibiliLogin by remember { mutableStateOf<BilibiliLoginState?>(null) }
     var checkingBilibiliLogin by remember { mutableStateOf(false) }
-    var showKnowledgeBindingSheet by remember { mutableStateOf(false) }
-    val knowledgeRepository = rememberKnowledgeRepository()
-    // 绑定数量只用于「已绑定 N 个库」这一行文案；面板关掉后重算，保证与知识库页改动的结果一致
-    var boundKnowledgeCount by remember { mutableStateOf(0) }
-    LaunchedEffect(assistant.id, showKnowledgeBindingSheet) {
-        if (showKnowledgeBindingSheet) return@LaunchedEffect
-        boundKnowledgeCount = runCatching {
-            knowledgeRepository.accessibleBaseIds(assistant.id.toString()).size
-        }.getOrDefault(0)
-    }
-
     fun refreshBilibiliLogin() {
         scope.launch {
             checkingBilibiliLogin = true
@@ -457,7 +444,7 @@ private fun AssistantLocalToolContent(
 
     val codeOptions = listOf(
         LocalToolOption.JavascriptEngine,
-        LocalToolOption.KnowledgeBase,
+        LocalToolOption.Worldbook,
         LocalToolOption.AgentTeam,
         LocalToolOption.TimeInfo,
         LocalToolOption.Clipboard,
@@ -469,10 +456,11 @@ private fun AssistantLocalToolContent(
         LocalToolOption.PhoneUse,
         LocalToolOption.SemanticSearch,
     )
-    val knowledgeEnabled = assistant.id == DefaultAssistant.id ||
+    val worldbookToolEnabled = assistant.id == DefaultAssistant.id ||
+        LocalToolOption.Worldbook in assistant.localTools ||
         LocalToolOption.KnowledgeBase in assistant.localTools
     val codeEnabled = codeOptions.count { option ->
-        if (option == LocalToolOption.KnowledgeBase) knowledgeEnabled else option in assistant.localTools
+        if (option == LocalToolOption.Worldbook) worldbookToolEnabled else option in assistant.localTools
     }
     val codeSearchEntries = codeOptions.map { option ->
         val spec = LocalToolCatalog.spec(option) ?: error("Not a code tool")
@@ -558,7 +546,6 @@ private fun AssistantLocalToolContent(
             matches(app.name, app.summary + " " + app.capabilities.joinToString(" ") + " " + app.formatsRead.joinToString(" ") + " " + app.formatsWrite.joinToString(" "))
         }
         val showPresets = groupAllowed("Extensions") && settings.modeInjections.any { it.id in assistant.modeInjectionIds && matches(it.name, null) }
-        val showLorebooks = groupAllowed("Extensions") && settings.lorebooks.any { it.id in assistant.lorebookIds && matches(it.name, it.description) }
         val showQuickMessages = groupAllowed("Extensions") && settings.quickMessages.any { it.id in assistant.quickMessageIds && matches(it.title.ifBlank { it.content }, it.content) }
         val showSkills = groupAllowed("Extensions") && skills.any { it.name in assistant.enabledSkills && matches(it.name, it.description) }
         val showStrategy = groupAllowed("Strategy") && matches(stringResource(R.string.assistant_page_tool_strategy_title), stringResource(R.string.assistant_page_tool_strategy_desc))
@@ -575,7 +562,7 @@ private fun AssistantLocalToolContent(
             Triple(option, title, description)
         }.filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
         val showSystem = groupAllowed("System") && systemTools.isNotEmpty()
-        val showKnowledge = groupAllowed("Code") && LocalToolOption.KnowledgeBase in codeMatches
+        val showWorldbook = groupAllowed("Code") && LocalToolOption.Worldbook in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpDedupCapability = LocalToolCatalog.capability(RP_DEDUP_CAPABILITY_ID)
         val rpDedupTitle = rpDedupCapability?.let { stringResource(it.titleRes) }
@@ -589,7 +576,7 @@ private fun AssistantLocalToolContent(
         }.toSet()
         val showRp = groupAllowed("RP") && (rpMatches.isNotEmpty() || rpDedupMatch)
         val anyResults = showStrategy || showSearch || showBilibili || showCode || showCraft || showRp || showSystem ||
-            showPresets || showLorebooks || showQuickMessages || showSkills
+            showPresets || showQuickMessages || showSkills
         if ((searchFilter.isNotBlank() || selectedToolGroup != null) && !anyResults) {
             Text(
                 text = stringResource(R.string.assistant_tools_no_results),
@@ -727,52 +714,24 @@ private fun AssistantLocalToolContent(
             )
             ToolSwitchRow(
                 icon = HugeIcons.Book01,
-                title = stringResource(R.string.assistant_page_local_tools_knowledge_title),
-                checked = knowledgeEnabled,
+                title = stringResource(R.string.assistant_page_local_tools_worldbook_title),
+                checked = worldbookToolEnabled,
                 enabled = assistant.id != DefaultAssistant.id,
-                onCheckedChange = { toggleLocalTool(LocalToolOption.KnowledgeBase, it) },
+                onCheckedChange = { toggleLocalTool(LocalToolOption.Worldbook, it) },
                 dividerBefore = LocalToolOption.JavascriptEngine in codeMatches,
                 description = {
                     Text(
                         stringResource(
                             if (assistant.id == DefaultAssistant.id) {
-                                R.string.assistant_page_local_tools_knowledge_locked
+                                R.string.assistant_page_local_tools_worldbook_locked
                             } else {
-                                R.string.assistant_page_local_tools_knowledge_desc
+                                R.string.assistant_page_local_tools_worldbook_desc
                             }
                         )
                     )
                 },
-                visible = showKnowledge,
+                visible = showWorldbook,
             )
-            // 只有开启后才展示绑定入口：工具关着时绑定没有意义，留着只会让用户困惑
-            if (showKnowledge && knowledgeEnabled) {
-                ToolSwitchRow(
-                    icon = HugeIcons.Folder01,
-                    title = stringResource(R.string.assistant_page_local_tools_knowledge_bind),
-                    checked = true,
-                    enabled = true,
-                    onCheckedChange = {},
-                    onClick = { showKnowledgeBindingSheet = true },
-                    description = {
-                        Text(
-                            text = stringResource(
-                                R.string.assistant_page_local_tools_knowledge_bound_count,
-                                boundKnowledgeCount,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    trailing = {
-                        Icon(
-                            imageVector = HugeIcons.ArrowRight01,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-            }
             ToolSwitchRow(
                 icon = HugeIcons.UserGroup,
                 title = stringResource(R.string.assistant_page_local_tools_agent_team_title),
@@ -1320,7 +1279,7 @@ private fun AssistantLocalToolContent(
             )
         }
 
-        if (showPresets || showLorebooks || showQuickMessages || showSkills) ToolCatalogSection(
+        if (showPresets || showQuickMessages || showSkills) ToolCatalogSection(
             icon = HugeIcons.Puzzle,
             title = stringResource(R.string.assistant_page_tool_group_extensions),
             summary = stringResource(
@@ -1363,53 +1322,6 @@ private fun AssistantLocalToolContent(
                                         }
                                     )
                                 )
-                            },
-                        )
-                    }
-                }
-            }
-            ExtensionSubGroup(
-                icon = HugeIcons.FileEdit,
-                title = stringResource(R.string.assistant_detail_lorebooks),
-                count = assistant.lorebookIds.size,
-                visible = showLorebooks,
-            ) {
-                if (settings.lorebooks.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.assistant_extensions_page_empty_lorebooks),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    settings.lorebooks.forEach { book ->
-                        ToolCheckRow(
-                            title = book.name,
-                            checked = book.id in assistant.lorebookIds,
-                            enabled = !assistant.isBuiltIn,
-                            icon = HugeIcons.FileEdit,
-                            description = book.description.takeIf { it.isNotBlank() },
-                            visible = matches(book.name, book.description),
-                            onCheckedChange = { checked ->
-                                onUpdate(
-                                    assistant.copy(
-                                        lorebookIds = if (checked) {
-                                            assistant.lorebookIds + book.id
-                                        } else {
-                                            assistant.lorebookIds - book.id
-                                        }
-                                    )
-                                )
-                                if (checked && !book.enabled) {
-                                    scope.launch {
-                                        settingsStore.update { latest ->
-                                            latest.copy(
-                                                lorebooks = latest.lorebooks.map {
-                                                    if (it.id == book.id) it.copy(enabled = true) else it
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
                             },
                         )
                     }
@@ -1502,12 +1414,6 @@ private fun AssistantLocalToolContent(
             )
         }
 
-        if (showKnowledgeBindingSheet) {
-            KnowledgeBaseBindingSheet(
-                assistantId = assistant.id.toString(),
-                onDismiss = { showKnowledgeBindingSheet = false },
-            )
-        }
     }
 }
 

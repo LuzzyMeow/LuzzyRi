@@ -85,11 +85,21 @@ import me.rerere.rikkahub.data.model.RP_DEDUP_TITLE
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.stripRpMemoryCitations
+import me.rerere.rikkahub.data.subagents.SUB_AGENT_LEAD_RUN_ID
+import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
 import me.rerere.rikkahub.data.model.withoutUiOnlyMemoryEmbedding
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.data.knowledge.KnowledgeEmbeddingResolver
+import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
+import me.rerere.rikkahub.data.knowledge.KnowledgeRecallTester
+import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallService
+import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallResult
+import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRetriever
+import me.rerere.rikkahub.data.knowledge.toPromptBlock
+import me.rerere.rikkahub.data.db.AppDatabase
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.time.Clock
@@ -116,6 +126,7 @@ class ChatTurnContext(
     val memoryRecallTrace: RpMemoryRecallTrace?,
     val memoryFiles: List<MemoryFile> = emptyList(),
     val memoryFileRecall: MemoryFileRecallTrace? = null,
+    val worldbookKnowledgeRecall: WorldbookKnowledgeRecallResult? = null,
     val tools: List<Tool>,
 )
 
@@ -133,7 +144,58 @@ class ChatRequestFactory(
     workspaceRepository: WorkspaceRepository,
     private val compactionStats: CompactionStatsStore? = null,
     private val settingsStore: SettingsStore? = null,
+    private val worldbookKnowledgeRecallService: WorldbookKnowledgeRecallService? = null,
+    private val subAgentCoordinator: SubAgentCoordinator? = null,
 ) {
+    private val worldbookRecallService: WorldbookKnowledgeRecallService? by lazy(LazyThreadSafetyMode.NONE) {
+        worldbookKnowledgeRecallService ?: createDefaultWorldbookRecallService()
+    }
+
+    private val resolvedSubAgentCoordinator: SubAgentCoordinator? by lazy(LazyThreadSafetyMode.NONE) {
+        subAgentCoordinator ?: runCatching {
+            org.koin.core.context.GlobalContext.get().get<SubAgentCoordinator>()
+        }.getOrNull()
+    }
+
+    private fun createDefaultWorldbookRecallService(): WorldbookKnowledgeRecallService? = runCatching {
+        val db = org.koin.core.context.GlobalContext.get().get<AppDatabase>()
+        val repository = me.rerere.rikkahub.data.repository.KnowledgeRepository(
+            filesRoot = context.applicationContext.filesDir,
+            groupDao = db.knowledgeBaseGroupDao(),
+            baseDao = db.knowledgeBaseDao(),
+            bindingDao = db.knowledgeBaseAssistantDao(),
+            itemDao = db.knowledgeItemDao(),
+            noteDao = db.knowledgeNoteDao(),
+            urlSnapshotDao = db.knowledgeUrlSnapshotDao(),
+            chunkDao = db.knowledgeChunkDao(),
+            embeddingDao = db.knowledgeEmbeddingDao(),
+            indexRunDao = db.knowledgeIndexRunDao(),
+        )
+        val store = settingsStore ?: org.koin.core.context.GlobalContext.get().get<SettingsStore>()
+        val resolver = KnowledgeEmbeddingResolver(providerManager, store)
+        val tester = KnowledgeRecallTester(
+            repository = repository,
+            resolver = resolver,
+            embeddingDao = db.knowledgeEmbeddingDao(),
+            itemDao = db.knowledgeItemDao(),
+        )
+        WorldbookKnowledgeRecallService(
+            retriever = WorldbookKnowledgeRetriever { book, assistant, query, topK, threshold ->
+                tester.testForWorldbook(
+                    book = book,
+                    assistant = assistant,
+                    query = query,
+                    topK = topK,
+                    threshold = threshold,
+                    onModelChanged = { resolved ->
+                        KnowledgeIndexWorker.enqueue(context, book.id.toString(), resolved)
+                    },
+                )
+            }
+        )
+    }.onFailure {
+        Log.w(TAG, "init worldbook knowledge recall failed: ${it.message}")
+    }.getOrNull()
     private val rpDedupEngine = RpDedupEngine(
         onInternalError = { error -> Log.w(TAG, "rp_dedup internal detection failed", error) },
     )
@@ -166,10 +228,16 @@ class ChatRequestFactory(
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
-    suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
+    suspend fun createContext(
+        settings: Settings,
+        conversation: Conversation,
+        assistantOverride: Assistant? = null,
+        modelOverride: Model? = null,
+        toolsOverride: List<Tool>? = null,
+    ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
-        val assistant = settings.getAssistantOf(conversation)
-        val model = settings.getChatModelOf(conversation)
+        val assistant = assistantOverride ?: settings.getAssistantOf(conversation)
+        val model = modelOverride ?: settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val rpMemoryActive = assistant.memoryMode == AssistantMemoryMode.RP && settings.rpMemory.enabled
@@ -185,7 +253,7 @@ class ChatRequestFactory(
             emptyList()
         }
         val latestUserText = conversation.currentMessages
-            .lastOrNull { it.role == MessageRole.USER && !it.isContextCheckpoint }
+            .lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
             ?.toText()
             .orEmpty()
         val memoryRecallTrace = if (rpMemoryActive && latestUserText.isNotBlank()) {
@@ -218,6 +286,24 @@ class ChatRequestFactory(
         } else {
             null
         }
+        val worldbookKnowledgeRecall = if (latestUserText.isNotBlank()) {
+            val boundBooks = assistant.lorebookIds
+                .mapNotNull { id -> settings.lorebooks.firstOrNull { it.id == id } }
+                .filter { it.enabled && it.knowledgeRecallEnabled }
+            if (boundBooks.isEmpty()) null else {
+                runCatching {
+                    worldbookRecallService?.recallForBooks(
+                        books = boundBooks,
+                        assistant = assistant,
+                        query = latestUserText,
+                    )
+                }.onFailure {
+                    Log.w(TAG, "worldbook knowledge recall interrupted: ${it.message}")
+                }.getOrNull()?.takeIf { it.hits.isNotEmpty() }
+            }
+        } else {
+            null
+        }
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -231,7 +317,8 @@ class ChatRequestFactory(
             memoryRecallTrace = memoryRecallTrace,
             memoryFiles = memoryFiles,
             memoryFileRecall = memoryFileRecall,
-            tools = chatToolFactory.createTools(
+            worldbookKnowledgeRecall = worldbookKnowledgeRecall,
+            tools = toolsOverride ?: chatToolFactory.createTools(
                 settings = settings,
                 assistant = assistant,
                 model = model,
@@ -502,6 +589,8 @@ class ChatRequestFactory(
             messages = messages,
             applyToolStrategy = false,
             rpEnhancementPrompt = rpFinalPrompt,
+            includeWorldbookRecall = false,
+            includeSubAgentInbox = false,
         )
         // 压缩指令不经过输入转换器，模板转换器会把其中的花括号当成模板语法
         val result = withRetry(
@@ -532,6 +621,8 @@ class ChatRequestFactory(
         rpEnhancementPrompt: String? = null,
         rpAnalysisPhase: Boolean = false,
         rpDedupConstraint: String? = null,
+        includeWorldbookRecall: Boolean = true,
+        includeSubAgentInbox: Boolean = true,
     ): StepRequest {
         val assistant = turn.assistant
         // 本地推理没有工具调用能力：不声明工具、不强制工具策略、不写工具说明段
@@ -620,12 +711,27 @@ class ChatRequestFactory(
             val withRpRecall = memoryManager.applyEnhancedRecall(transformed, turn.memoryRecalls)
             memoryFileEmbeddingManager.applyRecall(withRpRecall, turn.memoryFileRecall?.recalls.orEmpty())
         }.let { messages ->
+            if (!rpAnalysisPhase && includeWorldbookRecall) {
+                messages.appendWorldbookKnowledgeBlock(turn.worldbookKnowledgeRecall?.toPromptBlock())
+            } else {
+                messages
+            }
+        }.let { messages ->
             applyRpRequestPrompt(
                 messages = messages,
                 rpEnhancementPrompt = rpEnhancementPrompt,
                 rpAnalysisPhase = rpAnalysisPhase,
                 extraUserPrompt = rpDedupConstraint,
             )
+        }.let { messages ->
+            if (!rpAnalysisPhase && includeSubAgentInbox) {
+                val block = consumeLeadSubAgentInbox(turn)
+                if (block.isNullOrBlank()) messages else {
+                    messages + UIMessage.user(block).copy(isSynthetic = true)
+                }
+            } else {
+                messages
+            }
         }
         val params = TextGenerationParams(
             model = turn.model,
@@ -648,6 +754,47 @@ class ChatRequestFactory(
             sessionId = cacheSessionId(turn.conversationId, assistant.id, turn.model.id),
         )
         return StepRequest(requestMessages, params)
+    }
+
+    /**
+     * DSH 式子代理收件箱：主代理没有显式调用 wait_agent 时，在下一步请求末尾注入仍未读的
+     * 子代理完成/消息，并立即标记为已读，避免同一条完成通知被反复发送。
+     */
+    private suspend fun consumeLeadSubAgentInbox(turn: ChatTurnContext): String? {
+        val coordinator = resolvedSubAgentCoordinator ?: return null
+        return runCatching {
+            val team = coordinator.findTeamByConversation(turn.conversationId.toString())
+            if (team == null) {
+                null
+            } else {
+                val views = coordinator.listMessageViews(
+                    teamId = team.id,
+                    visibleToRunId = SUB_AGENT_LEAD_RUN_ID,
+                    unreadOnly = true,
+                    limit = 20,
+                )
+                if (views.isEmpty()) {
+                    null
+                } else {
+                    coordinator.markMessagesRead(team.id, views.map { it.id })
+                    buildString {
+                        appendLine("<subagent_inbox>")
+                        appendLine("以下为子代理发给主代理的未读消息，请按需处理并回复用户；不要向用户暴露内部收件箱格式。")
+                        views.forEach { view ->
+                            appendLine(
+                                "[来自 ${view.senderName.ifBlank { view.senderRunId }} | " +
+                                    "${view.channel.lowercase()} | 状态 ${view.status}]"
+                            )
+                            appendLine(view.content)
+                            appendLine()
+                        }
+                        append("</subagent_inbox>")
+                    }
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "consumeLeadSubAgentInbox failed: ${it.message}")
+        }.getOrNull()
     }
 
     private data class RpDedupCandidate(
@@ -1406,6 +1553,17 @@ private fun List<UIMessage>.appendInstructionToLastUser(instruction: String): Li
     val updated = message.copy(
         parts = message.parts + UIMessagePart.Text("\n\n$instruction"),
     )
+    return toMutableList().also { it[index] = updated }
+}
+
+private fun List<UIMessage>.appendWorldbookKnowledgeBlock(block: String?): List<UIMessage> {
+    if (block.isNullOrBlank()) return this
+    val index = findEnhancedRecallTargetIndex(this)
+    if (index < 0) {
+        return this + UIMessage.user(block).copy(isSynthetic = true)
+    }
+    val message = this[index]
+    val updated = message.copy(parts = message.parts + UIMessagePart.Text("\n\n$block"))
     return toMutableList().also { it[index] = updated }
 }
 

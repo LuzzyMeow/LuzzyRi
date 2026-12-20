@@ -1,0 +1,25 @@
+<resources>
+    <string name="subagent_setting_title">子代理设置</string>
+    <string name="subagent_setting_limits">运行限制</string>
+    <string name="subagent_setting_max_depth">最大递归深度</string>
+    <string name="subagent_setting_depth_help">0 禁用子代理，1 仅允许直接子代理。请输入 0 到 8 的整数。</string>
+    <string name="subagent_setting_depth_invalid">请输入 0 到 8 的整数。</string>
+    <string name="subagent_setting_max_active">子代理并行数量上限</string>
+    <string name="subagent_setting_active_help">统计同一递归树中的排队、启动中、运行中和等待中子代理。请输入 1 到 64 的整数。</string>
+    <string name="subagent_setting_active_invalid">请输入 1 到 64 的整数。</string>
+    <string name="subagent_setting_models">模型选择</string>
+    <string name="subagent_setting_default_model">子代理默认模型</string>
+    <string name="subagent_setting_follow_parent">跟随父代理</string>
+    <string name="subagent_setting_allow_model_selection">允许 Agent 为子代理选择模型</string>
+    <string name="subagent_setting_allow_model_selection_help">开启后，每次委派只能选择已授权的提供方和模型。</string>
+    <string name="subagent_setting_allowed_models">授权模型</string>
+    <string name="subagent_setting_refresh_models">刷新模型列表</string>
+    <string name="subagent_setting_no_models">当前没有可用的聊天模型。</string>
+    <string name="subagent_setting_unavailable_model">已保存的路由当前不可用，取消勾选即可移除。</string>
+    <string name="subagent_setting_models_required">启用模型选择前，请至少选择一个授权模型。</string>
+    <string name="subagent_setting_save">保存</string>
+    <string name="subagent_setting_discard">放弃修改</string>
+    <string name="subagent_setting_close">关闭</string>
+    <string name="subagent_task_subject_invalid">请输入 1 到 200 个字符的标题。</string>
+    <string name="subagent_task_description_invalid">请输入 1 到 16384 个字符的任务详情。</string>
+</resources>

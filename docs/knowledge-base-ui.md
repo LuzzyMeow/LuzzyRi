@@ -1,5 +1,7 @@
 # 知识库（Knowledge Base）前端 / Compose 设计
 
+> 2.4.1 变更：前端知识库入口、列表/详情页与独立路由已删除；知识内容导入、索引状态、召回测试与嵌入模型设置合并到世界书设置页的「知识内容」分区，工具页只保留世界书。本文保留为历史 UI 设计参考。
+
 > 状态：P1 已实现（基线 LuzzyRi `1.2.1 / 138`）；P2/P3 交互仍是设计稿
 > 后端/数据/管线设计见 [`docs/knowledge-base-design.md`](./knowledge-base-design.md)。
 > 所有 LuzzyRi 路径均已核实存在；Cherry Studio 路径来自调研报告记录的真实源码路径。

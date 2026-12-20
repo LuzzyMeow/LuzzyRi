@@ -63,6 +63,7 @@ import me.rerere.hugeicons.stroke.Bookshelf01
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Clapping01
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.GlobalSearch
@@ -220,6 +221,13 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         ),
         SettingEntry(
             group = SettingGroup.GENERAL,
+            icon = HugeIcons.UserGroup,
+            title = stringResource(R.string.subagent_setting_title),
+            description = stringResource(R.string.subagent_setting_desc),
+            onClick = { navController.navigate(Screen.SettingSubAgent) },
+        ),
+        SettingEntry(
+            group = SettingGroup.GENERAL,
             icon = HugeIcons.MagicWand01,
             title = stringResource(R.string.ui_script_page_title),
             description = stringResource(R.string.ui_script_settings_desc),
@@ -254,13 +262,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             title = stringResource(R.string.extensions_page_workspace),
             description = stringResource(R.string.extensions_page_workspace_desc),
             onClick = { navController.navigate(Screen.Workspaces) },
-        ),
-        SettingEntry(
-            group = SettingGroup.CONTENT,
-            icon = HugeIcons.Book02,
-            title = stringResource(R.string.knowledge_base_title),
-            description = stringResource(R.string.knowledge_base_desc),
-            onClick = { navController.navigate(Screen.KnowledgeBaseList) },
         ),
         SettingEntry(
             group = SettingGroup.CONTENT,

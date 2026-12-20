@@ -21,6 +21,7 @@ import me.rerere.rikkahub.data.model.NarrativePerspective
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.RpMemorySettings
+import me.rerere.rikkahub.data.model.SubAgentSettings
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.model.UiScript
 import me.rerere.rikkahub.data.model.UiScriptSettings
@@ -52,6 +53,7 @@ data class Settings(
     val memoryModelId: Uuid? = null,
     val memoryModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     val rpMemory: RpMemorySettings = RpMemorySettings(),
+    val subAgentSettings: SubAgentSettings = SubAgentSettings(),
     val imageGenerationModelId: Uuid = Uuid.random(),
     val enableAutoTitle: Boolean = true,
     val titlePrompt: String = DEFAULT_TITLE_PROMPT,

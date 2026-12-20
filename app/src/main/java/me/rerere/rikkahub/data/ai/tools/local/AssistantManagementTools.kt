@@ -548,7 +548,7 @@ fun buildAssistantManagementTools(
         roleTool(
             name = "assistant_binding_remove",
             description = "解绑角色的单个本地工具、Skill、MCP、预设、世界书、UI 脚本或快捷消息，不删除资源本身；" +
-                "显示前后绑定和影响。内置角色固定工具/预设/世界书不可移除。dry_run=true 仅预览。",
+                "显示前后绑定和影响。内置角色固定工具与预设不可移除；世界书绑定可调整。dry_run=true 仅预览。",
             properties = targetProperties + revisionGuardProps + mapOf(
                 "kind" to field(
                     "string",
@@ -1057,7 +1057,7 @@ private fun removeAssistantBinding(
             }
             if (locked && target.id == DefaultAssistant.id &&
                 (option in FIXED_SYSTEM_TOOLS || option in setOf(
-                    LocalToolOption.TimeInfo, LocalToolOption.BilibiliVideo, LocalToolOption.KnowledgeBase,
+                    LocalToolOption.TimeInfo, LocalToolOption.BilibiliVideo, LocalToolOption.Worldbook,
                 ))
             ) {
                 toolFailure("read_only", "默认助手固定工具不可解绑", "id" to resourceId)
@@ -1085,7 +1085,6 @@ private fun removeAssistantBinding(
             target.copy(modeInjectionIds = target.modeInjectionIds - id)
         }
         "lorebook" -> {
-            if (locked) toolFailure("read_only", "内置角色世界书绑定已锁定")
             val id = parseUuid(resourceId) ?: toolFailure("invalid_argument", "lorebook id 不是有效 UUID")
             if (id !in target.lorebookIds) toolFailure("not_found", "角色未绑定该世界书")
             target.copy(lorebookIds = target.lorebookIds - id)

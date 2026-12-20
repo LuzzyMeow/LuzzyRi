@@ -322,8 +322,12 @@ fun ChatDrawerContent(
                 modifier = Modifier.fillMaxWidth(),
                 onClickSetting = {
                     // 打开当前会话实际绑定的角色设置，避免旧会话与全局选中角色不一致时改错角色。
-                    val currentAssistantId = settings.getStoredAssistantOf(current).id
-                    navController.navigate(Screen.AssistantDetail(id = currentAssistantId.toString()))
+                    val stored = settings.getStoredAssistantOf(current)
+                    if (stored.isGroup) {
+                        navController.navigate(Screen.GroupDetail(id = stored.id.toString()))
+                    } else {
+                        navController.navigate(Screen.AssistantDetail(id = stored.id.toString()))
+                    }
                 }
             )
 
@@ -374,14 +378,6 @@ fun ChatDrawerContent(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.knowledge_base_title)) },
-                            leadingIcon = { Icon(HugeIcons.Book02, null) },
-                            onClick = {
-                                showMenuPopup = false
-                                navController.navigate(Screen.KnowledgeBaseList)
-                            },
-                        )
-                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.studio_work)) },
                             leadingIcon = { Icon(HugeIcons.FolderCode, null) },
                             onClick = {
@@ -416,15 +412,6 @@ fun ChatDrawerContent(
                         )
                     }
                 }
-
-                DrawerAction(
-                    icon = HugeIcons.NotebookText,
-                    label = stringResource(R.string.note_page_title),
-                    onClick = {
-                        navController.navigate(Screen.NoteList)
-                    },
-                    modifier = Modifier.weight(1f),
-                )
 
                 DrawerAction(
                     icon = HugeIcons.ChartColumn,

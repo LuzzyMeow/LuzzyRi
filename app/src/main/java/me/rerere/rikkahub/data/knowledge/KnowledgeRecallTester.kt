@@ -3,9 +3,12 @@ package me.rerere.rikkahub.data.knowledge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.common.android.Logging
+import me.rerere.rikkahub.data.db.dao.KnowledgeBaseDao
 import me.rerere.rikkahub.data.db.dao.KnowledgeEmbeddingDao
 import me.rerere.rikkahub.data.db.dao.KnowledgeItemDao
 import me.rerere.rikkahub.data.db.entity.KnowledgeEmbeddingRow
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.cosineSimilarity
 import me.rerere.rikkahub.data.repository.KnowledgeRepository
 
@@ -55,6 +58,7 @@ class KnowledgeRecallTester(
     private val resolver: KnowledgeEmbeddingGateway,
     private val embeddingDao: KnowledgeEmbeddingDao,
     private val itemDao: KnowledgeItemDao,
+    private val baseDao: KnowledgeBaseDao? = null,
 ) {
     companion object {
         private const val TAG = "KnowledgeRecallTester"
@@ -106,6 +110,116 @@ class KnowledgeRecallTester(
             availableModels = resolution.available,
             reason = reason,
         )
+    }
+
+    /**
+     * 世界书专用诊断：按世界书绑定与记忆设置解析模型，不自动切换到 Gemini 首选。
+     */
+    suspend fun diagnoseForWorldbook(
+        book: Lorebook,
+        assistant: Assistant? = null,
+    ): KnowledgeRecallDiagnosis = withContext(Dispatchers.IO) {
+        val baseId = book.id.toString()
+        val base = repository.getBase(baseId) ?: return@withContext KnowledgeRecallDiagnosis(
+            baseExists = false,
+            reason = "世界书「${book.name}」尚未建立知识内容库（base 不存在）",
+        )
+        val resolution = resolver.resolveForWorldbook(book, assistant)
+        val resolved = resolution.resolved
+        val vectorCount = if (base.generation > 0) {
+            runCatching { embeddingDao.countByBase(baseId, base.generation) }.getOrDefault(0)
+        } else 0
+        val reason = when {
+            resolved == null -> resolution.message ?: "没有可用的嵌入模型"
+            base.dimensions <= 0 -> "世界书知识内容尚未建立索引"
+            vectorCount <= 0 -> "当前索引代次没有向量，请重建索引"
+            base.embeddingModelId != resolved.modelId -> {
+                "当前索引向量空间与解析出的嵌入模型不一致（索引模型 ${base.embeddingModelId ?: "未知"}，当前 ${resolved.modelId}）；请重建索引"
+            }
+            !resolution.configuredModelValid -> resolution.message ?: "嵌入模型绑定无效"
+            else -> null
+        }
+        KnowledgeRecallDiagnosis(
+            baseExists = true,
+            baseName = base.name,
+            configuredModelId = resolution.configuredModelId,
+            resolvedModelId = resolved?.modelId,
+            resolvedModelLabel = resolved?.let {
+                "${it.providerSetting.name} / ${it.model.displayName.ifBlank { it.model.modelId }}"
+            },
+            configuredModelValid = resolution.configuredModelValid,
+            usedFallback = resolution.usedFallback,
+            dimensions = base.dimensions,
+            generation = base.generation,
+            vectorCount = vectorCount,
+            availableModels = resolution.available,
+            reason = reason,
+        )
+    }
+
+    /**
+     * 世界书召回：使用与世界书/记忆设置一致的模型空间，并在需要时把解析结果同步到 knowledge_base。
+     */
+    suspend fun testForWorldbook(
+        book: Lorebook,
+        assistant: Assistant? = null,
+        query: String,
+        topK: Int = book.knowledgeTopK,
+        threshold: Float = book.knowledgeThreshold,
+        syncBinding: Boolean = true,
+        onModelChanged: suspend (ResolvedEmbeddingModel) -> Unit = {},
+    ): List<KnowledgeRecallHit> = withContext(Dispatchers.IO) {
+        val baseId = book.id.toString()
+        if (query.isBlank() || topK <= 0) return@withContext emptyList()
+        val base = repository.getBase(baseId) ?: return@withContext emptyList()
+        val resolution = resolver.resolveForWorldbook(book, assistant)
+        val resolved = resolution.resolved ?: run {
+            Logging.log(TAG, "世界书 $baseId 没有可用嵌入模型：${resolution.message}")
+            return@withContext emptyList()
+        }
+        if (base.embeddingModelId != resolved.modelId) {
+            // 向量空间按模型区分：先同步 knowledge_base 绑定，再触发重建；绝不混用旧向量。
+            Logging.log(TAG, "世界书 $baseId 需要重建索引：索引模型=${base.embeddingModelId}，当前=${resolved.modelId}")
+            if (syncBinding) {
+                runCatching {
+                    repository.syncWorldbookEmbeddingBinding(baseId, resolved.modelId, resolved.providerId)
+                }.onFailure { Logging.log(TAG, "同步世界书嵌入绑定失败：${it.message}") }
+                if (base.dimensions > 0 || base.generation > 0) {
+                    runCatching { onModelChanged(resolved) }
+                }
+            }
+            return@withContext emptyList()
+        }
+        if (base.dimensions <= 0 || base.generation <= 0) return@withContext emptyList()
+        if (syncBinding && base.embeddingProviderId != resolved.providerId) {
+            runCatching {
+                repository.updateEmbeddingBinding(baseId, resolved.modelId, resolved.providerId, base.dimensions)
+            }
+        }
+        val queryVector = runCatching {
+            resolver.requestEmbeddings(resolved, listOf(query)).firstOrNull()?.toFloatArray()
+        }.onFailure {
+            Logging.log(TAG, "世界书查询向量化失败：${it.message}")
+        }.getOrNull() ?: return@withContext emptyList()
+        if (queryVector.isEmpty() || queryVector.size != base.dimensions) return@withContext emptyList()
+        val rows = embeddingDao.listByBase(baseId, base.generation, resolved.modelId)
+        if (rows.isEmpty()) return@withContext emptyList()
+        val scored = ArrayList<ScoredRow>(rows.size)
+        rows.chunked(SCORE_BATCH_SIZE).forEach { batch ->
+            batch.forEach { row ->
+                val vector = decodeVector(row)
+                if (vector.isEmpty() || vector.size != queryVector.size) return@forEach
+                val score = cosineSimilarity(queryVector, vector)
+                if (!score.isFinite() || score < 0f) return@forEach
+                if (threshold > 0f && score < threshold) return@forEach
+                scored += ScoredRow(row = row, score = score)
+            }
+        }
+        scored.sortedWith(
+            compareByDescending<ScoredRow> { it.score }
+                .thenBy { it.row.itemId }
+                .thenBy { it.row.ordinal }
+        ).take(topK).map { it.toRecallHit() }
     }
 
     /**

@@ -37,7 +37,7 @@ internal fun applyTimeReminder(
     var firstUserFound = false
     for (i in messages.indices) {
         val current = messages[i]
-        if (current.role == MessageRole.USER) {
+        if (current.role == MessageRole.USER && !current.isSynthetic) {
             val currInstant = current.createdAt.toInstant(tz)
             if (!firstUserFound) {
                 firstUserFound = true

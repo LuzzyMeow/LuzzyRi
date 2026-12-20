@@ -11,9 +11,9 @@ LuzzyRi 项目文档入口（README「项目结构」中声明的 `docs/00_INDEX
 | 路径 | 类别 | 简述 | 状态 | 标签 |
 |---|---|---|---|---|
 | `references/chat-generation-pipeline.md` | 架构 | 从用户发送消息到 AI 回复完成的完整数据流：`ChatService` / `ConversationSession` / `GenerationHandler` / 输入输出 Transformer 的核心类与阶段 | 生效 | chat, pipeline, transformer |
-| `knowledge-base-design.md` | 设计 | 知识库后端：Room 表（分组/库/条目/笔记/链接快照/分块/向量/索引任务/助手绑定）、与 NORMAL/RP 记忆的边界、解析与智能分段管线、设备端扫描件 OCR、Int8 向量召回、WorkManager 索引与代次切换、P1/P2/P3 分期。P1 已实现（AppDatabase v44），P2/P3 未实现 | 生效（P1） | knowledge-base, rag, room, embedding |
-| `knowledge-base-ui.md` | 设计 | 知识库前端/Compose：Screen 路由登记、组件清单、上传/失败横幅/召回测试/笔记编辑器/RAG 面板交互、Luzzy 暖灰主题视觉规范、性能与手势取舍。P1 已实现 | 生效（P1） | knowledge-base, compose, ui, navigation |
-| `tool-management.md` | 协议 | 对话内世界书、Skill、MCP、助手、主题构建与 B 站工具的参数语义、字段可空性、分页、版本冲突、脱敏、删除恢复和错误码 | 生效 | tools, worldbook, skill, mcp, assistant, theme, bilibili |
+| `knowledge-base-design.md` | 设计 | 知识库后端历史设计：Room 表、解析与分段、向量召回、WorkManager 代次索引与诊断。2.4.1 起知识内容并入世界书，前端入口已删除；当前行为见 `AGENTS.md` 与代码 | 历史（已合并入世界书） | knowledge-base, rag, room, embedding, worldbook |
+| `knowledge-base-ui.md` | 设计 | 知识库前端历史设计。2.4.1 起入口/列表/详情页已删除，知识内容分区位于世界书设置内；当前 UI 见 `ui/components/knowledge/WorldbookKnowledgeSection.kt` | 历史（已合并入世界书） | knowledge-base, compose, ui, navigation, worldbook |
+| `tool-management.md` | 协议 | 对话内世界书（含世界书知识内容）、Skill、MCP、助手、主题构建与 B 站工具的参数语义、字段可空性、分页、版本冲突、脱敏、删除恢复和错误码 | 生效 | tools, worldbook, knowledge, skill, mcp, assistant, theme, bilibili |
 
 ## 参考资料
 

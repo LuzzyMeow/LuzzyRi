@@ -126,10 +126,6 @@ val dataSourceModule = module {
     }
 
     single {
-        get<AppDatabase>().noteDao()
-    }
-
-    single {
         get<AppDatabase>().workspaceDao()
     }
 

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.subagents
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -34,6 +35,18 @@ class SubAgentCoordinatorTest {
     }
 
     @Test
+    fun spawnWithoutNameUsesStableSiblingNames() = runTest {
+        val store = FakeSubAgentStore()
+        val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
+            override suspend fun execute(request: SubAgentExecutionRequest) = SubAgentExecutionResult("done")
+        }, CoroutineScope(StandardTestDispatcher(testScheduler)))
+        val first = coordinator.spawn(SpawnAgentRequest("conversation", "assistant", prompt = "first"))
+        val second = coordinator.spawn(SpawnAgentRequest("conversation", "assistant", prompt = "second"))
+        assertEquals("agent-1", first.name)
+        assertEquals("agent-2", second.name)
+    }
+
+    @Test
     fun `task update uses revision compare and set`() = runTest {
         val store = FakeSubAgentStore()
         val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
@@ -41,9 +54,14 @@ class SubAgentCoordinatorTest {
         }, this)
         coordinator.ensureTeam("conversation", "assistant")
         val task = coordinator.createTask(TaskCreateRequest("team", "lead", "check", "check files"))
-        val claimed = coordinator.updateTask(TaskUpdateRequest(task.id, 1, "claim", ownerRunId = "lead", ownerName = "lead"))
+        val claimed = coordinator.updateTask(TaskUpdateRequest(
+            task.id, 1, "claim", ownerRunId = SUB_AGENT_LEAD_RUN_ID,
+            ownerName = "lead", actorRunId = SUB_AGENT_LEAD_RUN_ID,
+        ))
         assertEquals(TaskStatus.IN_PROGRESS, claimed.task.status)
-        assertTrue(runCatching { coordinator.updateTask(TaskUpdateRequest(task.id, 1, "release")) }.isFailure)
+        assertTrue(runCatching {
+            coordinator.updateTask(TaskUpdateRequest(task.id, 1, "release", actorRunId = SUB_AGENT_LEAD_RUN_ID))
+        }.isFailure)
     }
 
     @Test
@@ -84,7 +102,7 @@ class SubAgentCoordinatorTest {
             override suspend fun execute(request: SubAgentExecutionRequest) = SubAgentExecutionResult("")
         }, this)
         val team = coordinator.ensureTeam("conversation", "assistant")
-        val first = coordinator.createTask(TaskCreateRequest(team.id, SUB_AGENT_LEAD_RUN_ID, "first", ""))
+        val first = coordinator.createTask(TaskCreateRequest(team.id, SUB_AGENT_LEAD_RUN_ID, "first", "details"))
         val claimed = coordinator.updateTask(
             TaskUpdateRequest(
                 taskId = first.id,
@@ -102,7 +120,7 @@ class SubAgentCoordinatorTest {
                 teamId = team.id,
                 createdByRunId = SUB_AGENT_LEAD_RUN_ID,
                 subject = "second",
-                description = "",
+                description = "details",
                 blockedBy = listOf(first.id),
             )
         )
@@ -116,7 +134,7 @@ class SubAgentCoordinatorTest {
                         expectedRevision = second.revision,
                         action = "claim",
                         teamId = team.id,
-                        actorRunId = "worker-1",
+                        actorRunId = SUB_AGENT_LEAD_RUN_ID,
                     )
                 )
             }.isFailure
@@ -231,6 +249,7 @@ class SubAgentCoordinatorTest {
                     taskId = taskB.id,
                     expectedRevision = claimedRevision,
                     action = "complete",
+                    actorRunId = SUB_AGENT_LEAD_RUN_ID,
                 )
             )
         }.isSuccess)
@@ -281,13 +300,17 @@ class SubAgentCoordinatorTest {
     @Test
     fun `concurrent spawns cannot exceed team total limit`() = runTest {
         val store = FakeSubAgentStore()
+        val releaseRuns = CompletableDeferred<Unit>()
         val executor = object : SubAgentExecutor {
-            override suspend fun execute(request: SubAgentExecutionRequest) = SubAgentExecutionResult("ok")
+            override suspend fun execute(request: SubAgentExecutionRequest): SubAgentExecutionResult {
+                releaseRuns.await()
+                return SubAgentExecutionResult("ok")
+            }
         }
         val scope = CoroutineScope(StandardTestDispatcher(testScheduler))
         val coordinator = SubAgentCoordinator(store, executor, scope)
         val team = coordinator.ensureTeam("conversation-limit", "assistant")
-        // 默认 maxTotalRuns=8，这里直接通过并发 12 次验证互斥检查不会超卖。
+        // 默认 maxActiveSubagents=8，排队和运行中的子代理都计入活跃容量。
         val outcomes = (1..12).map { index ->
             async {
                 runCatching {
@@ -302,9 +325,10 @@ class SubAgentCoordinatorTest {
                 }
             }
         }.awaitAll()
-        advanceUntilIdle()
         assertEquals(8, outcomes.count { it.isSuccess })
         assertEquals(8, store.listRuns(team.id).size)
+        releaseRuns.complete(Unit)
+        advanceUntilIdle()
     }
 
     @Test
@@ -319,7 +343,157 @@ class SubAgentCoordinatorTest {
         assertTrue(teams.all { it.id == teams.first().id })
         assertEquals(1, store.teamCount())
     }
+
+    @Test
+    fun taskUpdatesRequireOwnerOrLeadAndOnlyLeadCanReassign() = runTest {
+        val store = FakeSubAgentStore()
+        val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
+            override suspend fun execute(request: SubAgentExecutionRequest) = SubAgentExecutionResult("")
+        }, this)
+        val team = coordinator.ensureTeam("conversation-auth", "assistant")
+        val workerOne = store.insertAndReturn(SubAgentRunEntity(
+            id = "worker-one", teamId = team.id, name = "worker-one", displayName = "worker-one",
+            contextMode = "fresh", prompt = "work", createdAt = 1L, updatedAt = 1L,
+        ))
+        val workerTwo = store.insertAndReturn(SubAgentRunEntity(
+            id = "worker-two", teamId = team.id, name = "worker-two", displayName = "worker-two",
+            contextMode = "fresh", prompt = "work", createdAt = 2L, updatedAt = 2L,
+        ))
+        val task = coordinator.createTask(TaskCreateRequest(team.id, SUB_AGENT_LEAD_RUN_ID, "task", "details"))
+        val claimed = coordinator.updateTask(TaskUpdateRequest(
+            taskId = task.id, expectedRevision = task.revision, action = "claim", teamId = team.id,
+            actorRunId = workerOne.id,
+        ))
+        assertEquals(workerOne.id, claimed.task.ownerRunId)
+        assertTrue(runCatching {
+            coordinator.updateTask(TaskUpdateRequest(
+                taskId = task.id, expectedRevision = claimed.task.revision, action = "complete",
+                teamId = team.id, actorRunId = workerTwo.id,
+            ))
+        }.isFailure)
+        assertTrue(runCatching {
+            coordinator.updateTask(TaskUpdateRequest(
+                taskId = task.id, expectedRevision = claimed.task.revision, action = "reassign",
+                teamId = team.id, ownerRunId = workerTwo.id, actorRunId = workerOne.id,
+            ))
+        }.isFailure)
+        val completed = coordinator.updateTask(TaskUpdateRequest(
+            taskId = task.id, expectedRevision = claimed.task.revision, action = "complete",
+            teamId = team.id, actorRunId = workerOne.id,
+        ))
+        val reopened = coordinator.updateTask(TaskUpdateRequest(
+            taskId = task.id, expectedRevision = completed.task.revision, action = "reopen",
+            teamId = team.id, actorRunId = SUB_AGENT_LEAD_RUN_ID,
+        ))
+        val reassigned = coordinator.updateTask(TaskUpdateRequest(
+            taskId = task.id, expectedRevision = reopened.task.revision, action = "reassign",
+            teamId = team.id, ownerRunId = workerTwo.id, ownerName = "worker-two",
+            actorRunId = SUB_AGENT_LEAD_RUN_ID,
+        ))
+        assertEquals(TaskStatus.IN_PROGRESS, reassigned.task.status)
+        val unassigned = coordinator.updateTask(TaskUpdateRequest(
+            taskId = task.id, expectedRevision = reassigned.task.revision, action = "reassign",
+            teamId = team.id, actorRunId = SUB_AGENT_LEAD_RUN_ID,
+        ))
+        assertEquals(TaskStatus.PENDING, unassigned.task.status)
+        assertEquals(null, unassigned.task.ownerRunId)
+    }
+
+    @Test
+    fun dependentTasksBlockDeletionAndInvalidWriteScopesAreRejected() = runTest {
+        val store = FakeSubAgentStore()
+        val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
+            override suspend fun execute(request: SubAgentExecutionRequest) = SubAgentExecutionResult("")
+        }, this)
+        val team = coordinator.ensureTeam("conversation-dag", "assistant")
+        val first = coordinator.createTask(TaskCreateRequest(team.id, SUB_AGENT_LEAD_RUN_ID, "first", "details"))
+        val second = coordinator.createTask(TaskCreateRequest(
+            team.id, SUB_AGENT_LEAD_RUN_ID, "second", "details", blockedBy = listOf(first.id),
+        ))
+        assertTrue(runCatching {
+            coordinator.updateTask(TaskUpdateRequest(
+                taskId = first.id, expectedRevision = first.revision, action = "delete",
+                teamId = team.id, actorRunId = SUB_AGENT_LEAD_RUN_ID,
+            ))
+        }.isFailure)
+        coordinator.updateTask(TaskUpdateRequest(
+            taskId = second.id, expectedRevision = second.revision, action = "delete",
+            teamId = team.id, actorRunId = SUB_AGENT_LEAD_RUN_ID,
+        ))
+        coordinator.updateTask(TaskUpdateRequest(
+            taskId = first.id, expectedRevision = first.revision, action = "delete",
+            teamId = team.id, actorRunId = SUB_AGENT_LEAD_RUN_ID,
+        ))
+        assertTrue(runCatching {
+            coordinator.createTask(TaskCreateRequest(
+                team.id, SUB_AGENT_LEAD_RUN_ID, "bad", "details", writeScopes = listOf("../outside"),
+            ))
+        }.isFailure)
+    }
+
+    @Test
+    fun taskBoardStopsAt256ActiveTasks() = runTest {
+        val store = FakeSubAgentStore()
+        val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
+            override suspend fun execute(request: SubAgentExecutionRequest) = SubAgentExecutionResult("")
+        }, this)
+        val team = coordinator.ensureTeam("conversation-task-limit", "assistant")
+        repeat(256) { index ->
+            coordinator.createTask(
+                TaskCreateRequest(team.id, SUB_AGENT_LEAD_RUN_ID, "task " + index, "details"),
+            )
+        }
+        assertTrue(
+            runCatching {
+                coordinator.createTask(TaskCreateRequest(team.id, SUB_AGENT_LEAD_RUN_ID, "over limit", "details"))
+            }.isFailure,
+        )
+    }
+
+    @Test
+    fun `interrupt persists cancelled status and releases active slot`() = runTest {
+        val store = FakeSubAgentStore()
+        val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
+            override suspend fun execute(request: SubAgentExecutionRequest): SubAgentExecutionResult {
+                awaitCancellation()
+            }
+        }, CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        val run = coordinator.spawn(SpawnAgentRequest("conversation-cancel", "assistant", name = "worker", prompt = "wait"))
+        coordinator.interrupt(store.findRun(run.id)!!.teamId, run.id)
+        // 等待调度器和 NonCancellable 落库完成
+        advanceUntilIdle()
+        val stored = store.findRun(run.id)
+        assertEquals(RunStatus.CANCELLED, stored?.status)
+        assertTrue(stored?.finishedAt != null)
+    }
+
+    @Test
+    fun `send message wakes terminal subagent with a followup run`() = runTest {
+        val store = FakeSubAgentStore()
+        var executions = 0
+        val coordinator = SubAgentCoordinator(store, object : SubAgentExecutor {
+            override suspend fun execute(request: SubAgentExecutionRequest): SubAgentExecutionResult {
+                executions += 1
+                if (executions == 1) return SubAgentExecutionResult("first result")
+                assertEquals("first result", request.resumeContext?.lastOrNull()?.toText())
+                return SubAgentExecutionResult("second result")
+            }
+        }, CoroutineScope(StandardDevDispatcherForTest(testScheduler)))
+        val team = coordinator.ensureTeam("conversation-followup", "assistant")
+        val first = coordinator.spawn(SpawnAgentRequest("conversation-followup", "assistant", name = "worker", prompt = "first"))
+        advanceUntilIdle()
+        assertEquals(RunStatus.COMPLETED, store.findRun(first.id)?.status)
+        coordinator.sendMessage(SendAgentMessageRequest(team.id, SUB_AGENT_LEAD_RUN_ID, first.id, MessageChannel.DIRECT, "follow up"))
+        advanceUntilIdle()
+        val runs = store.listRuns(team.id)
+        assertEquals(2, runs.size)
+        assertTrue(runs.any { it.id != first.id && it.resultText == "second result" })
+        assertEquals("first result", store.findRun(first.id)?.resultText)
+    }
 }
+
+private fun StandardDevDispatcherForTest(scheduler: kotlinx.coroutines.test.TestCoroutineScheduler) =
+    StandardTestDispatcher(scheduler)
 
 private class FakeSubAgentStore : SubAgentStore {
     private val teams = mutableMapOf<String, SubAgentTeamEntity>()

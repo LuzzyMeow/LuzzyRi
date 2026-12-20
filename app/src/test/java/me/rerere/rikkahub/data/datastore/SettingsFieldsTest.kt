@@ -328,6 +328,13 @@ private val SAMPLE = Settings(
     backupReminderConfig = BackupReminderConfig(enabled = true),
     requestLoggingEnabled = false,
     chatSendMode = ChatSendMode.INTERJECT,
+    subAgentSettings = me.rerere.rikkahub.data.model.SubAgentSettings(
+        maxDepth = 2,
+        maxActiveSubagents = 4,
+        defaultModel = me.rerere.rikkahub.data.model.SubAgentModelRoute(id(31), id(1)),
+        modelSelectionEnabled = true,
+        allowedModels = listOf(me.rerere.rikkahub.data.model.SubAgentModelRoute(id(31), id(1))),
+    ),
 )
 
 private val STORED_KEYS = setOf(
@@ -391,4 +398,5 @@ private val STORED_KEYS = setOf(
     "backup_reminder_config",
     "chat_send_mode",
     "request_logging_enabled",
+    "subagent_settings",
 )

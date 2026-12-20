@@ -198,7 +198,11 @@ private fun AssistantPickerSheet(
                                 scope.launch {
                                     sheetState.hide()
                                     onDismiss()
-                                    navController.navigate(Screen.AssistantDetail(assistant.id.toString()))
+                                    if (assistant.isGroup) {
+                                        navController.navigate(Screen.GroupDetail(assistant.id.toString()))
+                                    } else {
+                                        navController.navigate(Screen.AssistantDetail(assistant.id.toString()))
+                                    }
                                 }
                             }
                         )

@@ -431,4 +431,12 @@ interface KnowledgeBaseAssistantDao {
     /** 角色被删除后清理孤儿绑定；[assistantIds] 是当前仍然存在的角色。 */
     @Query("DELETE FROM knowledge_base_assistant WHERE assistant_id NOT IN (:assistantIds)")
     suspend fun deleteNotInAssistants(assistantIds: List<String>)
+
+    /** 启动迁移用的一次性快照，避免 Flow 首值等待。 */
+    @Query("SELECT * FROM knowledge_base_assistant ORDER BY created_at ASC")
+    suspend fun listAll(): List<KnowledgeBaseAssistantEntity>
+
+    /** 旧绑定已迁入角色 lorebookIds 后清空，防止后续解绑被启动迁移重新写回。 */
+    @Query("DELETE FROM knowledge_base_assistant")
+    suspend fun clearAll()
 }

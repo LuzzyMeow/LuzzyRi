@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -176,6 +177,16 @@ class ConversationSession(
      *
      * @param write 改写数据库；参数是替换前的内存状态，会话还没加载时为 null
      */
+    internal suspend fun appendMessageNode(node: MessageNode): Boolean = writeMutex.withLock {
+        if (!existsInDatabase) return@withLock false
+        val current = _state.value
+        val updated = current.copy(messageNodes = current.messageNodes + node)
+        update { updated }
+        store.write(previous = lastWritten.takeIf { existsInDatabase }, current = updated)
+        lastWritten = updated
+        true
+    }
+
     internal suspend fun replace(
         conversation: Conversation,
         existsInDatabase: Boolean,

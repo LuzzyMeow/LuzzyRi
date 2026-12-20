@@ -30,10 +30,12 @@ import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeNoteEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeUrlSnapshotEntity
 import me.rerere.rikkahub.data.model.quantizeEmbedding
+import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.repository.KnowledgeRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 /**
  * [KnowledgeRecallTester] 的行为，对齐 `docs/knowledge-base-design.md` §6.3 / §6.5：
@@ -308,6 +310,195 @@ class KnowledgeRecallTesterTest {
     }
 
     @Test
+    fun `worldbook without bound memory embedding is not recalled and provider is not called`() = runTest {
+        val baseId = "55555555-5555-4555-8555-555555555555"
+        val book = Lorebook(id = Uuid.parse(baseId), name = "未绑定模型的世界书")
+        baseDao.rows.value = listOf(
+            KnowledgeBaseEntity(
+                id = baseId,
+                name = book.name,
+                embeddingModelId = null,
+                dimensions = DIMENSIONS,
+                generation = GENERATION,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        )
+        var embeddingRequests = 0
+        val noModel = object : KnowledgeEmbeddingGateway {
+            override suspend fun resolveForBase(base: KnowledgeBaseEntity): ResolvedEmbeddingModel? = null
+            override suspend fun requestEmbeddings(
+                resolved: ResolvedEmbeddingModel,
+                inputs: List<String>,
+            ): List<List<Float>> {
+                embeddingRequests += 1
+                return emptyList()
+            }
+        }
+
+        assertEquals(
+            emptyList<KnowledgeRecallHit>(),
+            tester(noModel).testForWorldbook(book, null, "query"),
+        )
+        assertEquals(0, embeddingRequests)
+    }
+
+    @Test
+    fun `worldbook recall uses resolved worldbook model space`() = runTest {
+        val baseId = "66666666-6666-4666-8666-666666666666"
+        val book = Lorebook(id = Uuid.parse(baseId), name = "显式模型世界书")
+        baseDao.rows.value = listOf(
+            KnowledgeBaseEntity(
+                id = baseId,
+                name = book.name,
+                embeddingModelId = resolved.modelId,
+                dimensions = DIMENSIONS,
+                generation = GENERATION,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        )
+        itemDao.rows.value = itemDao.rows.value + KnowledgeItemEntity(
+            id = "item-wb",
+            baseId = baseId,
+            type = KnowledgeItemEntity.TYPE_NOTE,
+            title = "世界书条目",
+            status = KnowledgeItemEntity.STATUS_COMPLETED,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val packed = quantizeEmbedding(queryVector) ?: error("query vector must be quantizable")
+        store.chunks.value = store.chunks.value + KnowledgeChunkEntity(
+            id = "chunk-wb",
+            itemId = "item-wb",
+            baseId = baseId,
+            ordinal = 0,
+            text = "世界书知识正文",
+            tokenEstimate = 4,
+            contentHash = "hash-wb",
+            generation = GENERATION,
+            createdAt = 1L,
+        )
+        store.embeddings.value = store.embeddings.value + KnowledgeEmbeddingEntity(
+            chunkId = "chunk-wb",
+            modelId = resolved.modelId,
+            dimensions = packed.third,
+            vectorQ = packed.first,
+            scale = packed.second,
+            contentHash = "hash-wb",
+            updatedAt = 1L,
+        )
+        val worldbookGateway = object : KnowledgeEmbeddingGateway {
+            override suspend fun resolveForBase(base: KnowledgeBaseEntity) = resolved
+            override suspend fun resolveForWorldbook(
+                book: Lorebook,
+                assistant: me.rerere.rikkahub.data.model.Assistant?,
+            ): EmbeddingModelResolution = EmbeddingModelResolution(
+                resolved = resolved,
+                configuredModelId = resolved.modelId,
+                configuredModelValid = true,
+                usedFallback = false,
+                message = null,
+                available = emptyList(),
+            )
+            override suspend fun requestEmbeddings(
+                resolved: ResolvedEmbeddingModel,
+                inputs: List<String>,
+            ): List<List<Float>> = inputs.map { queryVector }
+        }
+
+        val hits = tester(worldbookGateway).testForWorldbook(book, null, "query", topK = 4, threshold = 0.3f)
+
+        assertEquals(listOf("chunk-wb"), hits.map { it.chunkId })
+        assertEquals("世界书知识正文", hits.single().text)
+    }
+
+    @Test
+    fun `worldbook model change triggers rebuild without mixing old vectors`() = runTest {
+        val baseId = "77777777-7777-4777-8777-777777777777"
+        val book = Lorebook(id = Uuid.parse(baseId), name = "切换模型世界书")
+        baseDao.rows.value = listOf(
+            KnowledgeBaseEntity(
+                id = baseId,
+                name = book.name,
+                embeddingModelId = resolved.modelId,
+                dimensions = DIMENSIONS,
+                generation = GENERATION,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        )
+        itemDao.rows.value = itemDao.rows.value + KnowledgeItemEntity(
+            id = "item-old",
+            baseId = baseId,
+            type = KnowledgeItemEntity.TYPE_NOTE,
+            title = "旧索引条目",
+            status = KnowledgeItemEntity.STATUS_COMPLETED,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val packed = quantizeEmbedding(queryVector) ?: error("query vector must be quantizable")
+        store.chunks.value = store.chunks.value + KnowledgeChunkEntity(
+            id = "chunk-old",
+            itemId = "item-old",
+            baseId = baseId,
+            ordinal = 0,
+            text = "旧向量正文",
+            tokenEstimate = 4,
+            contentHash = "hash-old",
+            generation = GENERATION,
+            createdAt = 1L,
+        )
+        store.embeddings.value = store.embeddings.value + KnowledgeEmbeddingEntity(
+            chunkId = "chunk-old",
+            modelId = resolved.modelId,
+            dimensions = packed.third,
+            vectorQ = packed.first,
+            scale = packed.second,
+            contentHash = "hash-old",
+            updatedAt = 1L,
+        )
+        val newModel = ResolvedEmbeddingModel(
+            providerSetting = ProviderSetting.OpenAI(name = "new-provider"),
+            model = Model(modelId = "new-embedding-model", displayName = "new", type = ModelType.EMBEDDING),
+        )
+        var embeddingRequests = 0
+        val changedModels = mutableListOf<String>()
+        val changedGateway = object : KnowledgeEmbeddingGateway {
+            override suspend fun resolveForBase(base: KnowledgeBaseEntity) = newModel
+            override suspend fun resolveForWorldbook(
+                book: Lorebook,
+                assistant: me.rerere.rikkahub.data.model.Assistant?,
+            ): EmbeddingModelResolution = EmbeddingModelResolution(
+                resolved = newModel,
+                configuredModelId = newModel.modelId,
+                configuredModelValid = true,
+                usedFallback = false,
+                message = null,
+                available = emptyList(),
+            )
+            override suspend fun requestEmbeddings(
+                resolved: ResolvedEmbeddingModel,
+                inputs: List<String>,
+            ): List<List<Float>> {
+                embeddingRequests += 1
+                return inputs.map { queryVector }
+            }
+        }
+
+        val hits = tester(changedGateway).testForWorldbook(
+            book = book,
+            assistant = null,
+            query = "query",
+            onModelChanged = { changedModels += it.modelId },
+        )
+
+        assertTrue(hits.isEmpty())
+        assertEquals(0, embeddingRequests)
+        assertEquals(listOf(newModel.modelId), changedModels)
+    }
+
+    @Test
     fun `base without embeddings yields empty`() = runTest {
         seedBase()
         seedItem("item-1", "条目")
@@ -458,10 +649,12 @@ class KnowledgeRecallTesterTest {
         override suspend fun listBasesByAssistant(assistantId: String) = emptyList<KnowledgeBaseEntity>()
         override suspend fun listAssistantIdsByBase(baseId: String) = emptyList<String>()
         override fun listAllFlow(): Flow<List<KnowledgeBaseAssistantEntity>> = MutableStateFlow(emptyList())
+        override suspend fun listAll() = emptyList<KnowledgeBaseAssistantEntity>()
         override suspend fun upsertAll(bindings: List<KnowledgeBaseAssistantEntity>) = Unit
         override suspend fun delete(baseId: String, assistantId: String) = Unit
         override suspend fun deleteByBase(baseId: String) = Unit
         override suspend fun deleteNotInAssistants(assistantIds: List<String>) = Unit
+        override suspend fun clearAll() = Unit
     }
 
     private class FakeBaseDao : KnowledgeBaseDao {

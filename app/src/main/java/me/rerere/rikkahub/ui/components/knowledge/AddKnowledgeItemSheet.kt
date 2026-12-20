@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -40,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,17 +49,14 @@ import me.rerere.hugeicons.stroke.FolderAdd
 import me.rerere.hugeicons.stroke.Link01
 import me.rerere.hugeicons.stroke.NoteEdit
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.db.dao.NoteSummary
 import me.rerere.rikkahub.data.db.entity.KnowledgeItemEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeNoteEntity
 import me.rerere.rikkahub.data.db.entity.KnowledgeUrlSnapshotEntity
 import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
-import me.rerere.rikkahub.data.repository.NoteRepository
+import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.knowledge.KNOWLEDGE_MAX_SOURCE_FILE_BYTES
 import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeFileRejection
 import me.rerere.rikkahub.ui.pages.knowledge.KnowledgeInlineLabel
@@ -71,6 +65,7 @@ import me.rerere.rikkahub.ui.pages.knowledge.knowledgeSupportedExtensionList
 import me.rerere.rikkahub.ui.pages.knowledge.safeKnowledgeFileName
 import me.rerere.search.SearchService
 import me.rerere.search.SearchServiceOptions
+import me.rerere.rikkahub.ui.pages.knowledge.rememberKnowledgeEmbeddingResolver
 import me.rerere.rikkahub.ui.pages.knowledge.rememberKnowledgeRepository
 import org.koin.compose.koinInject
 import java.io.File
@@ -95,15 +90,15 @@ private enum class AddItemTab(val labelRes: Int) {
 @Composable
 fun AddKnowledgeItemSheet(
     baseId: String,
+    worldbookOverride: Lorebook? = null,
     parentId: String?,
     onDismiss: () -> Unit,
     onAdded: (String) -> Unit,
 ) {
     val repository = rememberKnowledgeRepository()
-    val noteRepository = koinInject<NoteRepository>()
+    val embeddingResolver = rememberKnowledgeEmbeddingResolver()
     val settingsStore = koinInject<SettingsStore>()
     val context = LocalContext.current
-    val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -113,8 +108,8 @@ fun AddKnowledgeItemSheet(
     var tab by remember { mutableStateOf(AddItemTab.FILE) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var noteQuery by remember { mutableStateOf("") }
-    var selectedNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var noteTitle by remember { mutableStateOf("") }
+    var noteBody by remember { mutableStateOf("") }
     var linkUrl by remember { mutableStateOf("") }
     var linkTitle by remember { mutableStateOf("") }
     var dirName by remember { mutableStateOf("") }
@@ -129,20 +124,18 @@ fun AddKnowledgeItemSheet(
     val noteEmptyText = stringResource(R.string.knowledge_add_note_empty_body)
     val fetchingText = stringResource(R.string.knowledge_add_link_fetching)
     val addedText = stringResource(R.string.knowledge_add_file_added, 1)
-    val localNotesFlow = remember(noteRepository) {
-        noteRepository.observeNotes(query = "", folderScope = null, tag = null, trashed = false)
-    }
-    val localNotes by localNotesFlow.collectAsStateWithLifecycle(initialValue = emptyList<NoteSummary>())
-    val filteredNotes = remember(localNotes, noteQuery) {
-        val needle = noteQuery.trim()
-        if (needle.isEmpty()) {
-            localNotes
-        } else {
-            localNotes.filter { note ->
-                note.title.contains(needle, ignoreCase = true) ||
-                    note.excerpt.contains(needle, ignoreCase = true)
-            }
+
+    suspend fun enqueueIndex() {
+        val settings = settingsStore.awaitLoaded()
+        val book = worldbookOverride ?: settings.lorebooks.firstOrNull { it.id.toString() == baseId }
+        if (book == null) {
+            KnowledgeIndexWorker.enqueue(context, baseId)
+            return
         }
+        val assistant = settings.assistants.firstOrNull { book.id in it.lorebookIds }
+        val resolved = embeddingResolver.resolveForWorldbook(book, assistant).resolved ?: return
+        repository.syncWorldbookEmbeddingBinding(baseId, resolved.modelId, resolved.providerId)
+        KnowledgeIndexWorker.enqueue(context, baseId, resolved)
     }
 
     fun reportRejection(name: String, verdict: KnowledgeFileRejection) {
@@ -204,7 +197,7 @@ fun AddKnowledgeItemSheet(
                     }.onFailure { error = it.message }
                 }
             }
-            if (added > 0) KnowledgeIndexWorker.enqueue(context, baseId)
+            if (added > 0) enqueueIndex()
             busy = false
             val rejection = lastRejection
             when {
@@ -292,9 +285,9 @@ fun AddKnowledgeItemSheet(
                     }
 
                     AddItemTab.NOTE -> {
-                        CardGroup(title = { Text(stringResource(R.string.knowledge_import_notes_title)) }) {
+                        CardGroup(title = { Text(stringResource(R.string.knowledge_add_tab_note)) }) {
                             formItem(
-                                headlineContent = { Text(stringResource(R.string.knowledge_import_notes_pick)) },
+                                headlineContent = { Text(stringResource(R.string.knowledge_add_note_title)) },
                                 supportingContent = {
                                     Text(stringResource(R.string.knowledge_add_note_hint))
                                 },
@@ -306,114 +299,73 @@ fun AddKnowledgeItemSheet(
                                     )
                                 },
                             ) {
-                                if (localNotes.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.knowledge_import_notes_empty),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Button(
-                                        onClick = {
-                                            onDismiss()
-                                            navController.navigate(Screen.NoteList)
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Text(stringResource(R.string.knowledge_import_notes_open_notes))
-                                    }
-                                } else {
-                                    OutlinedTextField(
-                                        value = noteQuery,
-                                        onValueChange = { noteQuery = it },
-                                        label = { Text(stringResource(R.string.knowledge_import_notes_search)) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    androidx.compose.foundation.lazy.LazyColumn(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 260.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        items(filteredNotes, key = { it.id }) { note ->
-                                            NoteImportRow(
-                                                note = note,
-                                                selected = note.id in selectedNoteIds,
-                                                onToggle = {
-                                                    selectedNoteIds = if (note.id in selectedNoteIds) {
-                                                        selectedNoteIds - note.id
-                                                    } else {
-                                                        selectedNoteIds + note.id
-                                                    }
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
+                                OutlinedTextField(
+                                    value = noteTitle,
+                                    onValueChange = { noteTitle = it },
+                                    label = { Text(stringResource(R.string.knowledge_add_note_title)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                OutlinedTextField(
+                                    value = noteBody,
+                                    onValueChange = { noteBody = it },
+                                    label = { Text(stringResource(R.string.knowledge_add_note_body)) },
+                                    minLines = 6,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                             formItem {
                                 Button(
-                                    enabled = if (localNotes.isEmpty()) {
-                                        false
-                                    } else {
-                                        selectedNoteIds.isNotEmpty() && !busy
-                                    },
+                                    enabled = noteTitle.isNotBlank() &&
+                                        noteBody.isNotBlank() &&
+                                        !busy,
                                     modifier = Modifier.fillMaxWidth(),
                                     onClick = {
-                                        if (selectedNoteIds.isEmpty()) {
+                                        if (noteTitle.isBlank() || noteBody.isBlank()) {
                                             error = noteEmptyText
+                                            return@Button
+                                        }
+                                        if (noteBody.length > KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
+                                            error = context.getString(
+                                                R.string.knowledge_add_note_too_long,
+                                                noteTitle,
+                                                KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH,
+                                            )
                                             return@Button
                                         }
                                         scope.launch {
                                             busy = true
                                             error = null
-                                            var imported = 0
-                                            selectedNoteIds.forEach { noteId ->
-                                                val note = noteRepository.getNote(noteId) ?: return@forEach
-                                                if (note.markdown.isBlank()) {
-                                                    error = context.getString(
-                                                        R.string.knowledge_import_notes_empty_content,
-                                                        note.title,
-                                                    )
-                                                    return@forEach
-                                                }
-                                                if (note.markdown.length > KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH) {
-                                                    error = context.getString(
-                                                        R.string.knowledge_import_notes_too_long,
-                                                        note.title,
-                                                        KnowledgeNoteEntity.MAX_MARKDOWN_LENGTH,
-                                                    )
-                                                    return@forEach
-                                                }
-                                                runCatching {
-                                                    repository.importLocalNote(
+                                            runCatching {
+                                                val now = System.currentTimeMillis()
+                                                val itemId = UUID.randomUUID().toString()
+                                                repository.createNoteItem(
+                                                    KnowledgeItemEntity(
+                                                        id = itemId,
                                                         baseId = baseId,
                                                         parentId = parentId,
-                                                        sourceNoteId = note.id,
-                                                        title = note.title,
-                                                        markdown = note.markdown,
-                                                    )
-                                                }.onSuccess {
-                                                    imported += 1
-                                                }.onFailure {
-                                                    error = it.message
-                                                }
+                                                        type = KnowledgeItemEntity.TYPE_NOTE,
+                                                        title = noteTitle.trim(),
+                                                        sizeBytes = noteBody.toByteArray(Charsets.UTF_8).size.toLong(),
+                                                        status = KnowledgeItemEntity.STATUS_IDLE,
+                                                        createdAt = now,
+                                                        updatedAt = now,
+                                                    ),
+                                                    noteBody,
+                                                )
+                                                enqueueIndex()
+                                            }.onSuccess {
+                                                noteTitle = ""
+                                                noteBody = ""
+                                                onAdded(context.getString(R.string.knowledge_add_note_saved))
+                                            }.onFailure {
+                                                error = it.message
                                             }
                                             busy = false
-                                            if (imported > 0) {
-                                                KnowledgeIndexWorker.enqueue(context, baseId)
-                                                selectedNoteIds = emptySet()
-                                                onAdded(
-                                                    context.getString(
-                                                        R.string.knowledge_import_notes_added,
-                                                        imported,
-                                                    )
-                                                )
-                                            }
                                         }
                                     },
                                 ) {
-                                    Text(stringResource(R.string.knowledge_import_notes_submit))
+                                    Text(stringResource(R.string.knowledge_add_submit))
                                 }
                             }
                         }
@@ -503,7 +455,7 @@ fun AddKnowledgeItemSheet(
                                             }.onFailure { error = it.message }
                                             busy = false
                                             if (error == null) {
-                                                KnowledgeIndexWorker.enqueue(context, baseId)
+                                                enqueueIndex()
                                                 onAdded(linkSavedText)
                                             }
                                         }
@@ -591,46 +543,6 @@ fun AddKnowledgeItemSheet(
 
 /** SAF 里读 display name 与大小；拿不到名称就当作不可用。 */
 private data class DisplayMeta(val name: String, val size: Long)
-
-@Composable
-private fun NoteImportRow(
-    note: NoteSummary,
-    selected: Boolean,
-    onToggle: () -> Unit,
-) {
-    Surface(
-        onClick = onToggle,
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = selected, onCheckedChange = { onToggle() })
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = note.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                )
-                if (note.excerpt.isNotBlank()) {
-                    Text(
-                        text = note.excerpt,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                    )
-                }
-            }
-        }
-    }
-}
 
 private fun Context.readDisplayMeta(uri: Uri): DisplayMeta? = runCatching {
     contentResolver.query(uri, null, null, null, null)?.use { cursor ->

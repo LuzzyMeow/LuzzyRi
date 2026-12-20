@@ -146,8 +146,13 @@ class KnowledgeIndexWorker(
         fun enqueue(context: Context, baseId: String, embedding: ResolvedEmbeddingModel? = null): Operation =
             enqueue(context, baseId, null, embedding)
 
-        fun enqueueItem(context: Context, baseId: String, itemId: String) {
-            enqueue(context, baseId, itemId)
+        fun enqueueItem(
+            context: Context,
+            baseId: String,
+            itemId: String,
+            embedding: ResolvedEmbeddingModel? = null,
+        ) {
+            enqueue(context, baseId, itemId, embedding)
         }
 
         private fun enqueue(context: Context, baseId: String, itemId: String?, embedding: ResolvedEmbeddingModel? = null): Operation {

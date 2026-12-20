@@ -128,10 +128,9 @@ fun Settings.getAssistantOf(conversation: Conversation): Assistant {
             lorebookIds = assistant.lorebookIds.filterTo(mutableSetOf()) { id -> lorebooks.any { it.id == id } },
         )
     }
-    // 内置默认助手固定不使用预设与世界书：旧会话快照里的残留绑定在这里一并滤掉，
-    // 否则扩展面板会显示为已启用且无法关闭。
+    // 内置默认助手固定不使用预设；世界书绑定由世界书设置页按角色维护，必须保留。
     return if (resolved.isBuiltIn) {
-        resolved.copy(modeInjectionIds = emptySet(), lorebookIds = emptySet())
+        resolved.copy(modeInjectionIds = emptySet())
     } else {
         resolved
     }

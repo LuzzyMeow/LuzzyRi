@@ -117,9 +117,9 @@ object LocalToolCatalog {
             LocalToolCategory.CODE,
         ),
         LocalToolSpec(
-            LocalToolOption.KnowledgeBase,
-            R.string.assistant_page_local_tools_knowledge_title,
-            R.string.assistant_page_local_tools_knowledge_desc,
+            LocalToolOption.Worldbook,
+            R.string.assistant_page_local_tools_worldbook_title,
+            R.string.assistant_page_local_tools_worldbook_desc,
             LocalToolCategory.CODE,
         ),
         LocalToolSpec(

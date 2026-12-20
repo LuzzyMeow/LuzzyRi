@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,7 +92,6 @@ import me.rerere.rikkahub.data.export.ModeInjectionSerializer
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.ui.hooks.rememberExporter
 import me.rerere.rikkahub.ui.hooks.rememberImporter
 import me.rerere.rikkahub.data.model.InjectionPosition
@@ -110,6 +110,7 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
+import me.rerere.rikkahub.ui.components.knowledge.WorldbookKnowledgeSection
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -197,9 +198,18 @@ fun PromptPage(initialTab: Int = 0, vm: PromptVM = koinViewModel()) {
                     PromptTab.LOREBOOKS -> LorebookTab(
                         lorebooks = settings.lorebooks,
                         assistants = settings.assistants,
-                        onUpdate = { vm.updateSettings { latest -> latest.copy(lorebooks = it) } },
+                        onUpdate = { vm.updateLorebooksWithSync { latest -> latest.copy(lorebooks = it) } },
                         onAssistantsUpdate = { updated ->
-                            vm.updateSettings { latest -> latest.copy(assistants = updated) }
+                            vm.updateLorebooksWithSync { latest ->
+                                val byId = updated.associateBy { it.id }
+                                latest.copy(
+                                    assistants = latest.assistants.map { current ->
+                                        byId[current.id]?.let { next ->
+                                            current.copy(lorebookIds = next.lorebookIds)
+                                        } ?: current
+                                    }
+                                )
+                            }
                         },
                     )
                 }
@@ -639,7 +649,10 @@ private fun LorebookTab(
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val toaster = LocalToaster.current
+    val scope = rememberCoroutineScope()
     val currentLorebooks by rememberUpdatedState(lorebooks)
+    val appScope: me.rerere.rikkahub.AppScope = org.koin.compose.koinInject()
+    val knowledgeRepository = me.rerere.rikkahub.ui.pages.knowledge.rememberKnowledgeRepository()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
         val newList = lorebooks.toMutableList()
         val item = newList.removeAt(from.index)
@@ -652,6 +665,16 @@ private fun LorebookTab(
             onUpdate(lorebooks.toMutableList().apply { set(index, edited) })
         } else {
             onUpdate(lorebooks + edited)
+        }
+        appScope.launch {
+            runCatching {
+                knowledgeRepository.ensureBaseForLorebook(
+                        baseId = edited.id.toString(),
+                        name = edited.name,
+                        topK = edited.knowledgeTopK,
+                        threshold = edited.knowledgeThreshold,
+                    )
+            }
         }
     }
     val importSuccessMsg = stringResource(R.string.export_import_success)
@@ -694,7 +717,14 @@ private fun LorebookTab(
                             book = book,
                             modifier = longPressReorder(isDragging),
                             onEdit = { editState.open(book) },
-                            onDelete = { onUpdate(lorebooks - book) }
+                            onDelete = {
+                                onUpdate(lorebooks - book)
+                                onAssistantsUpdate(
+                                    assistants.map { assistant ->
+                                        assistant.copy(lorebookIds = assistant.lorebookIds - book.id)
+                                    }
+                                )
+                            }
                         )
                     }
                 }
@@ -734,6 +764,7 @@ private fun LorebookTab(
         editState.currentState?.let { state ->
             LorebookEditSheet(
                 book = state,
+                isPersisted = lorebooks.any { it.id == state.id },
                 assistants = assistants,
                 onAssistantsUpdate = onAssistantsUpdate,
                 onDismiss = { editState.dismiss() },
@@ -864,6 +895,7 @@ private fun LorebookCard(
 @Composable
 private fun LorebookEditSheet(
     book: Lorebook,
+    isPersisted: Boolean,
     assistants: List<Assistant>,
     onAssistantsUpdate: (List<Assistant>) -> Unit,
     onDismiss: () -> Unit,
@@ -949,19 +981,20 @@ private fun LorebookEditSheet(
                 )
 
                 Text(
-                    text = stringResource(R.string.lorebook_bound_characters),
+                    text = stringResource(R.string.worldbook_bound_characters),
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
-                    text = stringResource(R.string.lorebook_bound_characters_desc),
+                    text = stringResource(R.string.worldbook_bound_characters_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // 内置默认助手固定不使用世界书，不出现在绑定列表里
-                val avatarAssistants = assistants.filter { it.avatar is Avatar.Image && !it.isBuiltIn }
+                // 允许所有非群聊、非内置锁定外的现存角色；内置鹿溪也允许绑定世界书。
+                // 头像为 null / Dummy 的角色同样显示，避免迁移后无法在列表中找到。
+                val avatarAssistants = assistants.filter { !it.isGroup }
                 if (avatarAssistants.isEmpty()) {
                     Text(
-                        text = stringResource(R.string.lorebook_bound_characters_empty),
+                        text = stringResource(R.string.worldbook_bound_characters_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1011,6 +1044,20 @@ private fun LorebookEditSheet(
                             },
                         )
                     }
+                }
+
+                if (isPersisted) {
+                    WorldbookKnowledgeSection(
+                        book = book,
+                        assistant = assistants.firstOrNull { book.id in it.lorebookIds },
+                        onBookEdit = onEdit,
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.worldbook_knowledge_save_first),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 // 条目列表

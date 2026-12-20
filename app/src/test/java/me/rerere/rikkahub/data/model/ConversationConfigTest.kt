@@ -259,7 +259,7 @@ class ConversationConfigTest {
     }
 
     @Test
-    fun `built-in assistant never exposes presets or lorebooks`() {
+    fun `built-in assistant never exposes presets but keeps bound worldbooks`() {
         val builtIn = assistant.copy(isBuiltIn = true)
         val bound = conversation(builtIn).bindConfig(settings(builtIn))
         // 旧版本可能把整套预设快照写进会话，读取时必须滤掉
@@ -271,6 +271,6 @@ class ConversationConfigTest {
         val resolved = settings(builtIn).getAssistantOf(stale)
 
         assertEquals(emptySet<Uuid>(), resolved.modeInjectionIds)
-        assertEquals(emptySet<Uuid>(), resolved.lorebookIds)
+        assertEquals(setOf(lorebook), resolved.lorebookIds)
     }
 }

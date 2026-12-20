@@ -73,7 +73,7 @@ class LocalToolCatalogTest {
     fun assistantFullJsonIncludesResolvedAndAvailableToolMappings() {
         val assistant = Assistant(
             name = "role",
-            localTools = listOf(LocalToolOption.RpGrep, LocalToolOption.KnowledgeBase),
+            localTools = listOf(LocalToolOption.RpGrep, LocalToolOption.Worldbook),
         )
         val json = assistant.toFullJson(
             settings = Settings(),
@@ -89,7 +89,7 @@ class LocalToolCatalogTest {
             },
         )
         assertEquals(
-            listOf("rp_grep", "knowledge_base"),
+            listOf("rp_grep", "worldbook"),
             json["local_tools"]!!.jsonArray.map { it.jsonPrimitive.content },
         )
         val resolved = json["local_tools_resolved"]!!.jsonArray
@@ -101,7 +101,7 @@ class LocalToolCatalogTest {
         val available = json["available_local_tools"]!!.jsonArray
         assertEquals(assistantAllToolOptions.distinct().size, available.size)
         assertTrue(available.all { it.jsonObject.containsKey("id") && it.jsonObject.containsKey("display_name") })
-        val knowledge = available.first { it.jsonObject["id"]!!.jsonPrimitive.content == "knowledge_base" }
+        val knowledge = available.first { it.jsonObject["id"]!!.jsonPrimitive.content == "worldbook" }
         assertTrue(knowledge.jsonObject["enabled"]!!.jsonPrimitive.content.toBoolean())
         val disabled = available.first { it.jsonObject["id"]!!.jsonPrimitive.content == "phone_use" }
         assertFalse(disabled.jsonObject["enabled"]!!.jsonPrimitive.content.toBoolean())

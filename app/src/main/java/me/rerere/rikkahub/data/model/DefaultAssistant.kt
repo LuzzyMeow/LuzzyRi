@@ -70,7 +70,7 @@ object DefaultAssistant {
         enableWebSearch = true,
         toolCallStrategy = ToolChoiceMode.AUTO,
         localTools = (ALL_LOCAL_TOOL_OPTIONS - LocalToolOption.Location) + CRAFT_TOOL_OPTIONS +
-            LocalToolOption.BilibiliVideo + LocalToolOption.KnowledgeBase + FIXED_SYSTEM_TOOLS,
+            LocalToolOption.BilibiliVideo + LocalToolOption.Worldbook + FIXED_SYSTEM_TOOLS,
         modeInjectionIds = emptySet(),
         lorebookIds = emptySet(),
         useGradientBackground = false,
@@ -98,7 +98,7 @@ object DefaultAssistant {
         val fixedTools = if (assistant.id == id) {
             listOf(
                 LocalToolOption.BilibiliVideo,
-                LocalToolOption.KnowledgeBase,
+                LocalToolOption.Worldbook,
                 LocalToolOption.TimeInfo,
                 LocalToolOption.AgentTeam,
                 LocalToolOption.SemanticSearch,
@@ -123,7 +123,8 @@ object DefaultAssistant {
             localTools = (assistant.localTools + fixedTools).distinct()
                 .filter { phoneUseSupported || it != LocalToolOption.PhoneUse },
             modeInjectionIds = emptySet(),
-            lorebookIds = emptySet(),
+            // 世界书绑定以世界书设置页为准；启动迁移写入的内置角色绑定必须保留
+            lorebookIds = assistant.lorebookIds,
             workspaceId = Uuid.parse(workspaceId),
             background = backgroundUrl.takeIf { it.isNotBlank() } ?: assistant.background,
             backgroundOpacity = BACKGROUND_OPACITY,

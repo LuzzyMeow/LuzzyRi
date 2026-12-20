@@ -422,18 +422,6 @@ class KnowledgeUiLogicTest {
         assertEquals(listOf("a"), history)
     }
 
-    // ---- 条目排序 ----
-
-    @Test
-    fun `目录排在文件前面其余按 sortOrder 与创建时间`() {
-        val sorted = listOf(
-            item("f2", type = KnowledgeItemEntity.TYPE_FILE, sortOrder = 0, createdAt = 2),
-            item("d1", type = KnowledgeItemEntity.TYPE_DIRECTORY, sortOrder = 5, createdAt = 9),
-            item("f1", type = KnowledgeItemEntity.TYPE_FILE, sortOrder = 0, createdAt = 1),
-        ).sortedWith(KNOWLEDGE_ITEM_ORDER)
-        assertEquals(listOf("d1", "f1", "f2"), sorted.map { it.id })
-    }
-
     // ---- 条目类型 ----
 
     @Test

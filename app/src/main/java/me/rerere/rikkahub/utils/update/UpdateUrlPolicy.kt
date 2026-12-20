@@ -43,6 +43,15 @@ object UpdateUrlPolicy {
         return (rotate(MIRROR_PREFIXES, startIndex).map { it + rawUrl } + rawUrl).distinct()
     }
 
+    /**
+     * Release 图文里的图片候选地址：仅允许本仓库 release 资产，走与 APK 下载完全相同的镜像轮换
+     * 与 GitHub 直连兜底；其它外链图片返回空列表，不加载。
+     */
+    fun releaseNoteImageCandidates(rawUrl: String, startIndex: Int = 0): List<String> {
+        if (!isAllowedRawDownloadUrl(rawUrl)) return emptyList()
+        return downloadCandidates(rawUrl, startIndex)
+    }
+
     fun isAllowedReleaseApiUrl(url: String): Boolean {
         if (url == RELEASES_API_URL) return true
         return MIRROR_PREFIXES.any { prefix -> url == prefix + RELEASES_API_URL }

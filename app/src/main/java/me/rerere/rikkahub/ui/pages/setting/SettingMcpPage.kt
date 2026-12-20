@@ -317,9 +317,9 @@ private fun McpServerItem(
                 ) {
                     Tag(type = TagType.SUCCESS) {
                         when (item) {
-                            is McpServerConfig.SseTransportServer -> Text("SSE")
-                            is McpServerConfig.StreamableHTTPServer -> Text("Streamable HTTP")
-                            is McpServerConfig.StdioTransportServer -> Text("Stdio")
+                            is McpServerConfig.SseTransportServer -> Text("SSE", maxLines = 1, softWrap = false)
+                            is McpServerConfig.StreamableHTTPServer -> Text("HTTP", maxLines = 1, softWrap = false)
+                            is McpServerConfig.StdioTransportServer -> Text("Stdio", maxLines = 1, softWrap = false)
                         }
                     }
                 }
