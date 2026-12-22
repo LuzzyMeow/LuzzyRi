@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "621445237840",
+    "project_id": "luzzyrp-rikkahub",
+    "storage_bucket": "luzzyrp-rikkahub.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621445237840:android:71a2b2c9d3f4e5a6",
+        "android_client_info": {
+          "package_name": "com.luzzymeow.luzzyrp.rikkahub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyLuzzyRPLocalPlaceholder00000000000"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621445237840:android:82b3c3d0e4f5a6b7",
+        "android_client_info": {
+          "package_name": "com.luzzymeow.luzzyrp.rikkahub.debug"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyLuzzyRPLocalPlaceholder00000000000"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
