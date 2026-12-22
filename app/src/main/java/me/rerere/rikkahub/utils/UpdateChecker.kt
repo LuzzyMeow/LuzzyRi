@@ -21,7 +21,6 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.utils.update.AppUpdateDownloader
 import me.rerere.rikkahub.utils.update.SharedPreferencesUpdateKeyValueStore
-import me.rerere.rikkahub.utils.update.UpdateCachePolicy
 import me.rerere.rikkahub.utils.update.UpdateFormatters
 import me.rerere.rikkahub.utils.update.UpdateStateStore
 import me.rerere.rikkahub.utils.update.UpdateUrlPolicy
@@ -49,7 +48,7 @@ data class UpdateCheckResult(
 }
 
 /**
- * 纯更新检查流程，不依赖 Android/Koin，便于单测缓存、忽略与强制刷新语义。
+ * 纯更新检查流程，不依赖 Android/Koin，便于单测请求、忽略和更新判定语义。
  */
 internal class UpdateCheckRunner(
     private val store: UpdateStateStore,
@@ -58,7 +57,6 @@ internal class UpdateCheckRunner(
     suspend fun check(
         currentVersion: String,
         currentVersionCode: Int?,
-        forceRefresh: Boolean = false,
         bypassIgnored: Boolean = false,
         isPlayStore: Boolean = false,
     ): UpdateCheckResult {
@@ -67,37 +65,6 @@ internal class UpdateCheckRunner(
         }
 
         val ignored = store.readIgnored()
-        if (!forceRefresh) {
-            val cachedRecord = store.readCache(
-                localVersionName = currentVersion,
-                localVersionCode = currentVersionCode,
-                ttlMillis = UpdateChecker.UPDATE_CACHE_TTL_MILLIS,
-            )
-            val cachedCandidate = cachedRecord?.candidate
-            if (cachedRecord != null && cachedCandidate != null) {
-                val cachedUpdate = appUpdateToUpdateInfo(cachedCandidate, cachedRecord.source)
-                if (cachedUpdate != null) {
-                    val shouldPrompt = UpdateVersionPolicy.shouldPrompt(
-                        remoteVersion = cachedCandidate.version,
-                        remoteVersionCode = cachedCandidate.versionCode,
-                        localVersion = currentVersion,
-                        localVersionCode = currentVersionCode,
-                        ignoredVersion = ignored?.versionName,
-                        ignoredVersionCode = ignored?.versionCode,
-                    )
-                    return if (shouldPrompt || bypassIgnored) {
-                        UpdateCheckResult(UpdateCheckStatus.UPDATE_AVAILABLE, cachedUpdate)
-                    } else {
-                        // 缓存命中的候选仍有效但已被忽略：直接返回，不重新请求或重建缓存。
-                        UpdateCheckResult(UpdateCheckStatus.IGNORED)
-                    }
-                }
-            }
-            if (cachedRecord != null) {
-                store.clearCache()
-            }
-        }
-
         val fetched = try {
             fetchReleases()
         } catch (e: CancellationException) {
@@ -114,7 +81,6 @@ internal class UpdateCheckRunner(
             source = fetched.source,
         )
         if (candidate == null) {
-            store.clearCache()
             return UpdateCheckResult(UpdateCheckStatus.NO_PACKAGE)
         }
         if (!UpdateVersionPolicy.isRemoteNewer(
@@ -124,20 +90,12 @@ internal class UpdateCheckRunner(
                 localVersionCode = currentVersionCode,
             )
         ) {
-            store.clearCache()
             return UpdateCheckResult(UpdateCheckStatus.UP_TO_DATE)
         }
         val update = appUpdateToUpdateInfo(candidate, fetched.source)
         if (update == null) {
-            store.clearCache()
             return UpdateCheckResult(UpdateCheckStatus.NO_PACKAGE)
         }
-        store.writeCache(
-            localVersionName = currentVersion,
-            localVersionCode = currentVersionCode,
-            source = fetched.source,
-            candidate = candidate,
-        )
 
         if (!bypassIgnored &&
             ignored != null &&
@@ -188,7 +146,8 @@ private fun appUpdateToUpdateInfo(update: AppUpdate, source: String): UpdateInfo
  * 应用更新检查。
  *
  * 数据来源为 GitHub releases（仓库 LuzzyMeow/LuzzyRi，经国内镜像轮换，失败才直连）。
- * 启动检测只读取专用 SharedPreferences 缓存与忽略记录，不阻塞首屏；失败静默。
+ * 每次启动、前台或手动检查都重新请求 releases API；只持久化用户忽略版本与下载状态。
+ * 检查在 IO 线程执行且不阻塞首屏，失败静默。
  */
 class UpdateChecker(
     private val client: OkHttpClient,
@@ -221,8 +180,7 @@ class UpdateChecker(
 
     val updateState: StateFlow<UiState<UpdateInfo>> = checkUpdateFlow().stateIn(
         scope = appScope,
-        // 负结果不落盘；保持 Lazily 让同一进程只执行一次兼容检查，
-        // 避免聊天页等页面每次重新订阅（WhileSubscribed）都重复请求网络。
+        // 兼容聊天页的状态流只在首次订阅时请求，显式启动、前台和手动检查每次都重新请求。
         started = SharingStarted.Lazily,
         initialValue = UiState.Loading,
     )
@@ -237,7 +195,7 @@ class UpdateChecker(
 
     /**
      * 启动时的一次性检查：只有存在严格更高的 LuzzyRi 版本时才返回非空。
-     * 无更新、网络失败、忽略版本或缓存不可用时返回 null，调用方不弹窗。
+     * 无更新、网络失败或忽略版本时返回 null，调用方不弹窗。
      */
     suspend fun checkForUpdate(
         currentVersion: String = BuildConfig.VERSION_NAME,
@@ -247,7 +205,6 @@ class UpdateChecker(
                 runCheckLocked(
                     currentVersion = currentVersion,
                     currentVersionCode = BuildConfig.VERSION_CODE.toIntOrNull(),
-                    forceRefresh = false,
                     bypassIgnored = false,
                 ).update
             }
@@ -259,7 +216,7 @@ class UpdateChecker(
     }
 
     /**
-     * 启动/回到前台时的检查：命中缓存、忽略或网络失败都返回明确状态，
+     * 启动/回到前台时重新请求 releases API，忽略或网络失败都返回明确状态，
      * 只有可用更新才写入共享弹窗状态，并遵守本进程内已关闭版本的防重复提示。
      */
     suspend fun checkForUpdateForStartup(
@@ -270,7 +227,6 @@ class UpdateChecker(
             runCheckLocked(
                 currentVersion = currentVersion,
                 currentVersionCode = currentVersionCode,
-                forceRefresh = false,
                 bypassIgnored = false,
             )
         }
@@ -281,7 +237,7 @@ class UpdateChecker(
     }
 
     /**
-     * 关于页的手动检查：强制绕过并刷新缓存，也不受此前“忽略此版本”压制；
+     * 关于页的手动检查：重新请求 releases API，也不受此前“忽略此版本”压制；
      * 发现可用更新时写入共享弹窗状态，由 RouteActivity 统一展示，避免双弹窗。
      */
     suspend fun checkForUpdateManually(
@@ -292,7 +248,6 @@ class UpdateChecker(
             runCheckLocked(
                 currentVersion = currentVersion,
                 currentVersionCode = currentVersionCode,
-                forceRefresh = true,
                 bypassIgnored = true,
             )
         }
@@ -305,13 +260,11 @@ class UpdateChecker(
     private suspend fun runCheckLocked(
         currentVersion: String,
         currentVersionCode: Int?,
-        forceRefresh: Boolean,
         bypassIgnored: Boolean,
     ): UpdateCheckResult = try {
         checkRunner.check(
             currentVersion = currentVersion,
             currentVersionCode = currentVersionCode,
-            forceRefresh = forceRefresh,
             bypassIgnored = bypassIgnored,
             isPlayStore = BuildConfig.IS_PLAY_STORE,
         )
@@ -389,7 +342,6 @@ class UpdateChecker(
 
     companion object {
         const val UPDATE_PREFS_NAME = "luzzy_update_state"
-        const val UPDATE_CACHE_TTL_MILLIS = UpdateCachePolicy.DEFAULT_TTL_MILLIS
     }
 }
 

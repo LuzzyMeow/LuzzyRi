@@ -175,7 +175,7 @@ private const val EXTRA_CONVERSATION_ID = "conversationId"
 
 /**
  * 更新检查的进程内状态：
- * - 每次冷启动立即检查；从后台回到前台超过冷却期也会重新检查；
+ * - 每次检查都重新请求 releases API：冷启动立即检查，从后台回到前台超过冷却期也会重新检查；
  * - 同一版本在当前进程里只提示一次，用户点“稍后/关闭”后旋转或切回不重复弹窗；
  * - 出现更高版本时会重新提示。当前弹窗与忽略状态由 UpdateChecker 统一持有，
  *   启动检查与关于页手动检查共用同一状态，避免同时弹出两个更新窗口。
@@ -374,7 +374,7 @@ class RouteActivity : ComponentActivity() {
         val availableUpdate by updateChecker.activeUpdatePrompt.collectAsStateWithLifecycle()
         var downloadTarget by remember { mutableStateOf<UpdateDownload?>(null) }
 
-        // 启动/回到前台时异步检测：Play 版交给商店；失败静默；旧的暂停时间设置兼容保留。
+        // 启动/回到前台时异步检测：Play 版交给商店；失败静默；暂停更新提醒期间仍检测但不弹窗。
         suspend fun runUpdateCheck() {
             if (BuildConfig.IS_PLAY_STORE || updateCheckInProcess) return
             updateCheckInProcess = true
@@ -382,6 +382,8 @@ class RouteActivity : ComponentActivity() {
                 val loaded = settingsStore.awaitLoaded()
                 if (loaded.init) return
                 if (loaded.displaySetting.updateCheckDisabledUntilEpochMillis > System.currentTimeMillis()) {
+                    // 暂停“更新提醒”期间不弹窗，但仍执行真实检测，保证每次启动都检查。
+                    updateChecker.checkForUpdate()
                     return
                 }
                 updateChecker.checkForUpdateForStartup()
