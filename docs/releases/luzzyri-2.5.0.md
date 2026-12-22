@@ -1,4 +1,3 @@
-<!-- 发布前素材占位。请上传本仓库 Release 附件 LuzzyRi-2.5.0-hero.png、LuzzyRi-2.5.0-features.png、LuzzyRi-2.5.0-banner.png 后保留以下引用。 -->
 <p align="center">
   <img src="https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.5.0/LuzzyRi-2.5.0-hero.png" alt="LuzzyRi 2.5.0 · 群聊同频，工具按需" width="100%">
 </p>
@@ -11,7 +10,6 @@
 
 ## 2.5.0 更新了什么
 
-<!-- 发布前素材占位：LuzzyRi-2.5.0-features.png -->
 <p align="center">
   <img src="https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.5.0/LuzzyRi-2.5.0-features.png" alt="LuzzyRi 2.5.0 更新功能示意" width="100%">
 </p>
@@ -61,9 +59,8 @@ SHA-256: ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145
 
 ## 说明
 
-本版本只构建 GitHub debug APK，不生成 release APK 或 AAB。覆盖安装前仍建议备份本地数据。图文素材需在发布前上传至本 Release，并只引用本仓库 `releases/download/v2.5.0/` 下的附件。
+本版本只构建 GitHub debug APK，不生成 release APK 或 AAB。覆盖安装前仍建议备份本地数据。已发布为 [v2.5.0 Release](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.0)，图文素材与 APK 均为本 Release 附件。
 
-<!-- 发布前素材占位：LuzzyRi-2.5.0-banner.png -->
 <p align="center">
   <img src="https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.5.0/LuzzyRi-2.5.0-banner.png" alt="LuzzyRi 2.5.0" width="100%">
 </p>

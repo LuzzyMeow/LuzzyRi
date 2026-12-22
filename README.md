@@ -120,7 +120,7 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 下载
 
-发布包名称为 `LuzzyRi-2.5.0.apk`，versionCode 为 `207`。正式 Release 发布后可从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases) 获取。最终通用 Debug APK 为 156,492,003 bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
+发布包名称为 `LuzzyRi-2.5.0.apk`，versionCode 为 `207`，已发布于 [GitHub Releases v2.5.0](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.0)。最终通用 Debug APK 为 156,492,003 bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
 
 最终验证命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。构建命令 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain 退出码 0；aapt2 核对 versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
 
