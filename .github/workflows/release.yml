@@ -34,6 +34,16 @@ jobs:
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
+      # 项目指令预算：AGENTS.md 超过 32 KiB 会让子代理只能读到截断内容
+      - name: Check AGENTS.md byte budget
+        run: |
+          SIZE=$(wc -c < AGENTS.md)
+          echo "AGENTS.md = ${SIZE} bytes (limit 32768)"
+          if [ "$SIZE" -gt 32768 ]; then
+            echo "::error::AGENTS.md 超出 32768 bytes 项目指令预算（当前 ${SIZE}），请省略或合并内容"
+            exit 1
+          fi
+
       # 与 Android Studio 自带的 JetBrains Runtime 21 保持一致
       - name: Set up JDK
         uses: actions/setup-java@v4

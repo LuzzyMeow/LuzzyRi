@@ -61,6 +61,16 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
 
+      # 项目指令预算：AGENTS.md 超过 32 KiB 会让子代理只能读到截断内容
+      - name: Check AGENTS.md byte budget
+        run: |
+          SIZE=$(wc -c < AGENTS.md)
+          echo "AGENTS.md = ${SIZE} bytes (limit 32768)"
+          if [ "$SIZE" -gt 32768 ]; then
+            echo "::error::AGENTS.md 超出 32768 bytes 项目指令预算（当前 ${SIZE}），请省略或合并内容"
+            exit 1
+          fi
+
       # 仓库根就是工程根，gradlew 与 settings.gradle.kts 均在根目录
       - name: Gradle Build
         run: |
