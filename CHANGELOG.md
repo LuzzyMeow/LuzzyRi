@@ -2,6 +2,38 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.5.1 — 2026-12-22 · 群聊对齐，音频可选（构建 208）
+
+### 概览
+- 群聊设置改为与单助手一致的分组首页和二级页结构，保留群聊字段、成员管理、工具、工作区与聊天记录等已有能力。
+- 模型输入模态始终提供 Text、Image、Audio，支持保存 Audio 选择；输出模态仍仅有 Text、Image。
+- 修复群聊真实标签展示与编辑、预设/技能/快捷消息入口落点、内置默认工作区误选，以及设置二级页滚动布局。
+- 版本升至 `2.5.1` / `208`。本版本只构建 GitHub debug APK，不生成 release APK 或 AAB；已发布为 [v2.5.1 Release](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.1)。
+
+### 1. 群聊设置与入口
+- 群聊设置由单页长表单改为与单助手同构的信息架构：头部显示头像、名称、匹配到的真实标签与摘要，首页按基础、能力、内容工具和高级分组，二级页提供基础设定、提示词、记忆、成员、MCP 与本地工具。
+- 保留头像、名称、共享提示词、发言模式和轮数、默认 20 轮且按完整用户轮次保留的历史、固定 RP 会话记忆说明、隐藏成员字段说明、渐变与头像背景设置、成员模型覆盖或跟随、成员排序、多选添加及至少两名成员约束、聊天记录入口、删除确认与清理、工作区绑定。存在任一成员开场候选时须先选择成员开场，全员无开场才直接建空会话。
+- 头部只显示 `settings.assistantTags` 中与群聊 `tags` 匹配的实际标签。基础设定可编辑群标签，并同步 `assistantTags` 与群聊 `tags`。
+- 内容工具入口分别直达 Prompts、Skills 与 QuickMessages；工作区入口打开绑定弹层，能力分组的本地工具入口仍打开群专属 Tool List。工作区选择列表过滤内置默认工作区，避免归一化后绑定被清空。
+- 二级页统一滚动与 Scaffold innerPadding 顺序，记忆页可滚动。
+
+### 2. 模型输入模态
+- 输入模态选择不再由供应商、协议或密钥门控，Text、Image、Audio 始终可选；Audio 选择可保存并持久化，在模型列表显示。
+- 模态控件改为 FlowRow 与 FilterChip，选中项显示对勾并可在窄屏换行。输出模态仍只有 Text 与 Image，归一化会清除 AUDIO 输出。
+
+### 3. 验证结果与范围
+- 全量命令：`:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --rerun-tasks --console=plain`，退出码 0，用时 4 分 27 秒（267.85 秒，299 tasks executed）。共 2,287 项（app 1,848、ai 439），2,286 通过、0 失败、0 errors、1 skip。唯一 skip 是 `DeepSeekImporterTest` 的可选真实归档测试，环境变量 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置。
+- aapt2 核对 package `com.luzzymeow.luzzyrp.rikkahub.debug`、versionCode 208、versionName 2.5.1、minSdk 26、targetSdk 37、debuggable，以及 arm64-v8a 和 x86_64。
+- 最终通用 Debug APK 为 `155,827,065` bytes，SHA-256 为 `54de5ff2f8c2b659f51955ac25351c255cf1ea26c3f7802c4d51e10c4ff7350b`。
+- **最终 APK（54DE…350B，155,827,065 bytes）**在 Android 15 / API 35 en-US 模拟器定向复测：覆盖安装 2.2 秒且保留数据、版本 2.5.1/208、冷启动 COLD 3356 ms、更新检查 releases GET 200 且无弹窗、logcat FATAL/ANR/crash 为 0 且 pid 4265 未变，均 PASS。群聊首页仅显示真实标签 QA Tag 与成员摘要、Workspace 卡显示已绑定 QA V251 Workspace、单助手首页和群聊聊天页正常；Tools→Tool List（27 tools enabled）、Presets→Presets、Agent Skills→Agent Skills（luzzy-distill-skill v2.1.0）、Quick Messages→Quick Messages 四入口均 PASS。
+- **中间候选 APK（7157…9888，155,827,145 bytes）**验证无标签时无固定 chips、TagsInput 新增 QA Tag 并持久化、默认工作区过滤及自定义 QA V251 Workspace 绑定持久化、记忆页滚动、成员页/删除确认弹窗、输入模态选项与交互、单助手/群聊聊天页 PASS；四入口整体错位 FAIL。该导航问题在最终构建修正并由上述最终 APK 复测 PASS。标签编辑、工作区弹层过滤操作、记忆页滚动、成员页/删除弹窗及模态选项与交互均未在最终 APK 上重跑，不归为最终 APK 验收结果。
+- **修复前 APK（2FFA…A1222，155,824,917 bytes）**基线验证模态 Text/Image/Audio 显示、Audio 保存持久化（SSLL 与临时 Claude 供应商）、输出仅 Text/Image、控件无挤压、群聊旧页面、单助手回归、更新检测协议与手动检查 PASS。该基线结论不归为最终 APK 复测。
+- NOT_RUN：真机、release/AAB、真实模型对话/群聊生成/音频端到端请求、成员增删排序与模型覆盖实际操作、标签移除/颜色选择、基础设定字段再次编辑、群聊头像/背景切换、本地工作区执行或 SSH 工作区、中文 UI、大字体/长译文、暗色主题、横屏/小屏、开场恢复、真实消息发送及实际删除群聊/工作区。详见发布说明。
+
+### 4. 说明
+- v2.5.0 的动态工具、群聊同轮上下文与开场、Skill 绑定、分段计费、多 Key 轮换、性能优化、LOGO、MITNC 许可及无缓存更新检测继续保留，历史细节见本文件 2.5.0 章节。
+- 当前仅构建 GitHub debug APK，未生成 release/AAB；已发布为 [v2.5.1 Release](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.1)。
+
 ## 2.5.0 — 2026-12-22 · 群聊同频，工具按需（构建 207）
 
 ### 概览

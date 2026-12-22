@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.5.0-566b76?style=for-the-badge" alt="版本 2.5.0">
-  <img src="https://img.shields.io/badge/build-207-788d85?style=for-the-badge" alt="构建 207">
+  <img src="https://img.shields.io/badge/version-2.5.1-566b76?style=for-the-badge" alt="版本 2.5.1">
+  <img src="https://img.shields.io/badge/build-208-788d85?style=for-the-badge" alt="构建 208">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
@@ -27,27 +27,22 @@
 
 ---
 
-## LuzzyRi 2.5.0 · 群聊同频，工具按需
+## LuzzyRi 2.5.1 · 群聊对齐，音频可选
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
 
-**2.5.0（构建 207）** 增加 NORMAL 动态工具发现、群聊同轮上下文与开场选择、Skill 绑定开关、用户头像图片输入、多角色独立记忆模式、工作区文件预览和多格式上传。子代理只在 NORMAL 且角色启用系统工具时提供。模型配置新增音频输入能力和绝对 token 压缩阈值；关于页可手动检查更新。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.5.1（构建 208）** 将群聊设置整理为与单助手一致的分组首页和二级页，显示并编辑真实群标签，修正预设、技能、快捷消息与工作区入口；模型输入模态始终提供 Text、Image、Audio，Audio 可保存，输出仍只有 Text 与 Image。v2.5.0 的动态工具、群聊同轮上下文与开场、Skill 绑定、多 Key 和更新检测等能力继续保留。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2.5.0 更新要点
+### 2.5.1 更新要点
 
-- **群聊上下文与开场**：每位成员依序看到同轮用户输入和之前成员的正文，不注入其他成员的工具调用、工具结果或 Reasoning；跨轮历史按完整用户轮次保留，`groupHistoryRounds` 默认 20。新会话有候选开场时先选择成员，所有成员无开场才直接进入空会话。群聊模型选择标明成员，列表更多菜单支持删除。
-- **NORMAL 动态工具**：模型通过固定 `discover_tools`、`load_tools`、`invoke_tool` 按需使用工具，完整注册表、参数校验、审批、恢复、多模态结果和 UI 工具卡仍由应用管线处理；动态 wrapper 的引用、悬浮窗、记忆审计、预算、压缩、文件摘要、导出和列表预览按真实工具名处理，搜索与 B 站输出受 32 KiB 模型预算约束；目录及调用权限基于本次请求快照并与当前授权求交。RP 保持原有全量 schema。
-- **Skill、子代理与导入**：绑定的 Skill 即使关闭也能在扩展分组重新启用，解绑时清理启用关系；技能页首帧显示缓存内容或加载状态。子代理限定 NORMAL 和角色系统工具开关，鹿溪默认开启，模型可按供应商筛选。角色卡多选导入时每个角色可分别选 RP/NORMAL，不提供顶层酒馆 JSON 导入。
-- **头像、工作区与上传**：用户头像可选作为图片临时注入支持 IMAGE 的模型。工作区文件浏览器可预览文件和归档，多格式上传不因扩展名白名单拒绝，保留 MIME 与原文件名让模型查看和读取。
-- **音频、压缩与更新**：模型输入模态支持 AUDIO，输出模态过滤 AUDIO；GPT-6.3 Astra 使用 Responses 原生音频输入，Claude 不支持时明确提示。压缩阈值优先级为模型、全局、旧比例、`0.8`。关于页增加强制刷新式手动检查更新；删除 Web 服务器与关于页分享入口及相关多语言文案，Craft 副标题单行显示。
+- **群聊设置对齐**：使用头部、基础/能力/内容工具/高级 CardGroup 首页和基础设定、提示词、记忆、成员、MCP、本地工具二级页，保留群聊已有字段和行为；记忆页可滚动，历史仍按完整用户轮次保留且默认 20 轮。
+- **真实标签与编辑**：头部显示与群聊匹配的实际标签，基础设定可编辑并同步群聊标签数据。
+- **内容工具直达与工作区**：预设、技能、快捷消息分别直达 Prompts、Skills、QuickMessages；工作区打开绑定弹层，并从选择列表过滤内置默认工作区，避免绑定被清空。
+- **输入模态**：Text、Image、Audio 三项始终可选，与供应商、协议和密钥无关；Audio 选择可保存并在模型列表显示。FlowRow + FilterChip 在窄屏换行，选中项有对勾。输出仍只有 Text、Image。
 
-### 2.5.0 修复后验收记录
+### 2.5.0 基线
 
-- 冷启动修复报告确认普通 ACTION_MAIN 不再被误排队，Chat 路由在解析期间显示轻量占位，并校验恢复会话的角色归属。冷启动首次/重复、20 秒稳定、取消、开场创建、切回普通角色以及 ChatDrawer、顶部 New、History、Share 入口均通过设备复验，FATAL/ANR 为 0。
-- 设备结论以修复后报告为准。qa_report_final.md 来自修复前 APK，其余设备场景未全部在最终 APK 上重跑。
-- 2.5.0 初始构建的全量单测为 2,289 项，app 1,850、ai 439，0 失败、0 errors、1 个依赖可选本地真实归档假设的 skip；2026-12-22 更新检测去缓存热修改动了 UpdatePolicyTest，按 owner 指示未重跑单测，仅完成独立静态审查、编译与模拟器冷启动核验。热修后 APK 为 155,779,973 bytes，SHA-256 为 e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c。
-- STA1N/SSLL 支持多 Key 顺序轮换、每 Key 独立协议/并发/消费上限；定价支持标准/长上下文及缓存读写分段计价。群聊、历史和图片编码完成性能优化。关于页提供手动检查更新；更新检测无缓存，每次启动/回前台/手动检查都真实请求检测；Web 服务器及关于页分享入口已移除，LOGO 更新。
-- MITNC-1.0 项目许可不覆盖 RikkaHub 上游代码与第三方依赖，其各自许可和署名继续适用。动态工具 fixture 为 119 definitions，cl100k_base 24,832→569、o200k_base 25,134→576 tokens，范围见 docs/dynamic-tools.md。
+2.5.0 加入 NORMAL 动态工具发现、群聊同轮上下文与成员开场选择、Skill 绑定、用户头像图片输入、工作区预览和多格式上传、音频输入能力与绝对 token 压缩阈值，并补齐多 Key 轮换、分段计价、性能优化和无缓存更新检测。历史验证、APK 与发布记录见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.5.0 发布说明](docs/releases/luzzyri-2.5.0.md)。
 
 ## 功能一览
 
@@ -114,17 +109,17 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 音频输入与上下文压缩
 
-模型配置可声明文字、图片和音频输入模态。实际音频请求依模型目录能力与供应商协议启用；GPT-6.3 Astra 使用 OpenAI Responses 原生音频输入，Claude 不支持时保持明确的不可用提示。用户上传音频经文件编码器识别格式和 MIME，再通过支持该模态的 provider 序列化。
+模型输入模态始终可选择文字、图片和音频，Audio 可保存并持久化，且不按供应商、协议或密钥隐藏选择项。实际音频请求仍依模型目录能力与供应商协议启用；GPT-6.3 Astra 使用 OpenAI Responses 原生音频输入，Claude 不支持时保持明确的不可用提示。模型输出模态仅有文字和图片。用户上传音频经文件编码器识别格式和 MIME，再通过支持该模态的 provider 序列化。
 
 压缩阈值以 token 数配置。有效值优先取模型单独设置，再取全局自定义阈值，然后回退兼容旧比例与 `0.8`。该阈值用于自动摘要、工具调用中途压缩与 NORMAL Weave；RP 保持自身逐轮摘要，不运行这套压缩。
 
 ## 下载
 
-发布包名称为 `LuzzyRi-2.5.0.apk`，versionCode 为 `207`，已发布于 [GitHub Releases v2.5.0](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.0)。2026-12-22 以同版本热修直接替换了该 Release 的 APK（更新检测去缓存）。当前通用 Debug APK 为 155,779,973 bytes，SHA-256 为 `e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c`。
+当前发布包名为 `LuzzyRi-2.5.1.apk`，versionCode 为 `208`，已发布于 [GitHub Releases v2.5.1](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.1)。最终通用 Debug APK 为 155,827,065 bytes，SHA-256 为 `54de5ff2f8c2b659f51955ac25351c255cf1ea26c3f7802c4d51e10c4ff7350b`。
 
-初始构建验证命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。热修后重新执行 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain 退出码 0（1m08s）；aapt2 核对 versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。热修后未重跑单测（owner 指示），完成 Sol/DeepSeek 独立静态审查、编译与模拟器冷启动核验。
+验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --rerun-tasks --console=plain`，退出码 0，用时 4 分 27 秒（267.85 秒，299 tasks executed）。共 2,287 项（app 1,848、ai 439），2,286 通过、0 失败、0 errors、1 个可选真实归档测试因 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置而 skip。aapt2 核对 package `com.luzzymeow.luzzyrp.rikkahub.debug`、versionCode 208、versionName 2.5.1、minSdk 26、targetSdk 37、debuggable 和 arm64-v8a/x86_64。
 
-冷启动修复后的最终 APK 在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 复验冷启动和开场入口，均 PASS，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余设备场景未全部在最终 APK 上重跑。工作区实际文件预览、真实群聊生成、计费消费、音频 provider 请求、外部分享后的模型链路与真机为 NOT_RUN。
+最终 APK（54DE…350B，155,827,065 bytes）在 Android 15 / API 35 en-US 模拟器上覆盖安装 2.2 秒且保留数据，冷启动 COLD 3356 ms，更新检查 releases GET 200 且无弹窗；logcat FATAL/ANR/crash 均为 0，pid 4265 未变化。最终构建上确认群聊头部只显示真实标签 QA Tag 与成员摘要，Workspace 卡保留绑定 QA V251 Workspace，单助手首页与群聊聊天页正常；Tools、Presets、Agent Skills（luzzy-distill-skill v2.1.0）和 Quick Messages 四入口均进入预期页面。最终 APK 未重跑标签编辑、工作区选择弹层过滤操作、记忆页滚动、成员页/删除弹窗和模态选项交互。中间候选（7157…9888，155,827,145 bytes）验证这些群聊设置/模态场景，但四入口整体错位；修复前基线（2FFA…A1222，155,824,917 bytes）验证 Audio 保存持久化、输出模态和控件布局等，相关结论均不归到最终 APK。中间候选导航错位已在最终构建修复并复测。真实模型/音频请求、成员增删排序、中文/大字体/主题/横屏小屏及实际删除等仍未覆盖，详见 [v2.5.1 发布说明](docs/releases/luzzyri-2.5.1.md)。v2.5.0 历史发布与验证记录仍见 [v2.5.0 发布说明](docs/releases/luzzyri-2.5.0.md)。
 
 ## 数据、导入与安全
 
