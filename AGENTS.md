@@ -56,7 +56,7 @@
 - 多角色群聊是 `Settings.assistants` 中 `isGroup=true` 的角色级对象；设置页复用普通角色样式。成员模型选择必须标明成员或全局作用范围；列表有更多与删除入口。创建须多选至少 2 个非群聊角色；群设置含名称、共享提示词、头像/背景、发言模式、轮数、成员排序与独立模型、群级工具/MCP/Skill/预设/工作区。
 - 群聊发言：SEQUENTIAL 按成员顺序重复 groupRoundLimit（1–5）轮；SELF_DECIDE 用 group_speak/group_pass，无工具时支持正文直出/PASS 降级；决策工具同时在 AgentRequest.tools 与 exposedTools。两模式共用持久化 group_chat_run 与取消/恢复/重生成；恢复时若旧游标处已有回复只推进游标、不重发用户消息。成员上下文投影把其他成员历史正文转为合成 USER [From role: 快照名]（不含思考链与工具协议），自己的历史保持 assistant；时间提醒/UI 输入正则/最新用户查询跳过投影。群记忆固定 RP + 会话记忆；每条回复存作者快照并显示作者名字。
 - 群聊同轮增量同步：本轮用户消息在前，再依序追加前面成员正文；合成 USER 只含正文，不含工具协议或 Reasoning。`groupHistoryRounds` 默认 20，按完整用户轮次裁剪。新会话存在任一成员开场时须先选成员开场并保存作者快照，全员无开场才直接建空会话。冷启动拒绝普通 ACTION_MAIN 误入待处理队列，并校验恢复会话角色归属。
-- 应用内更新：启动检查镜像轮换后回退 GitHub，按 versionName 与 versionCode 比较；缓存 TTL 30 分钟、回前台冷却 60 秒；忽略版本清除候选缓存；关于页手动检查强制刷新并绕过忽略状态；启动与手动共享弹窗，下载校验大小与 SHA-256 后调起 FileProvider。Release body 用 `ReleaseNotesFormatter` 转 Markdown，图文只允许本仓库 `releases/download/` 资产。
+- 应用内更新：启动/回前台/手动检查每次真实请求 releases API（镜像轮换后回退 GitHub，无任何检测缓存）；按 versionName 与 versionCode 比较，只有严格更高的非忽略版本弹窗，无更新或失败静默；回前台冷却 60 秒，同进程不重复提示同一版本；暂停更新提醒期间仍检测但不弹窗；关于页手动检查绕过忽略状态；下载校验大小与 SHA-256 后调起 FileProvider。Release body 用 `ReleaseNotesFormatter` 转 Markdown，图文只允许本仓库 `releases/download/` 资产。
 
 ## 记忆、提示词与压缩
 

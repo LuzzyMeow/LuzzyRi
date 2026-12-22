@@ -45,8 +45,8 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 
 - 冷启动修复报告确认普通 ACTION_MAIN 不再被误排队，Chat 路由在解析期间显示轻量占位，并校验恢复会话的角色归属。冷启动首次/重复、20 秒稳定、取消、开场创建、切回普通角色以及 ChatDrawer、顶部 New、History、Share 入口均通过设备复验，FATAL/ANR 为 0。
 - 设备结论以修复后报告为准。qa_report_final.md 来自修复前 APK，其余设备场景未全部在最终 APK 上重跑。
-- 最终单测共 2,289 项，app 1,850、ai 439，0 失败、0 errors、1 个依赖可选本地真实归档假设的 skip。APK 为 156,492,003 bytes，SHA-256 为 ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145。
-- STA1N/SSLL 支持多 Key 顺序轮换、每 Key 独立协议/并发/消费上限；定价支持标准/长上下文及缓存读写分段计价。群聊、历史和图片编码完成性能优化。关于页提供手动检查更新，Web 服务器及关于页分享入口已移除，LOGO 更新。
+- 2.5.0 初始构建的全量单测为 2,289 项，app 1,850、ai 439，0 失败、0 errors、1 个依赖可选本地真实归档假设的 skip；2026-12-22 更新检测去缓存热修改动了 UpdatePolicyTest，按 owner 指示未重跑单测，仅完成独立静态审查、编译与模拟器冷启动核验。热修后 APK 为 155,779,973 bytes，SHA-256 为 e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c。
+- STA1N/SSLL 支持多 Key 顺序轮换、每 Key 独立协议/并发/消费上限；定价支持标准/长上下文及缓存读写分段计价。群聊、历史和图片编码完成性能优化。关于页提供手动检查更新；更新检测无缓存，每次启动/回前台/手动检查都真实请求检测；Web 服务器及关于页分享入口已移除，LOGO 更新。
 - MITNC-1.0 项目许可不覆盖 RikkaHub 上游代码与第三方依赖，其各自许可和署名继续适用。动态工具 fixture 为 119 definitions，cl100k_base 24,832→569、o200k_base 25,134→576 tokens，范围见 docs/dynamic-tools.md。
 
 ## 功能一览
@@ -120,9 +120,9 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 下载
 
-发布包名称为 `LuzzyRi-2.5.0.apk`，versionCode 为 `207`，已发布于 [GitHub Releases v2.5.0](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.0)。最终通用 Debug APK 为 156,492,003 bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
+发布包名称为 `LuzzyRi-2.5.0.apk`，versionCode 为 `207`，已发布于 [GitHub Releases v2.5.0](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.0)。2026-12-22 以同版本热修直接替换了该 Release 的 APK（更新检测去缓存）。当前通用 Debug APK 为 155,779,973 bytes，SHA-256 为 `e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c`。
 
-最终验证命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。构建命令 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain 退出码 0；aapt2 核对 versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
+初始构建验证命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。热修后重新执行 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain 退出码 0（1m08s）；aapt2 核对 versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。热修后未重跑单测（owner 指示），完成 Sol/DeepSeek 独立静态审查、编译与模拟器冷启动核验。
 
 冷启动修复后的最终 APK 在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 复验冷启动和开场入口，均 PASS，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余设备场景未全部在最终 APK 上重跑。工作区实际文件预览、真实群聊生成、计费消费、音频 provider 请求、外部分享后的模型链路与真机为 NOT_RUN。
 

@@ -45,15 +45,15 @@
 - 新增全局及单模型绝对 token 压缩阈值。优先级为模型 > 全局 > 旧比例 > `0.8`，用于自动摘要、工具中途压缩和 NORMAL Weave；RP 不启用这些压缩。
 
 ### 8. 更新检查收尾
-- 保留 `UpdateChecker`、`UpdateStatePolicy`、`RouteActivity` 与 `UpdatePolicyTest` 四文件更新链路；启动/回前台检查使用 30 分钟候选缓存和 60 秒冷却。用户忽略版本后清除一次旧候选缓存以发现更高版本；候选重取后写入缓存，后续启动检查直接返回忽略状态，不重复请求。关于页手动检查强制刷新并绕过忽略状态，启动与手动检查共享提示状态。
+- 移除更新检测缓存（删除 `UpdateCachePolicy`/`UpdateCacheRecord` 与存储缓存方法，不再有 TTL 或负缓存）：启动、回到前台和关于页手动检查每次都会真实请求 GitHub Releases；只有严格更高的非忽略版本才弹窗，无更新或失败静默；回前台冷却 60 秒，同进程不重复提示同一版本；暂停更新提醒期间仍检测但不弹窗；关于页手动检查绕过忽略状态，启动与手动共享提示状态。2026-12-22 以同版本（2.5.0 / 207）热修重新构建并直接替换了本 Release 的 APK。
 
 ### 9. 验证结果
-- 最终单测命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。
-- 最终构建命令为 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain，退出码 0；aapt2 核对 debug 包名、versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
-- 最终通用 Debug APK 为 `156,492,003` bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
+- 初始构建单测命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。更新检测去缓存热修改动了 UpdatePolicyTest，按 owner 指示未重跑单测，仅完成独立静态审查（Sol 复核通过、DeepSeek ACCEPT）、编译与模拟器冷启动核验。
+- 构建命令为 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain，退出码 0（热修后重新构建 1m08s）；aapt2 核对 debug 包名、versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
+- 热修后通用 Debug APK 为 `155,779,973` bytes，SHA-256 为 `e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c`（2.5.0 初始构建为 `156,492,003` bytes / `ceb6eabf…b145`）。
 - 冷启动修复后在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 复验：冷启动首次与重复、20 秒稳定、取消返回、选择开场建会话、切回普通角色，以及 ChatDrawer、顶部 New、History、Share 均 PASS，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余场景未全部在最终 APK 上重跑。实际文件预览、真实群聊生成、计费消费、音频请求和真机为 NOT_RUN。
 - 代表性 119-definition 动态工具 fixture 测得 `cl100k_base` 24,832→569 tokens、`o200k_base` 25,134→576 tokens，均减少 97.71%；22 个生产 schema builder 与 97 个 representative 项的测量边界及复现方法见 [docs/dynamic-tools.md](docs/dynamic-tools.md)，数值不代表完整运行期注册表精确计数。
-- 发布说明草稿在 [docs/releases/luzzyri-2.5.0.md](docs/releases/luzzyri-2.5.0.md)；hero、features、banner 三张 Release 图文附件仍待上传。
+- 发布说明在 [docs/releases/luzzyri-2.5.0.md](docs/releases/luzzyri-2.5.0.md)；v2.5.0 Release 已发布，hero、features、banner 三张图文附件与 APK 均为该 Release 资产。
 
 ### 10. 许可证
 - `LICENSE` 替换为 MIT + NO CLAUDE License（MITNC-1.0，SPDX `LicenseRef-MITNC-1.0`），保留版权与第 2 节 NO CLAUDE 排除条款；README 许可证徽章与“许可与致谢”同步更新。基于 RikkaHub 上游的代码及第三方依赖继续保留其各自原始许可与署名。

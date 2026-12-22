@@ -23,7 +23,7 @@ LuzzyRi 项目文档入口（README「项目结构」中声明的 `docs/00_INDEX
 
 | 路径 | 类别 | 简述 | 状态 | 标签 |
 |---|---|---|---|---|
-| `releases/luzzyri-2.5.0.md` | 发布说明 | v2.5.0 更新摘要、图文附件、最终 versionCode/APK 哈希及冷启动修复后设备复验记录 | 已发布 | release, 2.5.0 |
+| `releases/luzzyri-2.5.0.md` | 发布说明 | v2.5.0 更新摘要、图文附件、versionCode/APK 哈希（含 2026-12-22 更新检测去缓存同版本热修）及设备复验记录 | 已发布 | release, 2.5.0 |
 | `releases/luzzyri-2.4.1.md` | 发布说明 | v2.4.1 群聊、子代理与世界书知识合并的发布说明及验证记录 | 历史 | release, 2.4.1 |
 | `releases/luzzyri-2.4.0.md` | 发布说明 | v2.4.0 技能、子代理、工作区与 Craft 更新说明 | 历史 | release, 2.4.0 |
 | `releases/luzzyri-2.3.0.md` | 发布说明 | v2.3.0 日历、译文 HTML、UI 脚本与 PhotoCraft 说明 | 历史 | release, 2.3.0 |

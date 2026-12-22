@@ -6,7 +6,7 @@
 
 **LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。** 2.5.0 强化多角色群聊的开场与同轮上下文，加入 NORMAL 模式动态工具发现，补齐 Skill 绑定、用户头像输入、工作区预览和多格式上传，并扩展音频输入、压缩阈值与更新检查。
 
-版本 `2.5.0`，`versionCode` 为 `207`。最终通用 Debug APK 为 156,492,003 bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
+版本 `2.5.0`，`versionCode` 为 `207`。2026-12-22 同版本热修已直接替换本 Release 的 APK（仍为 2.5.0 / 207）：更新检测移除缓存，每次启动都重新请求 GitHub Releases。当前通用 Debug APK 为 155,779,973 bytes，SHA-256 为 `e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c`。
 
 ## 2.5.0 更新了什么
 
@@ -21,7 +21,7 @@
 - **工作区与附件**：聊天更多抽屉只保留工作区文件浏览入口；文件行可打开真实预览，归档预览有界处理 ZIP/TAR/GZIP。多选上传支持文档、图片、音视频与归档，保留 MIME 和原文件名供模型查看及通过 `/upload` 工具读取。
 - **子代理与设置**：子代理只在 NORMAL 模式并由角色系统分组开关启用，鹿溪默认开启；子代理模型列表可按供应商筛选。移除 Web 服务器设置、服务和关于页分享入口，并清除八种语言资源中的 Web 服务器/本地网络权限文案及两份生成 baseline profile 中的相关符号。关于页增加手动检查更新。本地创作工具副标题保持单行。
 - **音频与压缩**：模型输入模态增加 AUDIO，模型输出模态过滤 AUDIO；GPT-6.3 Astra 的 Responses 音频输入走原生序列化，Claude 路径明确不支持音频输入。全局与单模型压缩阈值使用 tokens 设置，模型值优先于全局值，再回退旧比例与 `0.8`。
-- **更新检查**：启动检查保留短缓存和前后台冷却；关于页手动检查强制刷新并绕过忽略版本状态，与启动弹窗共用检查结果。
+- **更新检查**：移除检测缓存，启动/回到前台/手动检查每次都会重新请求 GitHub Releases（Play 版跳过）；只有严格更高的非忽略版本才弹更新窗，无更新或失败静默；暂停更新提醒期间仍检测但不弹窗；回前台冷却 60 秒，同进程不重复提示同一版本；关于页手动检查绕过忽略状态，与启动弹窗共用提示状态。
 
 ## 修复后独立验收收尾
 
@@ -37,20 +37,20 @@
 | 版本 | `2.5.0`（versionCode `207`） |
 | 包名 | `com.luzzymeow.luzzyrp.rikkahub.debug` |
 | 最低系统 | Android 8.0（API 26），targetSdk 37 |
-| 文件大小 | 156,492,003 bytes |
-| SHA-256 | `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145` |
+| 文件大小 | 155,779,973 bytes |
+| SHA-256 | `e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c` |
 
 versionCode: 207
 
-SHA-256: ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145
+SHA-256: e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c
 
 ## 验证
 
-- **单元测试**：全量命令 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项，app 1,850、ai 439，0 失败、0 errors、1 个依赖可选真实归档假设 skip。
-- **构建核对**：最终 GitHub Debug APK 构建通过。aapt2 核对 debug 包名、versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
-- **APK 校验**：通用 APK 为 156,492,003 bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
-- **设备复验**：修复后 APK 在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 上通过冷启动首次/重复、20 秒稳定、取消返回、开场创建会话、切回普通角色，以及 ChatDrawer、顶部 New、History、Share 场景，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余设备场景未全部在最终 APK 上重跑。
-- **NOT_RUN**：真机、release/AAB、真实群聊生成、计费消费、音频 provider 请求及外部分享发送后的模型链路。
+- **单元测试**：全量命令 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项，app 1,850、ai 439，0 失败、0 errors、1 个依赖可选真实归档假设 skip。该记录对应 2.5.0 初始构建；更新检测去缓存热修改动了 UpdatePolicyTest，按 owner 指示未重跑单测，仅完成独立静态审查、编译与模拟器冷启动核验。
+- **构建核对**：热修后执行 :app:assembleGithubDebug --no-daemon --no-configuration-cache（退出码 0，1m08s），并编译通过 :app:compileGithubDebugUnitTestKotlin。aapt2 核对 debug 包名、versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
+- **APK 校验**：热修后通用 APK 为 155,779,973 bytes，SHA-256 为 `e29bb3117abba95306772da7e39d587a572326a00109ae366b3847ff4a77df3c`。
+- **设备复验**：修复后 APK 在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 上通过冷启动首次/重复、20 秒稳定、取消返回、开场创建会话、切回普通角色，以及 ChatDrawer、顶部 New、History、Share 场景，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余设备场景未全部在最终 APK 上重跑。2026-12-22 热修 APK 在同一模拟器覆盖安装并冷启动进入主界面成功，无 FATAL/ANR。
+- **NOT_RUN**：真机、release/AAB、真实群聊生成、计费消费、音频 provider 请求及外部分享发送后的模型链路；热修后全量单测重跑。
 
 ## 已知问题与未验证范围
 
