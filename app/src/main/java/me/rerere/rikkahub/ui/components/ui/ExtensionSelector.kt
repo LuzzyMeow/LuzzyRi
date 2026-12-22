@@ -27,6 +27,10 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.skills.hasSkillBinding
+import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
+import me.rerere.rikkahub.data.skills.withNormalizedSkillBinding
+import me.rerere.rikkahub.data.skills.withNormalizedSkillEnabled
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.LorebooksContent
@@ -73,7 +77,7 @@ fun ExtensionSelector(
     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
 
     LaunchedEffect(Unit) {
-        // 打开扩展面板时清理运行时被删除的技能（残留的 enabledSkills 引用），
+        // 打开扩展面板时清理运行时被删除的技能（残留的 boundSkills/enabledSkills 引用），
         // prune 顺带返回现存技能列表，避免重复读盘
         skills = skillManager.pruneOrphanedEnabledSkills()
     }
@@ -186,16 +190,19 @@ fun ExtensionSelector(
 
                 ExtensionTab.SKILLS -> {
                     if (skills.isNotEmpty()) {
+                        val enabledSkills = assistant.normalizedSkillBindingSets().second
                         SkillsContent(
                             skills = skills,
-                            enabledSkills = assistant.enabledSkills,
+                            enabledSkills = enabledSkills,
                             onToggle = { name, checked ->
-                                val newSkills = if (checked) {
-                                    assistant.enabledSkills + name
+                                val updated = if (checked) {
+                                    assistant.withNormalizedSkillBinding(name, bound = true)
+                                } else if (assistant.hasSkillBinding(name)) {
+                                    assistant.withNormalizedSkillEnabled(name, enabled = false)
                                 } else {
-                                    assistant.enabledSkills - name
+                                    assistant
                                 }
-                                onUpdate(assistant.copy(enabledSkills = newSkills))
+                                if (updated !== assistant) onUpdate(updated)
                             },
                             onManage = onNavigateToSkills,
                         )

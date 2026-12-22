@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,15 +86,19 @@ import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.StudioStatusPanel
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.EditState
 import me.rerere.rikkahub.ui.hooks.EditStateContent
 import me.rerere.rikkahub.ui.hooks.heroAnimation
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantImporter
+import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantImportBatch
 import me.rerere.rikkahub.ui.pages.assistant.detail.MemoryChoiceDialog
 import me.rerere.rikkahub.ui.pages.group.GroupCreationSheet
+import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -108,6 +113,8 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     }
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     // 搜索关键词状态
@@ -122,6 +129,8 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     var cloneTarget by remember { mutableStateOf<Assistant?>(null) }
     var cloneWithMemories by remember { mutableStateOf(false) }
     var showCreateGroup by remember { mutableStateOf(false) }
+    var groupDeleteTarget by remember { mutableStateOf<Assistant?>(null) }
+    var groupConversationTarget by remember { mutableStateOf<Assistant?>(null) }
 
     // 根据搜索关键词和选中的标签过滤助手
     val filteredAssistants = remember(settings.assistants, selectedTagIds, searchQuery) {
@@ -277,11 +286,21 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                                 IconButton(onClick = {
                                     scope.launch {
                                         vm.selectForNewChat(group)
-                                        navigateToChatPage(navController)
+                                        groupConversationTarget = group
                                     }
                                 }) {
                                     Icon(HugeIcons.MessageAdd01, contentDescription = stringResource(R.string.chat_page_new_chat))
                                 }
+                                ItemActionMenu(
+                                    actions = listOf(
+                                        ItemAction(
+                                            text = stringResource(R.string.group_page_delete),
+                                            icon = HugeIcons.Delete01,
+                                            destructive = true,
+                                            onClick = { groupDeleteTarget = group },
+                                        )
+                                    )
+                                )
                             }
                         }
                     }
@@ -343,7 +362,10 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
         }
     }
 
-    AssistantCreationSheet(createState)
+    AssistantCreationSheet(
+        state = createState,
+        onImport = { batch, onResult -> vm.importAssistants(batch, onResult) },
+    )
 
     if (showCreateGroup) {
         ModalBottomSheet(
@@ -354,6 +376,42 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                 onDismiss = { showCreateGroup = false },
                 onCreate = { group -> vm.addAssistant(group.withEffectiveGroupMemoryMode()) },
             )
+        }
+    }
+
+    GroupChatConversationLauncher(
+        group = groupConversationTarget,
+        settings = settings,
+        visible = groupConversationTarget != null,
+        onDismiss = { groupConversationTarget = null },
+        onCreated = { conversationId ->
+            groupConversationTarget = null
+            navigateToChatPage(navController, chatId = conversationId)
+        },
+    )
+
+    RikkaConfirmDialog(
+        show = groupDeleteTarget != null,
+        title = stringResource(R.string.group_page_delete_confirm_title),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            groupDeleteTarget?.let { target ->
+                groupDeleteTarget = null
+                vm.removeGroup(target) { result ->
+                    if (result.isFailure) {
+                        toaster.show(
+                            message = context.getString(R.string.luzzyri_v250_group_delete_failed, target.name),
+                            type = ToastType.Error,
+                        )
+                    }
+                }
+            }
+        },
+        onDismiss = { groupDeleteTarget = null },
+    ) {
+        groupDeleteTarget?.let { target ->
+            Text(stringResource(R.string.group_page_delete_confirm_text, target.name))
         }
     }
 
@@ -526,6 +584,7 @@ private fun AssistantTagsFilterRow(
 @Composable
 private fun AssistantCreationSheet(
     state: EditState<Assistant>,
+    onImport: (AssistantImportBatch, (Result<Unit>) -> Unit) -> Unit,
 ) {
     var manualMemoryChoice by remember { mutableStateOf<AssistantMemoryMode?>(null) }
     var showManualMemoryChoice by remember { mutableStateOf(false) }
@@ -576,10 +635,8 @@ private fun AssistantCreationSheet(
                 )
 
                 AssistantImporter(
-                    onUpdate = {
-                        update(it)
-                        state.confirm()
-                    },
+                    onImport = onImport,
+                    onImported = { state.dismiss() },
                     modifier = Modifier.fillMaxWidth(),
                 )
 

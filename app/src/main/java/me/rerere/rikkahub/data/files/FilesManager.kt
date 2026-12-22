@@ -135,20 +135,26 @@ class FilesManager(
                 ?: getFileNameFromUri(uri)
                 ?: uri.lastPathSegment
                 ?: "file"
-            val sourceMime = mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: getFileMimeType(uri)
-            val fileName = buildUuidFileName(displayName = sourceName, mimeType = sourceMime)
-            val file = dir.resolve(fileName)
-            if (!file.exists()) {
-                file.createNewFile()
-            }
-            val inputStream = context.contentResolver.openInputStream(uri)
-                ?: error("Failed to open input stream for $uri")
-            inputStream.use { input ->
-                file.outputStream().use { output ->
-                    input.copyTo(output)
+            val providerMime = mimeType?.trim()?.takeIf { it.isNotEmpty() } ?: getFileMimeType(uri)
+            val file = FileUtils.allocateSafeUploadFile(
+                dir = dir,
+                displayName = sourceName,
+                mimeType = providerMime,
+            )
+            try {
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: error("Failed to open input stream for $uri")
+                inputStream.use { input ->
+                    file.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
+            } catch (error: Throwable) {
+                file.delete()
+                throw error
             }
-            val guessedMime = resolveAttachmentMimeType(sourceMime, guessMimeType(file, sourceName))
+            val sniffedMime = guessMimeType(file, sourceName)
+            val guessedMime = FileUtils.resolveUploadMimeType(sourceName, providerMime, sniffedMime)
             trackManagedFile(
                 folder = FileFolders.UPLOAD,
                 file = file,
@@ -633,12 +639,17 @@ data class ChatFileCopy(
 )
 
 internal fun resolveAttachmentMimeType(contentMime: String?, guessedMime: String?): String {
-    val fromContentProvider = contentMime
+    val normalizedContent = contentMime
         ?.trim()
         ?.lowercase()
-        ?.takeIf { it.isNotEmpty() && it != "*/*" && it != "application/octet-stream" }
-    return fromContentProvider
-        ?: guessedMime?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+        ?.substringBefore(';')
+        ?.takeIf { it.isNotEmpty() && it != "*/*" }
+    val concreteContent = normalizedContent?.takeIf { it != "application/octet-stream" }
+    if (concreteContent != null) return concreteContent
+    return guessedMime
+        ?.trim()
+        ?.lowercase()
+        ?.takeIf { it.isNotEmpty() && it != "*/*" }
         ?: "application/octet-stream"
 }
 

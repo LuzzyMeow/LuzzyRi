@@ -25,6 +25,24 @@ class MemoryToolsTest {
     private val repository = MemoryRepository(FakeMemoryDAO())
     private val tools = buildMemoryTools(repository, "assistant").associateBy { it.name }
 
+    @Test
+    fun dynamic_memory_write_is_included_in_memory_audit() = runBlocking {
+        val write = tools.getValue(MemoryToolNames.WRITE).execute(buildJsonObject {
+            put("path", "/profile.md")
+            put("content", "- [stated] Likes tea\n")
+            put("if_version", "new")
+        })
+        val wrapper = UIMessagePart.Tool(
+            toolCallId = "dynamic-memory-write",
+            toolName = INVOKE_TOOL_TOOL_NAME,
+            input = """{"name":"memory_write","arguments":"{\"path\":\"/profile.md\"}"}""",
+            output = write,
+        )
+
+        assertEquals("/profile.md", wrapper.memoryWritePath())
+        assertEquals("memory_write", resolveEffectiveToolCall(wrapper).toolName)
+    }
+
     private suspend fun call(name: String, args: JsonObjectBuilder.() -> Unit): JsonObject {
         val output = tools.getValue(name).execute(buildJsonObject(args))
         return Json.parseToJsonElement((output.single() as UIMessagePart.Text).text).jsonObject

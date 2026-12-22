@@ -74,24 +74,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.uuid.Uuid
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Camera01
-import me.rerere.hugeicons.stroke.Codesandbox
-import me.rerere.hugeicons.stroke.ComputerTerminal01
 import me.rerere.hugeicons.stroke.Files02
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.FileUpload
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Image02
-import me.rerere.hugeicons.stroke.Lock
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.PaintBoard
-import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.hugeicons.stroke.Share03
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Video01
@@ -102,12 +99,12 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.files.FileUtils
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.effectiveWorkspaceId
-import me.rerere.rikkahub.data.model.isWorkspaceLocked
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
@@ -119,8 +116,9 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.chatAttachmentPart
 import me.rerere.rikkahub.utils.formatNumber
+import me.rerere.rikkahub.utils.supportsNativeAudioInput
+import me.rerere.rikkahub.utils.supportsNativeVideoInput
 import me.rerere.ui.toast.ToastType
-import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.workspace.WorkspaceFileEntry
 import me.rerere.workspace.WorkspaceStorageArea
 import androidx.core.content.FileProvider
@@ -135,12 +133,20 @@ private enum class FilesPickerPage {
     EXTENSIONS,
 }
 
+internal fun filesPickerEntryCount(
+    showBrowseWorkspaceFiles: Boolean,
+    showMcpServers: Boolean,
+    showCompressContext: Boolean,
+): Int = 1 + listOf(showBrowseWorkspaceFiles, showMcpServers, showCompressContext).count { it }
+
 @Composable
 internal fun FilesPicker(
     conversation: Conversation,
     // 会话视角下的助手和模型：会话开始后以会话上固定的配置为准
     assistant: Assistant,
     chatModel: Model?,
+    inputModalities: List<Modality>? = chatModel?.inputModalities,
+    supportsNativeVideo: Boolean? = null,
     state: ChatInputState,
     mcpManager: McpManager,
     onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
@@ -165,11 +171,16 @@ internal fun FilesPicker(
     val workspaceRepository: WorkspaceRepository = koinInject()
     val workspaces by workspaceRepository.listFlow().collectAsState(initial = emptyList())
 
-    val boundWorkspace = remember(workspaces, assistant.workspaceId) {
-        workspaces.find { it.id == assistant.workspaceId?.toString() }
+    val boundWorkspace = remember(workspaces, assistant.workspaceId, assistant.id) {
+        workspaces.firstOrNull { it.id == assistant.workspaceId?.toString() }
+            ?: workspaces.firstOrNull { it.id == assistant.effectiveWorkspaceId()?.toString() }
+            ?: workspaces.firstOrNull()
     }
-    val showCwd = boundWorkspace != null && boundWorkspace.shellStatus == WorkspaceShellStatus.READY.name
-    var showCwdSheet by remember { mutableStateOf(false) }
+    val showWorkspaceFiles = boundWorkspace != null
+    val isGoogleProtocol = provider is ProviderSetting.Google
+    val showAudioShortcut = supportsNativeAudioInput(inputModalities)
+    val showVideoShortcut = supportsNativeVideo
+        ?: supportsNativeVideoInput(chatModel, isGoogleProtocol)
 
     var page by remember { mutableStateOf(FilesPickerPage.MAIN) }
     // 在子页面时，返回键回到上一级而不是关闭 sheet
@@ -230,8 +241,10 @@ internal fun FilesPicker(
                         add(AttachmentAction(HugeIcons.Camera01, R.string.take_picture, onTakePic))
                         add(AttachmentAction(HugeIcons.Image02, R.string.photo, onPickImage))
                         add(AttachmentAction(HugeIcons.PaintBoard, R.string.sketch, onSketch))
-                        if (provider != null && provider is ProviderSetting.Google) {
+                        if (showVideoShortcut) {
                             add(AttachmentAction(HugeIcons.Video01, R.string.video, onPickVideo))
+                        }
+                        if (showAudioShortcut) {
                             add(AttachmentAction(HugeIcons.MusicNote03, R.string.audio, onPickAudio))
                         }
                         add(AttachmentAction(HugeIcons.Files02, R.string.upload_file, onPickFile))
@@ -242,73 +255,25 @@ internal fun FilesPicker(
                 )
 
                 // 分段列表：各项按显示条件依次占位，首尾项才有大圆角
-                val showWorkspace = workspaces.isNotEmpty()
-                val showWorkspaceFiles = showWorkspace && showCwd
                 val showMcp = settings.mcpServers.isNotEmpty()
                 // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
                 val showCompress = assistant.contextMessageLimit <= 0 &&
                     CompactionProfiles.weaveEnabled(assistant.memoryMode)
-                val itemCount = 1 + listOf(
-                    showWorkspace,
-                    showWorkspaceFiles,
+                val itemCount = filesPickerEntryCount(
                     showWorkspaceFiles,
                     showMcp,
                     showCompress,
-                ).count { it }
+                )
                 var itemIndex = 0
                 Column(
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
-                    if (showWorkspace) {
-                        WorkspacePickerListItem(
-                            assistant = assistant,
-                            workspaces = workspaces,
+                    if (showWorkspaceFiles) {
+                        WorkspaceBrowseFilesListItem(
+                            workspace = boundWorkspace,
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
-                            onUpdateAssistant = onUpdateAssistant,
-                            onNavigateToDetail = { id ->
-                                onDismiss()
-                                navController.navigate(Screen.WorkspaceDetail(id))
-                            },
-                            onNavigateToTerminal = { id ->
-                                onDismiss()
-                                navController.navigate(Screen.WorkspaceTerminal(id))
-                            },
-                            onNavigateToManage = {
-                                onDismiss()
-                                navController.navigate(Screen.Workspaces)
-                            },
+                            onClick = { page = FilesPickerPage.WORKSPACE },
                         )
-                        if (showWorkspaceFiles) {
-                            WorkspaceBrowseFilesListItem(
-                                workspace = boundWorkspace,
-                                shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
-                                onClick = { page = FilesPickerPage.WORKSPACE },
-                            )
-                        }
-
-                        // Workspace CWD
-                        if (showCwd) {
-                            SegmentedListItem(
-                                onClick = { showCwdSheet = true },
-                                shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
-                                leadingContent = {
-                                    Icon(
-                                        imageVector = HugeIcons.Folder01,
-                                        contentDescription = stringResource(R.string.workspace_cwd_select_directory),
-                                    )
-                                },
-                                trailingContent = {
-                                    Icon(HugeIcons.ArrowRight01, contentDescription = null)
-                                },
-                            ) {
-                                Text(
-                                    text = conversation.workspaceCwd ?: boundWorkspace?.workspaceDir().orEmpty(),
-                                    // 路径的末尾更有辨识度，放不下时省略开头
-                                    maxLines = 1,
-                                    overflow = TextOverflow.StartEllipsis,
-                                )
-                            }
-                        }
                     }
 
                     if (showMcp) {
@@ -395,18 +360,6 @@ internal fun FilesPicker(
         }
     }
 
-    if (showCwdSheet && boundWorkspace != null) {
-        WorkspaceCwdPickerSheet(
-            workspaceId = boundWorkspace.id,
-            workspaceDir = boundWorkspace.workspaceDir(),
-            currentCwd = conversation.workspaceCwd,
-            onSelectCwd = { newCwd ->
-                onUpdateWorkspaceCwd(newCwd)
-            },
-            onDismiss = { showCwdSheet = false },
-        )
-    }
-
     // Compress Context Dialog
     if (showCompressDialog) {
         CompressContextDialog(onDismiss = {
@@ -460,6 +413,7 @@ private enum class WorkspaceFileFilter(@param:StringRes val labelRes: Int) {
     DOCUMENTS(R.string.workspace_picker_filter_documents),
     IMAGES(R.string.workspace_picker_filter_images),
     OFFICE(R.string.workspace_picker_filter_office),
+    ARCHIVE(R.string.luzzyri_v250_workspace_filter_archives),
 }
 
 private val WORKSPACE_IMAGE_EXTENSIONS = setOf(
@@ -487,6 +441,7 @@ private fun WorkspaceFileEntry.matchesWorkspaceFilter(
         WorkspaceFileFilter.DOCUMENTS -> extension in WORKSPACE_DOCUMENT_EXTENSIONS
         WorkspaceFileFilter.IMAGES -> extension in WORKSPACE_IMAGE_EXTENSIONS
         WorkspaceFileFilter.OFFICE -> extension in WORKSPACE_OFFICE_EXTENSIONS
+        WorkspaceFileFilter.ARCHIVE -> FileUtils.isArchiveFileName(name)
     }
 }
 
@@ -502,6 +457,7 @@ private fun WorkspaceFileBrowserPage(
     val toaster = LocalToaster.current
     val filesManager: FilesManager = koinInject()
     val scope = rememberCoroutineScope()
+    val navController = LocalNavController.current
 
     var currentDir by remember(workspace.id) { mutableStateOf("") }
     var entries by remember(workspace.id) { mutableStateOf<List<WorkspaceFileEntry>>(emptyList()) }
@@ -752,6 +708,16 @@ private fun WorkspaceFileBrowserPage(
                                 query = ""
                                 selectedPaths = emptySet()
                             },
+                            onPreview = {
+                                onDismiss()
+                                navController.navigate(
+                                    Screen.WorkspaceFilePreview(
+                                        id = workspace.id,
+                                        area = WorkspaceStorageArea.FILES.name,
+                                        path = entry.path,
+                                    )
+                                )
+                            },
                             onAddDirect = { addEntries(listOf(entry)) },
                         )
                     }
@@ -816,6 +782,7 @@ private fun WorkspaceFileBrowserRow(
     adding: Boolean,
     onToggleSelected: () -> Unit,
     onEnterDirectory: () -> Unit,
+    onPreview: () -> Unit,
     onAddDirect: () -> Unit,
 ) {
     Row(
@@ -830,7 +797,7 @@ private fun WorkspaceFileBrowserRow(
                 }
             )
             .clickable {
-                if (entry.isDirectory) onEnterDirectory() else onToggleSelected()
+                if (entry.isDirectory) onEnterDirectory() else onPreview()
             }
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -903,102 +870,6 @@ private fun WorkspaceFileBrowserRow(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun WorkspacePickerListItem(
-    assistant: Assistant,
-    workspaces: List<WorkspaceEntity>,
-    shapes: ListItemShapes,
-    onUpdateAssistant: (Assistant) -> Unit,
-    onNavigateToDetail: (String) -> Unit,
-    onNavigateToTerminal: (String) -> Unit,
-    onNavigateToManage: () -> Unit,
-) {
-    var showSheet by remember { mutableStateOf(false) }
-    // 内置鹿溪的工作区固定，入口只读：不弹选择面板，也不给改绑入口
-    val workspaceLocked = isWorkspaceLocked(assistant)
-    val boundWorkspace = remember(workspaces, assistant.workspaceId, workspaceLocked) {
-        workspaces.find { it.id == assistant.effectiveWorkspaceId()?.toString() }
-    }
-
-    SegmentedListItem(
-        onClick = { if (!workspaceLocked) showSheet = true },
-        shapes = shapes,
-        leadingContent = {
-            Icon(
-                imageVector = HugeIcons.Codesandbox,
-                contentDescription = null,
-            )
-        },
-        supportingContent = {
-            Column {
-                Text(
-                    text = boundWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (workspaceLocked) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_workspace_locked),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        trailingContent = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (workspaceLocked) {
-                    Icon(
-                        imageVector = HugeIcons.Lock,
-                        contentDescription = null,
-                    )
-                }
-                if (boundWorkspace != null) {
-                    IconButton(onClick = { onNavigateToDetail(boundWorkspace.id) }) {
-                        Icon(
-                            imageVector = HugeIcons.Settings02,
-                            contentDescription = stringResource(R.string.workspace_detail),
-                        )
-                    }
-                    if (boundWorkspace.supportsTerminal()) {
-                        IconButton(onClick = { onNavigateToTerminal(boundWorkspace.id) }) {
-                            Icon(
-                                imageVector = HugeIcons.ComputerTerminal01,
-                                contentDescription = stringResource(R.string.workspace_terminal),
-                            )
-                        }
-                    }
-                }
-            }
-        },
-    ) {
-        Text(stringResource(R.string.assistant_page_workspace))
-    }
-
-    if (showSheet && !workspaceLocked) {
-        WorkspaceSelectSheet(
-            assistant = assistant,
-            workspaces = workspaces,
-            onSelect = { workspaceId ->
-                val newId = workspaceId?.let { Uuid.parse(it) }
-                if (newId != assistant.workspaceId) {
-                    // 会话的工作目录随工作区一并重置
-                    onUpdateAssistant(assistant.copy(workspaceId = newId))
-                }
-                showSheet = false
-            },
-            onManage = {
-                showSheet = false
-                onNavigateToManage()
-            },
-            onDismiss = { showSheet = false },
-        )
     }
 }
 

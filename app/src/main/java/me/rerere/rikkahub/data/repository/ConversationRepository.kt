@@ -8,9 +8,11 @@ import androidx.paging.PagingSource
 import androidx.paging.map
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -28,6 +30,7 @@ import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.shouldInheritAssistantBinding
 import me.rerere.rikkahub.utils.JsonInstant
+import me.rerere.rikkahub.utils.timedHistoryPerf
 import java.time.Instant
 import kotlin.uuid.Uuid
 
@@ -304,13 +307,30 @@ class ConversationRepository(
             }
         }
 
-    suspend fun getConversationById(uuid: Uuid): Conversation? {
-        val entity = conversationDAO.getConversationById(uuid.toString())
-        return if (entity != null) {
-            val nodes = loadMessageNodes(entity.id)
-            conversationEntityToConversation(entity, nodes)
-        } else {
-            null
+    suspend fun getConversationById(uuid: Uuid): Conversation? = withContext(Dispatchers.IO) {
+        var found = false
+        var nodeCount = 0L
+        var messageCount = 0L
+        timedHistoryPerf(
+            name = "history.repository.get_conversation_by_id",
+            fields = {
+                mapOf(
+                    "found" to if (found) 1L else 0L,
+                    "nodes" to nodeCount,
+                    "messages" to messageCount,
+                )
+            },
+        ) {
+            val entity = conversationDAO.getConversationById(uuid.toString())
+            found = entity != null
+            if (entity != null) {
+                val nodes = loadMessageNodes(entity.id)
+                nodeCount = nodes.size.toLong()
+                messageCount = nodes.sumOf { it.messages.size.toLong() }
+                conversationEntityToConversation(entity, nodes)
+            } else {
+                null
+            }
         }
     }
 
@@ -634,47 +654,133 @@ class ConversationRepository(
         )
     }
 
-    private suspend fun loadMessageNodes(conversationId: String): List<MessageNode> {
-        val favoriteNodeIds = favoriteDAO
-            .getFavoriteNodeIdsOfConversation(conversationId)
-            .mapNotNull { runCatching { Uuid.parse(it) }.getOrNull() }
-            .toSet()
+    private suspend fun loadMessageNodes(conversationId: String): List<MessageNode> = withContext(Dispatchers.IO) {
+        var favoriteCount = 0L
+        val favoriteNodeIds = timedHistoryPerf(
+            name = "history.repository.load_message_nodes_favorites",
+            fields = { mapOf("favorites" to favoriteCount) },
+        ) {
+            favoriteDAO
+                .getFavoriteNodeIdsOfConversation(conversationId)
+                .mapNotNull { runCatching { Uuid.parse(it) }.getOrNull() }
+                .toSet()
+                .also { favoriteCount = it.size.toLong() }
+        }
 
-        return database.withTransaction {
-            val nodes = mutableListOf<MessageNode>()
-            var offset = 0
-            val pageSize = 64
-            while (true) {
-                val page = try {
-                    messageNodeDAO.getNodesOfConversationPaged(conversationId, pageSize, offset)
-                } catch (e: SQLiteBlobTooBigException) {
-                    e.printStackTrace()
-                    offset += pageSize
-                    continue
-                } catch (e: CancellationException) {
-                    // CancellationException 是 IllegalStateException 的子类，必须先重新抛出，否则取消后会在事务内无限循环
-                    throw e
-                } catch (e: IllegalStateException) {
-                    e.printStackTrace()
-                    offset += pageSize
-                    continue
+        var totalNodes = 0L
+        var totalPages = 0L
+        var skippedPages = 0L
+        var totalJsonChars = 0L
+        timedHistoryPerf(
+            name = "history.repository.load_message_nodes",
+            fields = {
+                mapOf(
+                    "nodes" to totalNodes,
+                    "pages" to totalPages,
+                    "skipped_pages" to skippedPages,
+                    "json_chars" to totalJsonChars,
+                    "json_bytes_upper" to totalJsonChars * 2,
+                    "favorite_ids" to favoriteNodeIds.size.toLong(),
+                )
+            },
+        ) {
+            database.withTransaction {
+                val nodes = mutableListOf<MessageNode>()
+                var offset = 0
+                // null 时按 offset 读取第一页/异常回溯页，之后用 (conversation_id, node_index) 复合索引做 keyset 续读。
+                var cursorNodeIndex: Int? = null
+                var pageIndex = 0
+                val pageSize = 64
+                while (true) {
+                    val queryOffset = offset
+                    val queryAfterNodeIndex = cursorNodeIndex
+                    var pageRows = 0L
+                    var pageChars = 0L
+                    val page = timedHistoryPerf(
+                        name = "history.repository.load_message_nodes_page_query",
+                        fields = {
+                            mapOf(
+                                "page" to pageIndex.toLong(),
+                                "offset" to queryOffset.toLong(),
+                                "limit" to pageSize.toLong(),
+                                "rows" to pageRows,
+                                "json_bytes_upper" to pageChars * 2,
+                                "keyset" to if (queryAfterNodeIndex != null) 1L else 0L,
+                            )
+                        },
+                    ) {
+                        try {
+                            val result = if (queryAfterNodeIndex == null) {
+                                messageNodeDAO.getNodesOfConversationPaged(conversationId, pageSize, offset)
+                            } else {
+                                messageNodeDAO.getNodesOfConversationAfter(
+                                    conversationId,
+                                    queryAfterNodeIndex,
+                                    pageSize,
+                                )
+                            }
+                            pageRows = result.size.toLong()
+                            pageChars = result.sumOf { it.messages.length.toLong() }
+                            result
+                        } catch (e: SQLiteBlobTooBigException) {
+                            e.printStackTrace()
+                            offset += pageSize
+                            cursorNodeIndex = null
+                            pageRows = -1L
+                            emptyList()
+                        } catch (e: CancellationException) {
+                            // CancellationException 是 IllegalStateException 的子类，必须先重新抛出，否则取消后会在事务内无限循环
+                            throw e
+                        } catch (e: IllegalStateException) {
+                            e.printStackTrace()
+                            offset += pageSize
+                            cursorNodeIndex = null
+                            pageRows = -1L
+                            emptyList()
+                        }
+                    }
+                    if (pageRows < 0L) {
+                        skippedPages++
+                        pageIndex++
+                        continue
+                    }
+                    totalPages++
+                    if (page.isEmpty()) break
+                    var decodedMessages = 0L
+                    timedHistoryPerf(
+                        name = "history.repository.load_message_nodes_page_decode",
+                        fields = {
+                            mapOf(
+                                "page" to pageIndex.toLong(),
+                                "rows" to page.size.toLong(),
+                                "json_chars" to pageChars,
+                                "json_bytes_upper" to pageChars * 2,
+                                "messages" to decodedMessages,
+                            )
+                        },
+                    ) {
+                        page.forEach { entity ->
+                            val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages)
+                            decodedMessages += messages.size
+                            val nodeId = Uuid.parse(entity.id)
+                            nodes.add(
+                                MessageNode(
+                                    id = nodeId,
+                                    messages = messages,
+                                    selectIndex = entity.selectIndex,
+                                    isFavorite = favoriteNodeIds.contains(nodeId)
+                                )
+                            )
+                        }
+                    }
+                    totalNodes = nodes.size.toLong()
+                    totalJsonChars += pageChars
+                    offset += page.size
+                    cursorNodeIndex = page.last().nodeIndex
+                    pageIndex++
                 }
-                if (page.isEmpty()) break
-                page.forEach { entity ->
-                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages)
-                    val nodeId = Uuid.parse(entity.id)
-                    nodes.add(
-                        MessageNode(
-                            id = nodeId,
-                            messages = messages,
-                            selectIndex = entity.selectIndex,
-                            isFavorite = favoriteNodeIds.contains(nodeId)
-                        )
-                    )
-                }
-                offset += page.size
+                nodes
             }
-            nodes
         }
     }
 

@@ -451,6 +451,36 @@ class DocumentAttachmentReaderTest {
         assertFalse(transformed.toString().contains("A".repeat(1_000)))
     }
 
+    @Test
+    fun `mixed uploads keep native media and expand only documents with readable upload path`() {
+        val uploadDir = File(folder.root, "upload").apply { mkdirs() }
+        val archive = File(uploadDir, "压缩测试.zip").apply {
+            ZipOutputStream(outputStream()).use { zip -> zip.putText("note.txt", "inside readable archive") }
+        }
+        val message = UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(
+                UIMessagePart.Image("file:///photo.jpg"),
+                UIMessagePart.Audio("file:///voice.mp3"),
+                UIMessagePart.Video("file:///clip.mp4"),
+                UIMessagePart.Document(archive.toURI().toString(), "压缩测试.zip", "application/zip"),
+            ),
+        )
+
+        val parts = DocumentAsPromptTransformer.transformDocumentMessages(
+            messages = listOf(message),
+            resolveFile = { document -> File(URI(document.url)) },
+        ).single().parts
+
+        assertEquals(4, parts.size)
+        assertEquals(UIMessagePart.Image("file:///photo.jpg"), parts[0])
+        assertEquals(UIMessagePart.Audio("file:///voice.mp3"), parts[1])
+        assertEquals(UIMessagePart.Video("file:///clip.mp4"), parts[2])
+        val prompt = (parts[3] as UIMessagePart.Text).text
+        assertTrue(prompt.contains("<UploadFile name=\"压缩测试.zip\" path=\"/upload/压缩测试.zip\""))
+        assertTrue(prompt.contains("inside readable archive"))
+    }
+
     private fun ZipOutputStream.putText(name: String, text: String) =
         putBytes(name, text.toByteArray(StandardCharsets.UTF_8))
 

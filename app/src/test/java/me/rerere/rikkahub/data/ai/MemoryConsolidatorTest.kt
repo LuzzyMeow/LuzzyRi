@@ -8,6 +8,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.INVOKE_TOOL_TOOL_NAME
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,6 +36,20 @@ class MemoryConsolidatorTest {
 
     private fun pending(messages: List<UIMessage>, consolidatedAt: Long, updatedAt: Long = 0) =
         pendingMemoryTurns(messages, updatedAt = updatedAt, consolidatedAt = consolidatedAt, timeZone = zone)
+
+    @Test
+    fun dynamic_memory_write_is_identified_in_the_consolidation_transcript() {
+        val wrappedWrite = UIMessagePart.Tool(
+            toolCallId = "wrapped-memory-write",
+            toolName = INVOKE_TOOL_TOOL_NAME,
+            input = """{"name":"memory_write","arguments":"{\"path\":\"/profile.md\"}"}""",
+            output = listOf(UIMessagePart.Text("""{"path":"/profile.md"}""")),
+        )
+
+        val transcript = listOf(IndexedValue(0, assistant(2, wrappedWrite))).toMemoryTranscript(500, 500)
+
+        assertTrue(transcript.contains("assistant updated memory: memory_write /profile.md"))
+    }
 
     @Test
     fun `only turns whose user message is newer than the mark are pending`() {

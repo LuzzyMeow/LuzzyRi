@@ -246,6 +246,7 @@ object ChatboxImporter {
                 inputModalities = buildList {
                     add(Modality.TEXT)
                     if ("vision" in capabilities) add(Modality.IMAGE)
+                    if ("audio" in capabilities || "audio_input" in capabilities) add(Modality.AUDIO)
                 },
                 outputModalities = buildList {
                     add(Modality.TEXT)

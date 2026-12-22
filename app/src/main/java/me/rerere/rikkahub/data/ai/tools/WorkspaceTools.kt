@@ -11,6 +11,9 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.DiffMetadata
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
+import me.rerere.rikkahub.data.ai.transformers.DocumentAttachmentReader
+import me.rerere.rikkahub.data.ai.transformers.MAX_DOCUMENT_PROMPT_CHARS
+import me.rerere.rikkahub.data.files.FileUtils
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellManager
@@ -84,6 +87,20 @@ private val IMAGE_EXTENSIONS = setOf(
 private fun String.isImagePath(): Boolean =
     substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
 
+private val EXTRACTABLE_DOCUMENT_EXTENSIONS = setOf(
+    "pdf", "docx", "pptx", "xlsx", "epub", "doc", "xls", "ppt", "odt", "ods", "odp", "rtf",
+)
+
+private val ARCHIVE_PATH_EXTENSIONS = setOf(
+    "zip", "jar", "war", "ear", "apk", "xpi", "ipa", "aar", "whl", "egg",
+    "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "7z", "rar", "zst", "lz4", "cab",
+)
+
+private fun String.extractableDocumentExtension(): String? =
+    substringAfterLast('.', "").lowercase().takeIf {
+        it in EXTRACTABLE_DOCUMENT_EXTENSIONS || it in ARCHIVE_PATH_EXTENSIONS
+    }
+
 private fun createReadFileTool(
     workspaceId: String,
     layout: WorkspaceLayout,
@@ -95,6 +112,7 @@ private fun createReadFileTool(
         Read a file using the assistant's bound workspace Rootfs. Paths must be absolute inside Rootfs.
         Use ${layout.workspaceDir} for the workspace files area.
         Supports UTF-8 text files and image files (png, jpg, jpeg, gif, webp, bmp, svg, heic, heif, avif, ico).
+        PDF/Office/EPUB documents and ZIP/TAR/GZIP archives are summarized with the same bounded safe reader used for attachments (no raw archive bytes, no unbounded extraction).
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
@@ -107,18 +125,21 @@ private fun createReadFileTool(
     needsApproval = { needsApproval("workspace_read_file") },
     execute = {
         val path = it.jsonObject.absolutePath("path")
-        if (path.isImagePath()) {
-            workspaceRepository.readImageInRootfs(workspaceId, path)
-        } else {
-            val text = workspaceRepository.readTextInRootfs(workspaceId, path)
-            listOf(
-                UIMessagePart.Text(
-                    buildJsonObject {
-                        put("path", path)
-                        put("text", text)
-                    }.toString()
+        when {
+            path.isImagePath() -> workspaceRepository.readImageInRootfs(workspaceId, path)
+            path.extractableDocumentExtension() != null ->
+                workspaceRepository.readDocumentInRootfs(workspaceId, path)
+            else -> {
+                val text = workspaceRepository.readTextInRootfs(workspaceId, path)
+                listOf(
+                    UIMessagePart.Text(
+                        buildJsonObject {
+                            put("path", path)
+                            put("text", text)
+                        }.toString()
+                    )
                 )
-            )
+            }
         }
     },
 )
@@ -467,6 +488,38 @@ private suspend fun WorkspaceRepository.readImageInRootfs(
             }.toString()
         ),
     )
+}
+
+private suspend fun WorkspaceRepository.readDocumentInRootfs(
+    workspaceId: String,
+    path: String,
+): List<UIMessagePart> {
+    val buffer = readRootfsBuffer(workspaceId, path)
+    val fileName = path.substringAfterLast('/').ifBlank { "document" }
+    val mime = FileUtils.inferMimeTypeFromFileName(fileName) ?: "application/octet-stream"
+    val temp = java.io.File.createTempFile("workspace_read_", ".tmp")
+    try {
+        temp.writeBytes(buffer.toByteArray())
+        val content = DocumentAttachmentReader.read(
+            file = temp,
+            fileName = fileName,
+            mime = mime,
+            workspacePath = path,
+            maxChars = MAX_DOCUMENT_PROMPT_CHARS,
+        )
+        return listOf(
+            UIMessagePart.Text(
+                buildJsonObject {
+                    put("path", path)
+                    put("extracted", true)
+                    put("truncated", content.truncated)
+                    put("text", content.text)
+                }.toString()
+            )
+        )
+    } finally {
+        temp.delete()
+    }
 }
 
 private fun kotlinx.serialization.json.JsonObject.absolutePath(name: String): String {

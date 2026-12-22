@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_import_png_button">Import PNG cards (multiple)</string>
+    <string name="luzzyri_v250_import_charx_button">Import JPEG / CharX / PNG (multiple)</string>
+    <string name="luzzyri_v250_import_queue_title">Choose memory for each character</string>
+    <string name="luzzyri_v250_import_queue_desc">Each character can use RP or normal memory independently. This choice cannot be changed later.</string>
+    <string name="luzzyri_v250_import_queue_confirm">Import all</string>
+    <string name="luzzyri_v250_import_memory_rp_short">RP memory</string>
+    <string name="luzzyri_v250_import_memory_normal_short">Normal memory</string>
+    <string name="luzzyri_v250_import_source_png">PNG character card</string>
+    <string name="luzzyri_v250_import_source_charx">CharX character card</string>
+    <string name="luzzyri_v250_import_source_image">Image avatar</string>
+    <string name="luzzyri_v250_import_worldbooks">%1$d world book(s)</string>
+    <string name="luzzyri_v250_import_ui_scripts">%1$d UI script(s)</string>
+    <string name="luzzyri_v250_import_failed_files">Could not import %1$d file(s)</string>
+    <string name="luzzyri_v250_import_failure_line">%1$s: %2$s</string>
+    <string name="luzzyri_v250_import_all_failed_toast">%1$d files could not be imported:\n%2$s</string>
+    <string name="luzzyri_v250_import_save_failed">Import failed: %1$s</string>
+    <string name="luzzyri_v250_import_file_unknown">Selected file</string>
+    <string name="luzzyri_v250_group_delete_failed">Could not delete “%1$s”</string>
+</resources>

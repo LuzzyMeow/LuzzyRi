@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_workspace_filter_archives">压缩包</string>
+    <string name="luzzyri_v250_workspace_archive_loading">正在检查压缩包…</string>
+    <string name="luzzyri_v250_workspace_archive_format">格式：%1$s</string>
+    <string name="luzzyri_v250_workspace_archive_size">大小：%1$s</string>
+    <string name="luzzyri_v250_workspace_archive_entries">条目数：%1$d</string>
+    <string name="luzzyri_v250_workspace_archive_entries_at_least">条目数：至少 %1$d</string>
+    <string name="luzzyri_v250_workspace_archive_uncompressed">解压后总大小：%1$s</string>
+    <string name="luzzyri_v250_workspace_archive_warnings">警告</string>
+    <string name="luzzyri_v250_workspace_archive_entry_list">条目（%1$d）</string>
+    <string name="luzzyri_v250_workspace_archive_previews">安全预览</string>
+    <string name="luzzyri_v250_workspace_archive_metadata_only">该压缩格式无法在应用内列出或解压，如需查看内容请使用其他应用打开。</string>
+    <string name="luzzyri_v250_workspace_archive_truncated">预览已截断</string>
+    <string name="luzzyri_v250_workspace_archive_entry_unsafe">不安全路径，不读取</string>
+    <string name="luzzyri_v250_workspace_archive_entry_nested">嵌套压缩包，不展开</string>
+    <string name="luzzyri_v250_workspace_archive_entry_oversized">超过单条目大小上限</string>
+    <string name="luzzyri_v250_workspace_archive_entry_suspicious">异常压缩比</string>
+    <string name="luzzyri_v250_workspace_archive_entry_unknown_size">大小未知</string>
+    <string name="luzzyri_v250_workspace_archive_entries_omitted">…另有 %1$d 个条目未列出</string>
+    <string name="luzzyri_v250_workspace_archive_open_external">用其他应用打开</string>
+    <string name="luzzyri_v250_workspace_archive_error">无法检查压缩包：%1$s</string>
+    <string name="luzzyri_v250_workspace_archive_image_failed">图片预览无法解码</string>
+</resources>

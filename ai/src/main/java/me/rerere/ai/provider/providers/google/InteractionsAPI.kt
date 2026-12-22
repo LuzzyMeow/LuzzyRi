@@ -51,9 +51,11 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.ProviderPerfTrace
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
+import me.rerere.ai.util.providerHttpFailure
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
@@ -97,13 +99,17 @@ internal class InteractionsAPI(
     private val client: OkHttpClient,
     private val authorize: suspend (ProviderSetting.Google, Request) -> Request = { _, request -> request },
 ) {
+    private data class BuiltRequest(val request: Request, val jsonBody: String)
+
     suspend fun generateText(
         providerSetting: ProviderSetting.Google,
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): TextGenerationResult = withContext(Dispatchers.IO) {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildRequestBody(messages, params, stream = false)
-        val request = buildRequest(providerSetting, params, requestBody)
+        val builtRequest = buildRequest(providerSetting, params, requestBody, encodeStartedAt)
+        val request = builtRequest.request
 
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
@@ -120,10 +126,12 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildRequestBody(messages, params, stream = true)
-        val request = buildRequest(providerSetting, params, requestBody)
+        val builtRequest = buildRequest(providerSetting, params, requestBody, encodeStartedAt)
+        val request = builtRequest.request
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText", builtRequest.jsonBody)
 
         val decoder = InteractionsStreamDecoder(fallbackModel = params.model.modelId)
 
@@ -159,13 +167,16 @@ internal class InteractionsAPI(
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
-                        exception = json.parseToJsonElement(bodyRaw).parseErrorDetail()
+                        exception = json.parseToJsonElement(bodyRaw).parseErrorDetail(response?.code)
                     } else if (t == null && response != null) {
                         exception = Exception("Unknown error: ${response.code}")
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
                 } finally {
+                    if (response != null) {
+                        exception = providerHttpFailure(response.code, bodyRaw, t)
+                    }
                     close(exception ?: Exception("Stream failed"))
                 }
             }
@@ -188,16 +199,24 @@ internal class InteractionsAPI(
         providerSetting: ProviderSetting.Google,
         params: TextGenerationParams,
         requestBody: JsonObject,
-    ): Request {
+        encodeStartedAt: Long?,
+    ): BuiltRequest {
         val url = providerSetting.interactionsUrl()
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "google-interactions", params.model.modelId)
+        }
         val request = Request.Builder()
             .url(url)
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .configureSessionHeaders(url, params.sessionId)
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
-        return authorize(providerSetting, request)
+        return BuiltRequest(
+            request = authorize(providerSetting, request),
+            jsonBody = requestJson,
+        )
     }
 
     internal fun buildRequestBody(
@@ -219,7 +238,7 @@ internal class InteractionsAPI(
             )
         }
 
-        put("input", buildInput(messages))
+        put("input", buildInput(messages, params.model.inputModalities))
 
         val generationConfig = buildJsonObject {
             if (params.temperature != null) put("temperature", params.temperature)
@@ -290,20 +309,25 @@ internal class InteractionsAPI(
         else -> "high" // HIGH, XHIGH, MAX
     }
 
-    internal fun buildInput(messages: List<UIMessage>): JsonArray = buildJsonArray {
+    fun buildInput(
+        messages: List<UIMessage>,
+        inputModalities: List<Modality> = listOf(Modality.TEXT, Modality.IMAGE),
+    ): JsonArray = buildJsonArray {
         messages
             .filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
                     addModelSteps(message)
                 } else {
-                    addUserStep(message)
+                    addUserStep(message, inputModalities)
                 }
             }
     }
 
-    private fun JsonArrayBuilder.addUserStep(message: UIMessage) {
-        val content = message.parts.mapNotNull { it.toInteractionsContent() }
+    private fun JsonArrayBuilder.addUserStep(message: UIMessage, inputModalities: List<Modality>) {
+        val content = message.parts.mapNotNull {
+            it.toInteractionsContent(allowAudio = message.role == MessageRole.USER && Modality.AUDIO in inputModalities)
+        }
         if (content.isEmpty()) return
         add(buildJsonObject {
             put("type", "user_input")
@@ -355,7 +379,7 @@ internal class InteractionsAPI(
                             }
                         }
 
-                        is UIMessagePart.Text, is UIMessagePart.Image ->
+                        is UIMessagePart.Text, is UIMessagePart.Image, is UIMessagePart.Audio ->
                             part.toInteractionsContent()?.let { contentBuffer.add(it) }
 
                         else -> {}
@@ -383,7 +407,7 @@ internal class InteractionsAPI(
                             put("name", tool.toolName)
                             putJsonArray("result") {
                                 val content = tool.output
-                                    .filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
+                                    .filter { it is UIMessagePart.Text || it is UIMessagePart.Image || it is UIMessagePart.Audio }
                                     .mapNotNull { it.toInteractionsContent() }
                                 if (content.isEmpty()) {
                                     add(buildJsonObject {
@@ -403,7 +427,7 @@ internal class InteractionsAPI(
         flushContent()
     }
 
-    private fun UIMessagePart.toInteractionsContent(): JsonObject? = when (this) {
+    private fun UIMessagePart.toInteractionsContent(allowAudio: Boolean = false): JsonObject? = when (this) {
         is UIMessagePart.Text -> if (text.isEmpty()) {
             null
         } else {
@@ -434,11 +458,24 @@ internal class InteractionsAPI(
             }
         }
 
-        is UIMessagePart.Audio -> encodeBase64(false).getOrNull()?.let { base64Data ->
-            buildJsonObject {
-                put("type", "audio")
-                put("mime_type", "audio/mp3")
-                put("data", base64Data)
+        is UIMessagePart.Audio -> {
+            if (!allowAudio) {
+                buildJsonObject {
+                    put("type", "text")
+                    put("text", "[Audio omitted: the selected model does not declare audio input support or audio is from assistant/tool history]")
+                }
+            } else {
+                encodeBase64(false).fold(
+                    onSuccess = { audio -> buildJsonObject {
+                        put("type", "audio")
+                        put("mime_type", audio.mimeType)
+                        put("data", audio.base64)
+                    } },
+                    onFailure = { error -> buildJsonObject {
+                        put("type", "text")
+                        put("text", "[Audio unavailable: ${error.message ?: "encoding failed"}]")
+                    } },
+                )
             }
         }
 
@@ -454,7 +491,7 @@ internal class InteractionsAPI(
         return listOf(call, result)
     }
 
-    internal fun parseInteraction(interaction: JsonObject, fallbackModel: String? = null): TextGenerationResult {
+    fun parseInteraction(interaction: JsonObject, fallbackModel: String? = null): TextGenerationResult {
         val parts = mutableListOf<UIMessagePart>()
         val annotations = mutableListOf<UIMessageAnnotation>()
 

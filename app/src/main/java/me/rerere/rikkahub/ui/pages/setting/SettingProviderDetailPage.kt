@@ -42,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -100,6 +101,7 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ProviderKeyModelGroup
 import me.rerere.ai.provider.ProviderProtocol
+import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.distinctByModelId
 import me.rerere.ai.provider.filterByKeywords
@@ -154,6 +156,7 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodies
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTestDialog
+import me.rerere.rikkahub.ui.pages.setting.components.ModelPricingEditor
 import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderQuotaQuery
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.extendColors
@@ -195,6 +198,20 @@ internal fun modelFormTabsFor(type: ModelType): List<ModelFormTab> = ModelFormTa
 
 /** 文本模型的采样/上下文/能力字段只对 [ModelType.CHAT] 展示。 */
 internal fun Model.showsChatModelSettings(): Boolean = type == ModelType.CHAT
+
+internal fun Model.showsModelPricingSettings(): Boolean =
+    type == ModelType.CHAT || type == ModelType.EMBEDDING
+
+internal fun parsePositiveCompactionThreshold(value: String): Int? =
+    value.toIntOrNull()?.takeIf { it > 0 }
+
+internal fun selectableModelInputModalities(provider: ProviderSetting?): List<Modality> = buildList {
+    add(Modality.TEXT)
+    add(Modality.IMAGE)
+    if (provider.supportsNativeAudioInput()) add(Modality.AUDIO)
+}
+
+internal val selectableModelOutputModalities = listOf(Modality.TEXT, Modality.IMAGE)
 
 @Composable
 fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
@@ -713,6 +730,7 @@ private fun ModelSettingsForm(
 
                         ModelModalitySelector(
                             model = model,
+                            provider = parentProvider,
                             inputModalities = model.inputModalities,
                             onUpdateInputModalities = {
                                 onModelChange(model.copy(inputModalities = it))
@@ -722,6 +740,16 @@ private fun ModelSettingsForm(
                                 onModelChange(model.copy(outputModalities = it))
                             }
                         )
+
+                        if (model.showsModelPricingSettings()) {
+                            ModelPricingEditor(
+                                modelId = model.id,
+                                priceConfig = model.priceConfig,
+                                onPriceConfigChange = { config ->
+                                    onModelChange(model.copy(priceConfig = config))
+                                },
+                            )
+                        }
 
                         if (model.showsChatModelSettings()) {
                             ModalAbilitySelector(
@@ -736,6 +764,13 @@ private fun ModelSettingsForm(
                                 onUpdateContextLength = {
                                     onModelChange(model.copy(contextLength = it))
                                 }
+                            )
+
+                            ModelCompactionThresholdSelector(
+                                threshold = model.compactionThresholdTokens,
+                                onUpdateThreshold = {
+                                    onModelChange(model.copy(compactionThresholdTokens = it))
+                                },
                             )
                         }
 
@@ -1390,6 +1425,7 @@ private fun ModelTypeSelector(
 @Composable
 private fun ModelModalitySelector(
     model: Model,
+    provider: ProviderSetting?,
     inputModalities: List<Modality>,
     onUpdateInputModalities: (List<Modality>) -> Unit,
     outputModalities: List<Modality>,
@@ -1401,10 +1437,13 @@ private fun ModelModalitySelector(
             style = MaterialTheme.typography.titleSmall
         )
         ConnectedMultiChoiceButtons(
-            options = Modality.entries,
+            options = selectableModelInputModalities(provider),
             selected = inputModalities,
             onToggle = { modality, checked ->
-                onUpdateInputModalities(if (checked) inputModalities + modality else inputModalities - modality)
+                val updated = if (checked) inputModalities + modality else inputModalities - modality
+                onUpdateInputModalities(
+                    if (provider.supportsNativeAudioInput()) updated else updated - Modality.AUDIO
+                )
             },
         ) { modality, selected ->
             ConnectedChoiceLabel(
@@ -1412,6 +1451,7 @@ private fun ModelModalitySelector(
                     when (modality) {
                         Modality.TEXT -> R.string.setting_provider_page_text
                         Modality.IMAGE -> R.string.setting_provider_page_image
+                        Modality.AUDIO -> R.string.setting_provider_page_audio
                     }
                 ),
                 selected = selected,
@@ -1424,10 +1464,11 @@ private fun ModelModalitySelector(
             style = MaterialTheme.typography.titleSmall
         )
         ConnectedMultiChoiceButtons(
-            options = Modality.entries,
+            options = selectableModelOutputModalities,
             selected = outputModalities,
             onToggle = { modality, checked ->
-                onUpdateOutputModalities(if (checked) outputModalities + modality else outputModalities - modality)
+                val updated = if (checked) outputModalities + modality else outputModalities - modality
+                onUpdateOutputModalities(updated - Modality.AUDIO)
             },
         ) { modality, selected ->
             ConnectedChoiceLabel(
@@ -1435,6 +1476,7 @@ private fun ModelModalitySelector(
                     when (modality) {
                         Modality.TEXT -> R.string.setting_provider_page_text
                         Modality.IMAGE -> R.string.setting_provider_page_image
+                        Modality.AUDIO -> error("Audio output is not selectable")
                     }
                 ),
                 selected = selected,
@@ -1442,6 +1484,22 @@ private fun ModelModalitySelector(
             )
         }
     }
+}
+
+private fun ProviderSetting?.supportsNativeAudioInput(): Boolean = when (this) {
+    null -> false
+    is ProviderSetting.Google -> true
+    is ProviderSetting.OpenAI -> backend == ProviderBackend.REMOTE && (
+        keyEntries.isEmpty() || keyEntries.any { entry ->
+            entry.enabled && entry.protocol in setOf(
+                ProviderProtocol.OPENAI_CHAT,
+                ProviderProtocol.OPENAI_RESPONSES,
+                ProviderProtocol.GEMINI,
+            )
+        }
+    )
+    is ProviderSetting.Account -> true
+    is ProviderSetting.Claude -> false
 }
 
 @Composable
@@ -1475,6 +1533,7 @@ fun ModalAbilitySelector(
 
 // 常见的上下文窗口大小，其余的走自定义输入
 private val ContextLengthPresets = listOf(128_000, 200_000, 1_000_000)
+private val CompactionThresholdPresets = listOf(128_000, 200_000, 272_000, 1_000_000)
 
 @Composable
 private fun ModelContextLengthSelector(
@@ -1515,6 +1574,66 @@ private fun ModelContextLengthSelector(
             },
             modifier = Modifier.fillMaxWidth(),
             suffix = { Text("tokens") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            isError = (customText.toIntOrNull() ?: 0) <= 0,
+        )
+    }
+}
+
+@Composable
+private fun ModelCompactionThresholdSelector(
+    threshold: Int?,
+    onUpdateThreshold: (Int?) -> Unit,
+) {
+    var editingCustom by rememberSaveable(threshold) {
+        mutableStateOf(threshold != null && threshold !in CompactionThresholdPresets)
+    }
+    var customText by rememberSaveable(threshold) { mutableStateOf(threshold?.toString().orEmpty()) }
+    Text(
+        stringResource(R.string.setting_provider_page_compaction_threshold),
+        style = MaterialTheme.typography.titleSmall,
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FilterChip(
+            selected = threshold == null && !editingCustom,
+            onClick = {
+                editingCustom = false
+                customText = ""
+                onUpdateThreshold(null)
+            },
+            label = { Text(stringResource(R.string.setting_provider_page_follow_global)) },
+        )
+        CompactionThresholdPresets.forEach { preset ->
+            FilterChip(
+                selected = threshold == preset && !editingCustom,
+                onClick = {
+                    editingCustom = false
+                    customText = preset.toString()
+                    onUpdateThreshold(preset)
+                },
+                label = { Text(preset.formatNumber()) },
+            )
+        }
+        FilterChip(
+            selected = editingCustom,
+            onClick = { editingCustom = true },
+            label = { Text(stringResource(R.string.setting_provider_page_custom)) },
+        )
+    }
+
+    AnimatedVisibility(visible = editingCustom) {
+        OutlinedTextField(
+            value = customText,
+            onValueChange = { value ->
+                customText = value.filter(Char::isDigit)
+                parsePositiveCompactionThreshold(customText)?.let(onUpdateThreshold)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            suffix = { Text(stringResource(R.string.setting_provider_page_tokens)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             isError = (customText.toIntOrNull() ?: 0) <= 0,

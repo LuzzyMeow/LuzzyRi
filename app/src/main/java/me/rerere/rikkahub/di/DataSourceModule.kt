@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidator
 import me.rerere.rikkahub.data.ai.RpMemoryConsolidator
 import me.rerere.rikkahub.data.ai.RpMemoryManager
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
+import me.rerere.rikkahub.utils.NetworkPerfEventListener
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
@@ -229,6 +230,7 @@ val dataSourceModule = module {
         )
         lateinit var client: OkHttpClient
         client = OkHttpClient.Builder()
+            .eventListenerFactory(NetworkPerfEventListener)
             .proxySelector(SettingsProxySelector(settingsStore))
             .proxyAuthenticator(SettingsProxyAuthenticator(settingsStore))
             .connectTimeout(20, TimeUnit.SECONDS)

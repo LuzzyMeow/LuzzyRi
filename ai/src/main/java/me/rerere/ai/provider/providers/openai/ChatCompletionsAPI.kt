@@ -54,9 +54,11 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.ProviderPerfTrace
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
+import me.rerere.ai.util.providerHttpFailure
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
@@ -84,17 +86,22 @@ class ChatCompletionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): TextGenerationResult = withContext(Dispatchers.IO) {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody =
             buildChatCompletionRequest(
                 messages = messages,
                 params = params,
                 providerSetting = providerSetting
             )
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "openai-chat", params.model.modelId)
+        }
 
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .addHeader(
                 "Authorization",
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
@@ -103,7 +110,7 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "generateText", requestJson)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
@@ -139,17 +146,22 @@ class ChatCompletionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildChatCompletionRequest(
             messages = messages,
             params = params,
             providerSetting = providerSetting,
             stream = true,
         )
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "openai-chat", params.model.modelId)
+        }
 
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .addHeader(
                 "Authorization",
                 "Bearer ${keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())}"
@@ -159,7 +171,7 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText", requestJson)
 
         // just for debugging response body
         // println(client.newCall(request).await().body?.string())
@@ -202,14 +214,17 @@ class ChatCompletionsAPI(
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
                         println(bodyElement)
-                        exception = bodyElement.parseErrorDetail()
+                        exception = bodyElement.parseErrorDetail(response?.code)
                         Log.i(TAG, "onFailure: $exception")
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
                     e.printStackTrace()
-                    exception = e
+                    exception = if (response != null) providerHttpFailure(response.code, bodyRaw, t) else e
                 } finally {
+                    if (exception == null && response != null) {
+                        exception = providerHttpFailure(response.code, bodyRaw, t)
+                    }
                     close(exception)
                 }
             }
@@ -487,7 +502,7 @@ class ChatCompletionsAPI(
                     supportInputModalities = supportInputModalities,
                 )
             } else {
-                addNonAssistantMessage(message)
+                addNonAssistantMessage(message, supportInputModalities)
             }
         }
     }
@@ -512,8 +527,15 @@ class ChatCompletionsAPI(
                         }
                     }
                     group.parts
-                        .filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
-                        .forEach { contentBuffer.add(it) }
+                        .forEach { part ->
+                            when (part) {
+                                is UIMessagePart.Text, is UIMessagePart.Image -> contentBuffer.add(part)
+                                is UIMessagePart.Audio -> contentBuffer.add(
+                                    UIMessagePart.Text("[Audio omitted from assistant history]")
+                                )
+                                else -> Unit
+                            }
+                        }
                 }
 
                 is PartGroup.Tools -> {
@@ -640,6 +662,13 @@ class ChatCompletionsAPI(
                                 })
                             }
 
+                            is UIMessagePart.Audio -> {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", "[Audio omitted from assistant history]")
+                                })
+                            }
+
                             else -> {}
                         }
                     }
@@ -665,7 +694,10 @@ class ChatCompletionsAPI(
         }
     }
 
-    private fun JsonArrayBuilder.addNonAssistantMessage(message: UIMessage) {
+    private fun JsonArrayBuilder.addNonAssistantMessage(
+        message: UIMessage,
+        supportInputModalities: List<Modality>,
+    ) {
         add(buildJsonObject {
             put("role", JsonPrimitive(message.role.name.lowercase()))
 
@@ -697,11 +729,46 @@ class ChatCompletionsAPI(
                                 })
                             }
 
+                            is UIMessagePart.Audio -> {
+                                if (message.role == MessageRole.USER && Modality.AUDIO in supportInputModalities) {
+                                    part.encodeBase64(withPrefix = false)
+                                        .onSuccess { audio ->
+                                            if (audio.format == "wav" || audio.format == "mp3") {
+                                                add(buildJsonObject {
+                                                    put("type", "input_audio")
+                                                    put("input_audio", buildJsonObject {
+                                                        put("data", audio.base64)
+                                                        put("format", audio.format)
+                                                    })
+                                                })
+                                            } else {
+                                                addAudioPlaceholder("OpenAI Chat Completions accepts WAV and MP3 audio only")
+                                            }
+                                        }
+                                        .onFailure { error -> addAudioPlaceholder(error.message ?: "Audio encoding failed") }
+                                } else {
+                                    addAudioPlaceholder(
+                                        if (message.role == MessageRole.USER) {
+                                            "The selected model does not declare audio input support"
+                                        } else {
+                                            "Audio omitted from tool history"
+                                        }
+                                    )
+                                }
+                            }
+
                             else -> {}
                         }
                     }
                 }
             }
+        })
+    }
+
+    private fun JsonArrayBuilder.addAudioPlaceholder(reason: String) {
+        add(buildJsonObject {
+            put("type", "text")
+            put("text", "[Audio unavailable: $reason]")
         })
     }
 
@@ -714,6 +781,7 @@ class ChatCompletionsAPI(
                 when (part) {
                     is UIMessagePart.Text -> part.text
                     is UIMessagePart.Image -> "[Image output omitted: current model does not support image input]"
+                    is UIMessagePart.Audio -> "[Audio omitted from tool history]"
                     else -> null
                 }
             }.joinToString("\n"))
@@ -744,6 +812,8 @@ class ChatCompletionsAPI(
                                 }
                             })
                         }
+
+                        is UIMessagePart.Audio -> addAudioPlaceholder("Audio omitted from tool history")
 
                         else -> {}
                     }

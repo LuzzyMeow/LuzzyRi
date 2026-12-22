@@ -10,9 +10,11 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.uiscript.activeUiScriptsOf
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.getGlobalChatModel
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
+import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
 import me.rerere.rikkahub.data.model.GroupSpeakingMode
 import me.rerere.rikkahub.data.model.UiScript
 import me.rerere.rikkahub.data.model.effectiveLocalTools
@@ -117,16 +119,41 @@ fun Assistant.withEffectiveGroupMemoryMode(): Assistant = if (isGroup) {
 fun Settings.groupMembers(group: Assistant): List<Assistant> =
     group.groupMemberIds().mapNotNull { id -> assistants.firstOrNull { it.id == id } }
 
+/** A valid model explicitly selected for this member inside the group, if one exists. */
+fun Settings.groupMemberOverrideModel(route: GroupMemberRoute): Model? {
+    val model = route.modelId?.let { findModelById(it) } ?: return null
+    val provider = model.findProvider(providers)
+    if (model.type != ModelType.CHAT || provider?.enabled != true) return null
+    if (route.providerId != null && provider.id != route.providerId) return null
+    return model
+}
+
 /** 群聊成员在群聊内使用的模型：成员独立覆盖优先，其次成员自身绑定，再全局默认。 */
 fun Settings.groupMemberModel(route: GroupMemberRoute): Model? {
     val member = assistants.firstOrNull { it.id == route.memberId }
-    val override = route.modelId?.let { findModelById(it) }
-    if (override != null && (route.providerId == null || override.findProvider(providers)?.id == route.providerId)) {
-        return override
+    groupMemberOverrideModel(route)?.let { return it }
+    val memberModel = member?.chatModelId?.let { findModelById(it) }
+    val memberProvider = memberModel?.findProvider(providers)
+    if (memberModel?.type == ModelType.CHAT && memberProvider?.enabled == true) {
+        return memberModel
     }
-    return findModelById(member?.chatModelId) ?: providers.asSequence()
-        .filter { it.enabled }.flatMap { it.models.asSequence() }
+    val globalModel = getGlobalChatModel()
+    val globalProvider = globalModel?.findProvider(providers)
+    return globalModel?.takeIf {
+        it.type == ModelType.CHAT && globalProvider?.enabled == true
+    } ?: providers.asSequence()
+        .filter { it.enabled }
+        .flatMap { it.models.asSequence() }
         .firstOrNull { it.type == ModelType.CHAT }
+}
+
+/** Every current group member needs a resolved chat model before a group turn can start. */
+fun Settings.groupMembersHaveChatModels(group: Assistant): Boolean {
+    val members = groupMembers(group)
+    return members.isNotEmpty() && members.all { member ->
+        val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id } ?: GroupMemberRoute(member.id)
+        groupMemberModel(route) != null
+    }
 }
 
 /** 群聊成员在群聊内可用的工具集合：群级工具开关是唯一事实源，与成员单聊设置互不影响。 */
@@ -143,8 +170,9 @@ fun groupEffectiveTools(@Suppress("UNUSED_PARAMETER") group: Assistant, member: 
 fun Settings.effectiveGroupMemberAssistant(group: Assistant, member: Assistant): Assistant {
     val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id }
     val model = route?.let { groupMemberModel(it) }
+    val (boundSkills, enabledSkills) = group.normalizedSkillBindingSets()
     return member.copy(
-        chatModelId = modelIdForMemberOverride(group, member, model),
+        chatModelId = if (route == null) member.chatModelId else model?.id,
         systemPrompt = buildString {
             if (group.systemPrompt.isNotBlank()) {
                 append(group.systemPrompt.trim())
@@ -155,7 +183,8 @@ fun Settings.effectiveGroupMemberAssistant(group: Assistant, member: Assistant):
         }.trim(),
         localTools = groupEffectiveTools(group, member),
         mcpServers = group.mcpServers,
-        enabledSkills = group.enabledSkills,
+        boundSkills = boundSkills,
+        enabledSkills = enabledSkills,
         modeInjectionIds = group.modeInjectionIds,
         lorebookIds = member.lorebookIds,
         uiScriptIds = member.uiScriptIds,
@@ -180,15 +209,6 @@ fun Settings.groupEffectiveUiScripts(group: Assistant): List<UiScript> {
     val ids = groupMembers(group).flatMapTo(linkedSetOf()) { it.uiScriptIds }
     if (ids.isEmpty()) return emptyList()
     return uiScripts.filter { it.enabled && it.id in ids }
-}
-
-private fun modelIdForMemberOverride(
-    group: Assistant,
-    member: Assistant,
-    model: me.rerere.ai.provider.Model?,
-): Uuid? {
-    val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id } ?: return member.chatModelId
-    return route.modelId ?: member.chatModelId
 }
 
 const val GROUP_MEMBER_PREFIX = "luzzi-group-member:"

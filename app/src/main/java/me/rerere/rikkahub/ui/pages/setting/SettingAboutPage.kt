@@ -20,15 +20,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -38,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
@@ -47,6 +51,7 @@ import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.hugeicons.stroke.Github
+import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
@@ -60,15 +65,24 @@ import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.SoundEffectPlayer
+import me.rerere.rikkahub.utils.UpdateCheckResult
+import me.rerere.rikkahub.utils.UpdateCheckStatus
+import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.easteregg.EmojiBurstHost
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 
 @Composable
 fun SettingAboutPage() {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val context = LocalContext.current
     val navController = LocalNavController.current
+    val updateChecker: UpdateChecker = koinInject()
+    val updateScope = rememberCoroutineScope()
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateCheckResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
     val soundOptions = remember { listOf(R.raw.bingbingbing, R.raw.gangguan) }
     val soundEffectPlayer = remember(context) { SoundEffectPlayer(context) }
     DisposableEffect(soundEffectPlayer) {
@@ -92,6 +106,24 @@ fun SettingAboutPage() {
     // 表情从 logo 中心喷出，坐标要换算到 EmojiBurstHost 里
     var hostCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var logoCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    fun checkForUpdates() {
+        if (checkingUpdate) return
+        if (BuildConfig.IS_PLAY_STORE) {
+            updateCheckResult = UpdateCheckResult(UpdateCheckStatus.PLAY_STORE)
+            return
+        }
+        checkingUpdate = true
+        updateCheckResult = null
+        updateScope.launch {
+            try {
+                updateCheckResult = updateChecker.checkForUpdateManually()
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -190,6 +222,29 @@ fun SettingAboutPage() {
                             headlineContent = { Text(stringResource(R.string.about_page_version)) },
                         )
                         item(
+                            onClick = { checkForUpdates() },
+                            leadingContent = { CardGroupIcon(HugeIcons.Refresh01, containerColor = containerColor, contentColor = contentColor) },
+                            supportingContent = {
+                                Text(
+                                    text = updateCheckStatusText(updateCheckResult, checkingUpdate),
+                                    color = updateCheckStatusColor(updateCheckResult, checkingUpdate),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            headlineContent = { Text(stringResource(R.string.luzzyri_v250_update_check)) },
+                            trailingContent = if (checkingUpdate) {
+                                {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                        item(
                             leadingContent = { CardGroupIcon(HugeIcons.SmartPhone01, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = {
                                 Text("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE} / SDK ${android.os.Build.VERSION.SDK_INT}")
@@ -220,5 +275,44 @@ fun SettingAboutPage() {
             }
         }
     }
+}
+
+@Composable
+private fun updateCheckStatusText(
+    result: UpdateCheckResult?,
+    checking: Boolean,
+): String = when {
+    checking -> stringResource(R.string.luzzyri_v250_update_checking)
+    BuildConfig.IS_PLAY_STORE -> stringResource(R.string.luzzyri_v250_update_play_store)
+    result == null -> stringResource(R.string.luzzyri_v250_update_hint)
+    result.status == UpdateCheckStatus.UPDATE_AVAILABLE -> stringResource(
+        R.string.luzzyri_v250_update_available,
+        result.update?.version.orEmpty(),
+    )
+    result.status == UpdateCheckStatus.UP_TO_DATE ->
+        stringResource(R.string.luzzyri_v250_update_up_to_date)
+    result.status == UpdateCheckStatus.IGNORED ->
+        stringResource(R.string.luzzyri_v250_update_ignored)
+    result.status == UpdateCheckStatus.NO_PACKAGE ->
+        stringResource(R.string.luzzyri_v250_update_no_package)
+    result.status == UpdateCheckStatus.CHECK_FAILED ->
+        stringResource(R.string.luzzyri_v250_update_check_failed)
+    result.status == UpdateCheckStatus.PLAY_STORE ->
+        stringResource(R.string.luzzyri_v250_update_play_store)
+    else -> stringResource(R.string.luzzyri_v250_update_hint)
+}
+
+@Composable
+private fun updateCheckStatusColor(
+    result: UpdateCheckResult?,
+    checking: Boolean,
+): Color = when {
+    checking -> MaterialTheme.colorScheme.onSurfaceVariant
+    BuildConfig.IS_PLAY_STORE -> MaterialTheme.colorScheme.primary
+    result == null -> MaterialTheme.colorScheme.onSurfaceVariant
+    result.status == UpdateCheckStatus.UPDATE_AVAILABLE ||
+        result.status == UpdateCheckStatus.PLAY_STORE -> MaterialTheme.colorScheme.primary
+    result.status == UpdateCheckStatus.CHECK_FAILED -> MaterialTheme.colorScheme.error
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 

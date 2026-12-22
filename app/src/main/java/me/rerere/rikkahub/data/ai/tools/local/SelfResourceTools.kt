@@ -147,7 +147,7 @@ internal fun requireWorldbookBound(owner: Assistant, id: Uuid) {
 }
 
 internal fun requireSkillBound(owner: Assistant, name: String) {
-    if (name !in owner.enabledSkills) toolFailure("permission_denied", "Skill 未绑定到当前角色")
+    if (name !in owner.boundSkills) toolFailure("permission_denied", "Skill 未绑定到当前角色")
 }
 
 internal fun requireMcpBound(owner: Assistant, id: Uuid) {

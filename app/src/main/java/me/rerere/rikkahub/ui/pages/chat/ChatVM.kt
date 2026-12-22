@@ -11,6 +11,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.analytics.FirebaseAnalytics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,6 +33,8 @@ import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.groups.GroupMemberRoute
+import me.rerere.rikkahub.data.groups.withGroupMemberRoute
 import me.rerere.rikkahub.data.files.ChatDraft
 import me.rerere.rikkahub.data.files.ChatDraftAttachment
 import me.rerere.rikkahub.data.files.FilesManager
@@ -428,6 +431,20 @@ class ChatVM(
         }
     }
 
+    fun setGroupMemberRoute(groupId: Uuid, route: GroupMemberRoute) {
+        updateSettings { current ->
+            current.copy(
+                assistants = current.assistants.map { assistant ->
+                    if (assistant.id == groupId && assistant.isGroup) {
+                        assistant.withGroupMemberRoute(route)
+                    } else {
+                        assistant
+                    }
+                },
+            )
+        }
+    }
+
     // Update checker
     val updateState = settingsStore.settingsFlow
         .map { settings ->
@@ -533,7 +550,18 @@ class ChatVM(
 
     fun deleteConversation(conversation: Conversation): Job =
         viewModelScope.launch {
-            chatService.deleteConversation(conversation.id)
+            try {
+                chatService.deleteConversation(conversation.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "deleteConversation failed: ${conversation.id}", e)
+                chatService.addError(
+                    error = e,
+                    conversationId = conversation.id,
+                    title = context.getString(R.string.error_title_operation),
+                )
+            }
         }
 
     fun updatePinnedStatus(conversation: Conversation) {

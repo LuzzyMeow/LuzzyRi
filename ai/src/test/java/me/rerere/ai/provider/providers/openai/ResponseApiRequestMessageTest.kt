@@ -14,6 +14,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.OpenAIReasoningMetadata
@@ -53,6 +54,33 @@ class ResponseApiRequestMessageTest {
     // Helper to invoke buildMessages method
     private fun invokeBuildMessages(messages: List<UIMessage>): JsonArray {
         return api.buildMessages(messages)
+    }
+
+    @Test
+    fun `user audio is inline in Responses only when the model declares audio`() {
+        val file = java.io.File.createTempFile("response-audio", ".m4a").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+            deleteOnExit()
+        }
+        val message = UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Audio(audioFileUri(file))),
+        )
+        val enabled = api.buildMessages(listOf(message), listOf(Modality.TEXT, Modality.AUDIO)).single().jsonObject
+            .getValue("content").jsonArray.single().jsonObject
+        assertEquals("input_audio", enabled["type"]!!.jsonPrimitive.content)
+        assertTrue(enabled["audio_url"]!!.jsonPrimitive.content.startsWith("data:audio/mp4;base64,"))
+        assertEquals("mp4", enabled["format"]!!.jsonPrimitive.content)
+
+        val disabled = api.buildMessages(listOf(message)).single().jsonObject
+            .getValue("content").jsonArray.single().jsonObject
+        assertEquals("input_text", disabled["type"]!!.jsonPrimitive.content)
+        assertTrue(disabled["text"]!!.jsonPrimitive.content.contains("does not declare audio"))
+    }
+
+    private fun audioFileUri(file: java.io.File): String {
+        val path = file.absolutePath.replace('\\', '/')
+        return if (path.startsWith("/")) "file://$path" else "file:///$path"
     }
 
     private fun invokeBuildRequestBody(

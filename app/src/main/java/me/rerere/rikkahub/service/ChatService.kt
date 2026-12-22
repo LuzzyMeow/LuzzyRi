@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.utils.PerfTrace
 import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.RetryAttempt
@@ -54,10 +55,10 @@ import me.rerere.rikkahub.data.ai.translation.buildTranslationSourceText
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionArchive
 import me.rerere.rikkahub.data.ai.compaction.CompactionAudit
-import me.rerere.rikkahub.data.ai.compaction.CompactionBudgetCalculator
 import me.rerere.rikkahub.data.ai.compaction.CompactionEstimator
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
+import me.rerere.rikkahub.data.ai.compaction.CompactionThresholdResolver
 import me.rerere.rikkahub.data.ai.compaction.WeaveSummaryPrompt
 import me.rerere.rikkahub.data.ai.compaction.isContextOverflowError
 import me.rerere.rikkahub.data.ai.rtk.RtkCompressor
@@ -67,6 +68,7 @@ import me.rerere.rikkahub.data.ai.uiscript.activeUiScriptsOf
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.ChatSendMode
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -111,7 +113,8 @@ import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
 import me.rerere.rikkahub.data.groups.GroupChatExecutor
 import me.rerere.rikkahub.data.groups.GroupRunStatus
-import me.rerere.rikkahub.data.groups.groupMemberIds
+import me.rerere.rikkahub.data.groups.groupOpeningCandidates
+import me.rerere.rikkahub.data.groups.selectGroupOpeningCandidate
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import java.net.ConnectException
@@ -124,8 +127,83 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
+import java.util.LinkedHashMap
 
 private const val TAG = "ChatService"
+
+internal suspend fun <T> prepareChatRequestOnDefault(block: suspend () -> T): T =
+    withContext(Dispatchers.Default) { block() }
+
+internal const val GROUP_OPENING_REQUIRED_MESSAGE = "新建群聊前必须选择开场角色"
+
+internal class GroupOpeningRequiredException : IllegalStateException(GROUP_OPENING_REQUIRED_MESSAGE)
+
+internal enum class NewConversationOrigin {
+    /** User opened a new chat page: groups with opening candidates must pick one first. */
+    UserNewChat,
+
+    /** Internal fallback, reset, delete, or cleanup must never require an opening selection. */
+    InternalFallback,
+}
+
+/**
+ * Builds the in-memory conversation used when a new chat page is opened or an internal
+ * session fallback is needed. Opening selection is enforced only for [NewConversationOrigin.UserNewChat],
+ * so internal delete/reset paths can never be blocked by group opening candidates.
+ */
+internal fun buildNewConversationDraft(
+    conversationId: Uuid,
+    settings: Settings,
+    pendingOwner: Uuid?,
+    allowDeletedPendingOwner: Boolean,
+    pendingDraftEmpty: Boolean,
+    origin: NewConversationOrigin,
+): Conversation {
+    val ownerAssistant = pendingOwner
+        ?.let { ownerId -> settings.assistants.firstOrNull { it.id == ownerId } }
+    val assistant = when {
+        ownerAssistant != null -> ownerAssistant
+        pendingOwner != null &&
+            !allowDeletedPendingOwner &&
+            !pendingDraftEmpty ->
+            error("分享目标角色已被删除，请重新从外部应用分享")
+        else -> settings.getCurrentAssistant()
+    }
+    if (origin == NewConversationOrigin.UserNewChat &&
+        assistant.isGroup &&
+        settings.groupOpeningCandidates(assistant).isNotEmpty()
+    ) {
+        throw GroupOpeningRequiredException()
+    }
+    return Conversation.ofId(
+        id = conversationId,
+        assistantId = assistant.id,
+        newConversation = true,
+    ).updateCurrentMessages(assistant.presetMessages)
+}
+
+internal fun buildNewGroupConversationDraft(
+    conversationId: Uuid,
+    settings: Settings,
+    group: Assistant,
+    groupOpeningMemberId: Uuid?,
+): Conversation {
+    val opening = selectGroupOpeningCandidate(
+        candidates = settings.groupOpeningCandidates(group),
+        selectedMemberId = groupOpeningMemberId,
+    )
+    return Conversation.ofId(
+        id = conversationId,
+        assistantId = group.id,
+        newConversation = true,
+    ).updateCurrentMessages(opening?.messagesWithAuthorSnapshot().orEmpty())
+}
+
+internal fun assistantConversationIdsForDeletion(
+    persisted: Collection<Uuid>,
+    loaded: Collection<Uuid>,
+    pending: Collection<Uuid>,
+): List<Uuid> = (persisted + loaded + pending).distinct()
 
 // 一轮回复里连续调用工具可以跑很久，每隔这么久把已经执行完的步骤落一次库
 private val TurnCheckpointInterval = 30.seconds
@@ -174,6 +252,23 @@ class ChatService(
     private val subAgentCoordinator: SubAgentCoordinator,
     private val groupChatExecutor: GroupChatExecutor,
 ) {
+    private val queuedSendStartedAt = LinkedHashMap<Uuid, Long>(256)
+
+    private fun rememberQueuedSendStart(id: Uuid, startedAtNanos: Long) {
+        synchronized(queuedSendStartedAt) {
+            queuedSendStartedAt[id] = startedAtNanos
+            while (queuedSendStartedAt.size > 256) {
+                val oldest = queuedSendStartedAt.entries.iterator()
+                oldest.next()
+                oldest.remove()
+            }
+        }
+    }
+
+    private fun takeQueuedSendStart(id: Uuid): Long? = synchronized(queuedSendStartedAt) {
+        queuedSendStartedAt.remove(id)
+    }
+
     init {
         groupChatExecutor.messageAppender = append@{ conversationId, message ->
             // 会话被删除后，迟到的群聊回复绝不能创建会话；先检查数据库和服务端会话状态。
@@ -439,7 +534,10 @@ class ChatService(
     // ---- 初始化对话 ----
 
     suspend fun initializeConversation(conversationId: Uuid) {
-        withLoadedSession(conversationId) { session ->
+        withLoadedSession(
+            conversationId = conversationId,
+            origin = NewConversationOrigin.UserNewChat,
+        ) { session ->
             settingsStore.selectAssistant(session.state.value.assistantId)
             val settings = settingsStore.settingsFlow.value
             val current = session.state.value
@@ -463,7 +561,12 @@ class ChatService(
     private suspend fun ensureInitialized(session: ConversationSession) {
         session.initialize(
             load = { loadConversation(session.id) },
-            create = { newConversation(session.id) },
+            create = {
+                newConversation(
+                    conversationId = session.id,
+                    origin = NewConversationOrigin.InternalFallback,
+                )
+            },
         )
     }
 
@@ -471,13 +574,14 @@ class ChatService(
     private suspend fun <T> withLoadedSession(
         conversationId: Uuid,
         createIfMissing: Boolean = true,
+        origin: NewConversationOrigin = NewConversationOrigin.InternalFallback,
         block: suspend (ConversationSession) -> T,
     ): T = sessionManager.withSession(conversationId) { session ->
         session.initialize(
             load = { loadConversation(conversationId) },
             create = {
                 if (!createIfMissing) throw NotFoundException("Conversation not found")
-                newConversation(conversationId)
+                newConversation(conversationId, origin = origin)
             },
         )
         block(session)
@@ -486,25 +590,45 @@ class ChatService(
     // 新建对话, 并添加预设消息
     private suspend fun newConversation(
         conversationId: Uuid,
+        origin: NewConversationOrigin = NewConversationOrigin.InternalFallback,
         allowDeletedPendingOwner: Boolean = false,
     ): Conversation {
         val settings = settingsStore.awaitLoaded()
         val pendingOwner = context.chatDraftStore().pendingNewConversationOwner(conversationId)
-        val ownerAssistant = pendingOwner
-            ?.let { ownerId -> settings.assistants.firstOrNull { it.id == ownerId } }
-        val assistant = when {
-            ownerAssistant != null -> ownerAssistant
-            pendingOwner != null &&
-                !allowDeletedPendingOwner &&
-                !context.chatDraftStore().read(conversationId).isEmpty ->
-                error("分享目标角色已被删除，请重新从外部应用分享")
-            else -> settings.getCurrentAssistant()
-        }
-        return Conversation.ofId(
-            id = conversationId,
-            assistantId = assistant.id,
-            newConversation = true
-        ).updateCurrentMessages(assistant.presetMessages)
+        val pendingDraftEmpty = pendingOwner == null ||
+            allowDeletedPendingOwner ||
+            context.chatDraftStore().read(conversationId).isEmpty
+        return buildNewConversationDraft(
+            conversationId = conversationId,
+            settings = settings,
+            pendingOwner = pendingOwner,
+            allowDeletedPendingOwner = allowDeletedPendingOwner,
+            pendingDraftEmpty = pendingDraftEmpty,
+            origin = origin,
+        )
+    }
+
+    /**
+     * Creates and persists a new group conversation with the selected member opening.
+     * A group with no member openings accepts null and starts empty.
+     */
+    suspend fun newGroupConversation(
+        conversationId: Uuid,
+        groupId: Uuid,
+        groupOpeningMemberId: Uuid? = null,
+    ): Conversation {
+        val settings = settingsStore.awaitLoaded()
+        val group = settings.assistants.firstOrNull { it.id == groupId && it.isGroup }
+            ?: throw NotFoundException("Group not found")
+        val conversation = buildNewGroupConversationDraft(
+            conversationId = conversationId,
+            settings = settings,
+            group = group,
+            groupOpeningMemberId = groupOpeningMemberId,
+        )
+        val prepared = conversationStore.prepareWrite()(conversation)
+        conversationRepo.insertConversation(prepared)
+        return prepared
     }
 
     // 引入会话配置之前创建的会话没有固定配置，加载时按助手当前的值补上，之后不再随助手变化。
@@ -603,7 +727,15 @@ class ChatService(
     }
 
     fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
-        if (content.isEmptyInputMessage()) return
+        val enqueueStartedAt = PerfTrace.nowNanos()
+        if (content.isEmptyInputMessage()) {
+            PerfTrace.record(
+                name = "chat.send.enqueue",
+                startedAtNanos = enqueueStartedAt,
+                outcome = "empty",
+            )
+            return
+        }
         val session = sessionManager.getOrCreate(conversationId)
         val sendMode = settingsStore.settingsFlow.value.chatSendMode
         synchronized(session) {
@@ -618,19 +750,40 @@ class ChatService(
             ) {
                 session.inbox.resume()
                 session.inbox.enqueue(content, answer, front = true)
+                (session.inbox.state.value.items.firstOrNull() as? QueuedMessage)?.let { queued ->
+                    rememberQueuedSendStart(queued.id, enqueueStartedAt)
+                }
                 session.getJob()?.cancel()
+                PerfTrace.record(
+                    name = "chat.send.enqueue",
+                    startedAtNanos = enqueueStartedAt,
+                    counters = mapOf("part_count" to content.size.toLong()),
+                    labels = mapOf("answer" to answer.toString()),
+                    outcome = "interject",
+                )
                 return
             }
             // 没有排队的用户输入时，新消息就是用户要继续的意思；等待中的通知跟着这一轮发出
             if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
             session.inbox.enqueue(content, answer)
+            (session.inbox.state.value.items.lastOrNull() as? QueuedMessage)?.let { queued ->
+                rememberQueuedSendStart(queued.id, enqueueStartedAt)
+            }
             dispatchInbox(conversationId)
+            PerfTrace.record(
+                name = "chat.send.enqueue",
+                startedAtNanos = enqueueStartedAt,
+                counters = mapOf("part_count" to content.size.toLong()),
+                labels = mapOf("answer" to answer.toString()),
+                outcome = "enqueued",
+            )
         }
     }
 
     /** Enqueue immediately; the result belongs to this item even after edits or later turns. */
     fun enqueueVoiceMessage(conversationId: Uuid, text: String): Deferred<String?> {
         val session = sessionManager.getOrCreate(conversationId)
+        val enqueueStartedAt = PerfTrace.nowNanos()
         val reply = CompletableDeferred<String?>()
         synchronized(session) {
             check(text.isNotBlank()) { context.getString(R.string.chat_page_voice_empty) }
@@ -642,7 +795,17 @@ class ChatService(
             }
             if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
             session.inbox.enqueue(listOf(UIMessagePart.Text(text)), reply = reply)
+            (session.inbox.state.value.items.lastOrNull() as? QueuedMessage)?.let { queued ->
+                rememberQueuedSendStart(queued.id, enqueueStartedAt)
+            }
             dispatchInbox(conversationId)
+            PerfTrace.record(
+                name = "chat.send.enqueue",
+                startedAtNanos = enqueueStartedAt,
+                counters = mapOf("part_count" to 1L),
+                labels = mapOf("answer" to "true"),
+                outcome = "enqueued",
+            )
         }
         return reply
     }
@@ -674,6 +837,7 @@ class ChatService(
 
     private fun sendQueuedMessage(session: ConversationSession, queued: QueuedMessage): Job {
         val conversationId = session.id
+        val enqueueStartedAt = takeQueuedSendStart(queued.id) ?: PerfTrace.nowNanos()
         // 新消息开始初始化前就清掉旧回复，初始化失败或任务启动前取消也不能留下旧预览。
         session.replyMessageId.value = null
         val job = launchGenerationJob(
@@ -697,6 +861,7 @@ class ChatService(
                 }
                 // 归属校验必须在 flush 之前，避免把已失效的 pending 会话先落库。
                 finishInterruptedPendingTools(session)
+                val messagePrepareStartedAt = PerfTrace.nowNanos()
                 val assistant = latestSettings.getStoredAssistantOf(session.state.value)
                 val processedContent = queued.parts.replaceUserRegexes(assistant)
 
@@ -715,7 +880,23 @@ class ChatService(
                             ).toMessageNode(),
                     )
                 }
-                session.flush()
+                PerfTrace.record(
+                    name = "chat.sendQueuedMessage.prepare",
+                    startedAtNanos = messagePrepareStartedAt,
+                    counters = mapOf(
+                        "input_part_count" to processedContent.size.toLong(),
+                        "history_node_count" to session.state.value.messageNodes.size.toLong(),
+                    ),
+                )
+                val flushStartedAt = PerfTrace.nowNanos()
+                try {
+                    session.flush()
+                } finally {
+                    PerfTrace.record(
+                        name = "chat.sendQueuedMessage.flush",
+                        startedAtNanos = flushStartedAt,
+                    )
+                }
                 context.releasePendingNewConversation(conversationId)
                 session.submittingMessage = null
 
@@ -742,7 +923,7 @@ class ChatService(
                     }
                     null
                 } else {
-                    if (queued.answer) runTurn(session) else null
+                    if (queued.answer) runTurn(session, enqueueStartedAtNanos = enqueueStartedAt) else null
                 }
 
                 queued.reply?.completeWith(runCatching {
@@ -963,8 +1144,17 @@ class ChatService(
      * 开了自动压缩时，工具执行完发现上下文占用达到阈值就在这里压缩，之后的步骤写进检查点后面新的一条回复。
      * 失败时报告错误、暂停消息队列并返回 [TurnResult.Failed]；取消时直接抛出。
      */
-    private suspend fun runTurn(session: ConversationSession, regenerateNodeId: Uuid? = null): TurnResult {
+    private suspend fun runTurn(
+        session: ConversationSession,
+        regenerateNodeId: Uuid? = null,
+        enqueueStartedAtNanos: Long? = null,
+    ): TurnResult {
         val conversationId = session.id
+        val runStartedAt = PerfTrace.nowNanos()
+        val firstEventStartedAt = enqueueStartedAtNanos ?: runStartedAt
+        var firstPreviewRecorded = false
+        var firstTextRecorded = false
+        var firstPublishRecorded = false
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
         session.replyMessageId.value = null
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
@@ -988,7 +1178,15 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            val createContextStartedAt = PerfTrace.nowNanos()
+            val turn = prepareChatRequestOnDefault {
+                requestFactory.createContext(settings, conversation)
+            }
+            PerfTrace.record(
+                name = "chat.createContext",
+                startedAtNanos = createContextStartedAt,
+                counters = mapOf("node_count" to conversation.messageNodes.size.toLong()),
+            )
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -1005,34 +1203,51 @@ class ChatService(
             try {
                 while (true) {
                     val replyNodeId = target.nodeId
+                    val existingReplyTextChars = target.history.lastOrNull()
+                        ?.takeIf { it.id == replyNodeId }
+                        ?.parts
+                        ?.filterIsInstance<UIMessagePart.Text>()
+                        ?.sumOf { it.text.length }
+                        ?: 0
                     val freshReply = afterCompression
-                    val (request, hooks) = requestFactory.createAgent(
-                        turn = turn,
-                        messages = target.history,
-                        processingStatus = session.processingStatus,
-                        takePendingParts = session.inbox::takeNotices,
-                        pauseAfterTools = pause@{ message ->
-                            if (!canCompress || compressionUseless) return@pause false
-                            if (!CompactionProfiles.weaveEnabled(turn.assistant.memoryMode)) return@pause false
-                            // 同一条回复只试一次，压缩失败后接着它写时不再重试
-                            if (message.id == session.autoCompressedReplyId) return@pause false
-                            // 刚执行完的工具输出还没有进入最后一次请求的 usage，按实际请求消息重新估算并取较大值
-                            val history = if (target.history.lastOrNull()?.id == message.id) {
-                                target.history
-                            } else {
-                                target.history + message
-                            }
-                            val estimated = CompactionEstimator.estimateMessages(
-                                history.limitContext(turn.assistant.contextMessageLimit)
-                            ).toInt()
-                            val usedTokens = maxOf(message.contextTokens() ?: 0, estimated)
-                            if (!reachesAutoCompressThreshold(turn.model, usedTokens)) return@pause false
-                            if (freshReply && (message.stepCount ?: 0) <= 1) {
-                                compressionUseless = true
-                                return@pause false
-                            }
-                            true
-                        },
+                    val createAgentStartedAt = PerfTrace.nowNanos()
+                    val (request, hooks) = prepareChatRequestOnDefault {
+                        requestFactory.createAgent(
+                            turn = turn,
+                            messages = target.history,
+                            processingStatus = session.processingStatus,
+                            takePendingParts = session.inbox::takeNotices,
+                            pauseAfterTools = pause@{ message ->
+                                if (!canCompress || compressionUseless) return@pause false
+                                if (!CompactionProfiles.weaveEnabled(turn.assistant.memoryMode)) return@pause false
+                                // 同一条回复只试一次，压缩失败后接着它写时不再重试
+                                if (message.id == session.autoCompressedReplyId) return@pause false
+                                // 刚执行完的工具输出还没有进入最后一次请求的 usage，按实际请求消息重新估算并取较大值
+                                val history = if (target.history.lastOrNull()?.id == message.id) {
+                                    target.history
+                                } else {
+                                    target.history + message
+                                }
+                                val estimated = CompactionEstimator.estimateMessages(
+                                    history.limitContext(turn.assistant.contextMessageLimit)
+                                ).toInt()
+                                val usedTokens = maxOf(message.contextTokens() ?: 0, estimated)
+                                if (!reachesAutoCompressThreshold(turn.model, usedTokens)) return@pause false
+                                if (freshReply && (message.stepCount ?: 0) <= 1) {
+                                    compressionUseless = true
+                                    return@pause false
+                                }
+                                true
+                            },
+                        )
+                    }
+                    PerfTrace.record(
+                        name = "chat.createAgent",
+                        startedAtNanos = createAgentStartedAt,
+                        counters = mapOf(
+                            "message_count" to target.history.size.toLong(),
+                            "tool_count" to request.tools.size.toLong(),
+                        ),
                     )
                     finishReason = null
                     try {
@@ -1042,8 +1257,43 @@ class ChatService(
                                     // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                     session.processingStatus.value = null
                                     val displayMessage = event.message
+                                    val hasNewText = !firstTextRecorded && if (existingReplyTextChars == 0) {
+                                        displayMessage.parts.any { it is UIMessagePart.Text && it.text.isNotBlank() }
+                                    } else {
+                                        displayMessage.parts.filterIsInstance<UIMessagePart.Text>()
+                                            .sumOf { it.text.length } > existingReplyTextChars
+                                    }
+                                    val publishStartedAt = PerfTrace.nowNanos()
                                     session.update { it.upsertMessage(replyNodeId, displayMessage) }
                                     session.replyMessageId.value = displayMessage.id
+                                    if (!firstPreviewRecorded) {
+                                        firstPreviewRecorded = true
+                                        PerfTrace.record(
+                                            name = "chat.preview.publish",
+                                            startedAtNanos = publishStartedAt,
+                                            counters = mapOf("part_count" to displayMessage.parts.size.toLong()),
+                                        )
+                                        PerfTrace.record(
+                                            name = "chat.first_agent_preview",
+                                            startedAtNanos = firstEventStartedAt,
+                                            counters = mapOf("part_count" to displayMessage.parts.size.toLong()),
+                                        )
+                                    }
+                                    if (!firstPublishRecorded) {
+                                        firstPublishRecorded = true
+                                        PerfTrace.record(
+                                            name = "chat.first_state_publish",
+                                            startedAtNanos = firstEventStartedAt,
+                                        )
+                                    }
+                                    if (hasNewText) {
+                                        firstTextRecorded = true
+                                        PerfTrace.record(
+                                            name = "chat.first_nonempty_text_publish",
+                                            startedAtNanos = firstEventStartedAt,
+                                            counters = mapOf("text_present" to 1L),
+                                        )
+                                    }
                                     // 通知等边缘副作用由 ChatNotificationManager 消费；
                                     // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
                                     appEventBus.tryEmit(
@@ -1126,11 +1376,30 @@ class ChatService(
                     memoryConsolidationScheduler.onTurnFinished(session.state.value)
                 }
             }
+            PerfTrace.record(
+                name = "chat.runTurn",
+                startedAtNanos = runStartedAt,
+                labels = mapOf(
+                    "result" to "finished",
+                    "finish_reason" to (reason::class.simpleName ?: "unknown"),
+                ),
+            )
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
+            PerfTrace.record(
+                name = "chat.runTurn",
+                startedAtNanos = runStartedAt,
+                outcome = "cancelled",
+            )
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             throw e
         } catch (e: InvalidMcpServerNamesException) {
+            PerfTrace.record(
+                name = "chat.runTurn",
+                startedAtNanos = runStartedAt,
+                outcome = "failed",
+                labels = mapOf("error" to "invalid_mcp_server_names"),
+            )
             session.inbox.pause()
             addError(
                 error = IllegalStateException(
@@ -1140,6 +1409,12 @@ class ChatService(
             )
             return TurnResult.Failed
         } catch (e: Exception) {
+            PerfTrace.record(
+                name = "chat.runTurn",
+                startedAtNanos = runStartedAt,
+                outcome = "failed",
+                labels = mapOf("error" to (e::class.simpleName ?: "exception")),
+            )
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             session.inbox.pause()
@@ -1149,6 +1424,12 @@ class ChatService(
             Logging.log(TAG, e.stackTraceToString())
             return TurnResult.Failed
         } catch (e: OutOfMemoryError) {
+            PerfTrace.record(
+                name = "chat.runTurn",
+                startedAtNanos = runStartedAt,
+                outcome = "failed",
+                labels = mapOf("error" to "out_of_memory"),
+            )
             // 组装请求体时一次性分配上百 MB（多张大图的 base64）会 OOM。它不是 Exception，
             // 不接住就只会落到 AppScope 打日志，界面看不到任何错误 (#2365)。
             // 抛出后那块大分配已随栈展开释放，可以继续运行
@@ -1254,8 +1535,16 @@ class ChatService(
     }
 
     private suspend fun finishInterruptedPendingTools(session: ConversationSession) {
-        session.tryUpdate { it.cancelInterruptedTools() }
-        session.flush()
+        val flushStartedAt = PerfTrace.nowNanos()
+        try {
+            session.tryUpdate { it.cancelInterruptedTools() }
+            session.flush()
+        } finally {
+            PerfTrace.record(
+                name = "chat.interrupted_tools.flush",
+                startedAtNanos = flushStartedAt,
+            )
+        }
     }
 
     // ---- 生成标题 ----
@@ -1392,7 +1681,7 @@ class ChatService(
     }
 
     /**
-     * 回复结束后上下文占用达到设置的比例时开一个任务自动压缩，返回这个任务；不需要压缩时返回 null。
+     * 回复结束后上下文占用达到压缩阈值时开一个任务自动压缩，返回这个任务；不需要压缩时返回 null。
      * 上一轮失败或被停止时队列是暂停的，这时不压缩，等用户恢复队列、下一轮结束后再看。
      */
     private fun launchAutoCompressIfNeeded(session: ConversationSession): Job? {
@@ -1462,12 +1751,8 @@ class ChatService(
 
     private fun reachesAutoCompressThreshold(model: Model, contextTokens: Int?): Boolean {
         val settings = settingsStore.settingsFlow.value
-        if (!settings.enableAutoCompress || contextTokens == null || model.contextLength <= 0) return false
-        val budget = CompactionBudgetCalculator.compute(model.contextLength)
-        val threshold = minOf(
-            (model.contextLength * settings.autoCompressThreshold).toInt(),
-            model.contextLength - budget.headroom,
-        ).coerceAtLeast(1)
+        if (!settings.enableAutoCompress || contextTokens == null) return false
+        val threshold = CompactionThresholdResolver.resolveThresholdTokens(model, settings)
         return contextTokens >= threshold
     }
 
@@ -1868,12 +2153,19 @@ class ChatService(
      */
     suspend fun updateDraftConversationFolder(conversationId: Uuid, folderId: Uuid?) {
         val folder = folderId?.let { folderRepository.getFolderById(it) }
-        withLoadedSession(conversationId) { session ->
-            session.updateDraft { latest ->
-                // 文件夹属于助手：已被删除或不属于会话的助手时不归入
-                val target = folder?.takeIf { it.assistantId == latest.assistantId }?.id
-                if (latest.folderId == target) latest else latest.copy(folderId = target)
+        try {
+            withLoadedSession(
+                conversationId = conversationId,
+                origin = NewConversationOrigin.UserNewChat,
+            ) { session ->
+                session.updateDraft { latest ->
+                    // 文件夹属于助手：已被删除或不属于会话的助手时不归入
+                    val target = folder?.takeIf { it.assistantId == latest.assistantId }?.id
+                    if (latest.folderId == target) latest else latest.copy(folderId = target)
+                }
             }
+        } catch (_: GroupOpeningRequiredException) {
+            // The chat page's initializeConversation reports the missing opening selection.
         }
     }
 
@@ -1917,7 +2209,11 @@ class ChatService(
         val session = sessionManager.getOrCreate(conversationId)
         discardQueuedMessages(session)
         session.replace(
-            newConversation(conversationId, allowDeletedPendingOwner = true),
+            newConversation(
+                conversationId = conversationId,
+                origin = NewConversationOrigin.InternalFallback,
+                allowDeletedPendingOwner = true,
+            ),
             existsInDatabase = false,
         ) { previous ->
             persistedFiles = previous?.files?.toSet()
@@ -1953,12 +2249,13 @@ class ChatService(
             .filter { it.isInitialized && it.state.value.assistantId == assistantId }
             .map { it.id }
         val pending = context.chatDraftStore().pendingNewConversationIds(assistantId)
-        (persisted + loaded + pending).distinct().forEach { deleteConversation(it) }
+        assistantConversationIdsForDeletion(persisted, loaded, pending).forEach { deleteConversation(it) }
     }
 
     private fun discardQueuedMessages(session: ConversationSession) {
         session.inbox.pause()
         session.inbox.state.value.messages.forEach { queued ->
+            takeQueuedSendStart(queued.id)
             (session.inbox.remove(queued.id) as? QueuedMessage)?.let(::cleanupQueuedAttachments)
         }
         session.inbox.takeNotices()

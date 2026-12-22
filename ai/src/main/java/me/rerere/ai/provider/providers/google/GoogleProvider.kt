@@ -63,8 +63,10 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.ProviderPerfTrace
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
+import me.rerere.ai.util.providerHttpFailure
 import me.rerere.ai.util.removeElements
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.http.await
@@ -193,7 +195,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             return@withContext interactionsAPI.generateText(providerSetting, messages, params)
         }
 
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildCompletionRequestBody(messages, params)
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "google-generate-content", params.model.modelId)
+        }
 
         val url = buildUrl(
             providerSetting = providerSetting,
@@ -210,9 +217,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .url(url)
                 .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
                 .configureSessionHeaders(url.toString(), params.sessionId)
-                .post(
-                    json.encodeToString(requestBody).toRequestBody("application/json".toMediaType())
-                )
+                .post(requestJson.toRequestBody("application/json".toMediaType()))
                 .configureReferHeaders(providerSetting.baseUrl)
                 .build()
         )
@@ -251,7 +256,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildCompletionRequestBody(messages, params)
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "google-generate-content", params.model.modelId)
+        }
 
         val url = buildUrl(
             providerSetting = providerSetting,
@@ -268,14 +278,12 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 .url(url)
                 .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
                 .configureSessionHeaders(url.toString(), params.sessionId)
-                .post(
-                    json.encodeToString(requestBody).toRequestBody("application/json".toMediaType())
-                )
+                .post(requestJson.toRequestBody("application/json".toMediaType()))
                 .configureReferHeaders(providerSetting.baseUrl)
                 .build()
         )
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText", requestJson)
 
         val responseId = Uuid.random().toString()
         val decoder = GoogleStreamDecoder(responseId, params.model.modelId)
@@ -313,6 +321,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 response: Response?
             ) {
                 var exception = t
+                var responseBody: String? = null
 
                 t?.printStackTrace()
                 println("[onFailure] 发生错误: ${t?.message}")
@@ -320,6 +329,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 try {
                     if (t == null && response != null) {
                         val bodyStr = response.body.stringSafe()
+                        responseBody = bodyStr
                         if (!bodyStr.isNullOrEmpty()) {
                             val bodyElement = json.parseToJsonElement(bodyStr)
                             println(bodyElement)
@@ -337,6 +347,9 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     e.printStackTrace()
                     exception = e
                 } finally {
+                    if (response != null) {
+                        exception = providerHttpFailure(response.code, responseBody, t)
+                    }
                     close(exception ?: Exception("Stream failed"))
                 }
             }
@@ -428,7 +441,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         // Contents (user messages)
         put(
             "contents",
-            buildContents(messages)
+            buildContents(messages, params.model.inputModalities)
         )
 
         // Client function tools and model built-in tools share the same array.
@@ -709,28 +722,35 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         }
     }
 
-    private fun buildContents(messages: List<UIMessage>): JsonArray {
+    fun buildContents(messages: List<UIMessage>): JsonArray =
+        buildContents(messages, listOf(Modality.TEXT, Modality.IMAGE))
+
+    fun buildContents(
+        messages: List<UIMessage>,
+        inputModalities: List<Modality>,
+    ): JsonArray {
         return buildJsonArray {
             messages
                 .filter { it.role != MessageRole.SYSTEM && it.isValidToUpload() }
                 .forEach { message ->
                     if (message.role == MessageRole.ASSISTANT) {
-                        addModelMessage(message)
+                        addModelMessage(message, inputModalities)
                     } else {
-                        addUserMessage(message)
+                        addUserMessage(message, inputModalities)
                     }
                 }
         }
     }
 
-    private fun JsonArrayBuilder.addModelMessage(message: UIMessage) {
+    private fun JsonArrayBuilder.addModelMessage(message: UIMessage, inputModalities: List<Modality>) {
         val groups = groupPartsByToolBoundary(message.parts)
         val partsBuffer = mutableListOf<JsonObject>()
 
         for (group in groups) {
             when (group) {
                 is PartGroup.Content -> {
-                    group.parts.flatMap { it.toGoogleParts() }.forEach { partsBuffer.add(it) }
+                    group.parts.flatMap { it.toGoogleParts(allowAudio = false, inputModalities = inputModalities) }
+                        .forEach { partsBuffer.add(it) }
                 }
 
                 is PartGroup.Tools -> {
@@ -764,21 +784,32 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         }
     }
 
-    private fun JsonArrayBuilder.addUserMessage(message: UIMessage) {
+    private fun JsonArrayBuilder.addUserMessage(message: UIMessage, inputModalities: List<Modality>) {
         add(buildJsonObject {
             put("role", commonRoleToGoogleRole(message.role))
             putJsonArray("parts") {
-                message.parts.flatMap { it.toGoogleParts() }.forEach { add(it) }
+                message.parts.flatMap {
+                    it.toGoogleParts(
+                        allowAudio = message.role == MessageRole.USER,
+                        inputModalities = inputModalities,
+                    )
+                }.forEach { add(it) }
             }
         })
     }
 
-    private fun UIMessagePart.toGoogleParts(): List<JsonObject> = when (this) {
+    private fun UIMessagePart.toGoogleParts(
+        allowAudio: Boolean,
+        inputModalities: List<Modality>,
+    ): List<JsonObject> = when (this) {
         is UIMessagePart.ServerTool -> toGoogleServerToolParts()
-        else -> listOfNotNull(toGooglePart())
+        else -> listOfNotNull(toGooglePart(allowAudio, inputModalities))
     }
 
-    private fun UIMessagePart.toGooglePart(): JsonObject? = when (this) {
+    private fun UIMessagePart.toGooglePart(
+        allowAudio: Boolean = false,
+        inputModalities: List<Modality> = emptyList(),
+    ): JsonObject? = when (this) {
         is UIMessagePart.Text -> {
             val thoughtSignature = metadataAs<GoogleThoughtMetadata>()?.thoughtSignature
             buildJsonObject {
@@ -822,13 +853,20 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         }
 
         is UIMessagePart.Audio -> {
-            encodeBase64(false).getOrNull()?.let { base64Data ->
-                buildJsonObject {
-                    put("inlineData", buildJsonObject {
-                        put("mimeType", "audio/mp3")
-                        put("data", base64Data)
-                    })
-                }
+            if (!allowAudio || Modality.AUDIO !in inputModalities) {
+                buildJsonObject { put("text", "[Audio omitted: the selected model does not declare audio input support]") }
+            } else {
+                encodeBase64(false).fold(
+                    onSuccess = { audio -> buildJsonObject {
+                        put("inlineData", buildJsonObject {
+                            put("mimeType", audio.mimeType)
+                            put("data", audio.base64)
+                        })
+                    } },
+                    onFailure = { error -> buildJsonObject {
+                        put("text", "[Audio unavailable: ${error.message ?: "encoding failed"}]")
+                    } },
+                )
             }
         }
 
@@ -852,14 +890,19 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 put("id", toolCallId)
 
                 // 1. 拆分出纯文本部分
-                val textParts = output.filterIsInstance<UIMessagePart.Text>()
-                
-                // 2. 提取所有的多模态(图片/视频/音频)，并直接转为 Google 要求的格式
-                // 过滤出最终包含 inlineData 的数据块
+                val textParts = output.mapNotNull { part ->
+                    when (part) {
+                        is UIMessagePart.Text -> part.text
+                        is UIMessagePart.Audio -> "[Audio omitted from tool history]"
+                        else -> null
+                    }
+                }
+
+                // 2. 提取图片/视频并转换为 Google 要求的格式。
                 val mediaGoogleParts = output
-                    .filter { it !is UIMessagePart.Text }
+                    .filter { it is UIMessagePart.Image || it is UIMessagePart.Video }
                     .mapNotNull { it.toGooglePart() }
-                    .filter { it.containsKey("inlineData") } 
+                    .filter { it.containsKey("inlineData") }
 
                 // 3. 构建给模型看的结构化 response 节点
                 put("response", buildJsonObject {
@@ -867,7 +910,7 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                     if (textParts.isNotEmpty()) {
                         put(
                             "result", 
-                            textParts.joinToString("\n") { it.text }
+                            textParts.joinToString("\n")
                         )
                     } else if (mediaGoogleParts.isEmpty()) {
                         // 如果工具啥都没返回，给个兜底成功状态

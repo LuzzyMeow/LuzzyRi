@@ -57,7 +57,7 @@ fun computeAIIconByName(name: String): String? {
         PATTERN_LONGCAT.containsMatchIn(lowerName) -> "longcat-color.svg"
         PATTERN_ELEVENLABS.containsMatchIn(lowerName) -> "elevenlabs.svg"
         PATTERN_FISH_AUDIO.containsMatchIn(lowerName) -> "fish-audio.svg"
-        PATTERN_RIKKAHUB.containsMatchIn(lowerName) -> "rikkahub.svg"
+        PATTERN_RIKKAHUB.containsMatchIn(lowerName) -> "rikkahub.png"
         PATTERN_SEARCH_LINKUP.containsMatchIn(lowerName) -> "linkup.png"
         PATTERN_SEARCH_ANYSEARCH.containsMatchIn(lowerName) -> "anysearch.svg"
         PATTERN_SEARCH_BING.containsMatchIn(lowerName) -> "bing.png"

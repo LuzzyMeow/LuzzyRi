@@ -2,10 +2,12 @@ package me.rerere.rikkahub.data.ai.transformers
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CancellationException
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.utils.PerfTrace
 
 class TransformerContext(
     val context: Context,
@@ -80,7 +82,29 @@ suspend fun List<UIMessage>.transforms(
         rpAnalysisPhase = rpAnalysisPhase,
     )
     return transformers.fold(this) { acc, transformer ->
-        transformer.transform(ctx, acc)
+        val startedAt = PerfTrace.nowNanos()
+        var outputCount = acc.size
+        var outcome = "success"
+        try {
+            transformer.transform(ctx, acc).also { outputCount = it.size }
+        } catch (error: CancellationException) {
+            outcome = "cancelled"
+            throw error
+        } catch (error: Exception) {
+            outcome = "error"
+            throw error
+        } finally {
+            PerfTrace.record(
+                name = "chat.transformer.input",
+                startedAtNanos = startedAt,
+                counters = mapOf(
+                    "input_message_count" to acc.size.toLong(),
+                    "output_message_count" to outputCount.toLong(),
+                ),
+                labels = mapOf("transformer" to (transformer::class.simpleName ?: "unknown")),
+                outcome = outcome,
+            )
+        }
     }
 }
 

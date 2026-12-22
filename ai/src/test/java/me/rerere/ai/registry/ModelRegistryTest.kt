@@ -1,9 +1,12 @@
 package me.rerere.ai.registry
 
+import kotlinx.serialization.json.Json
 import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -215,5 +218,62 @@ class ModelRegistryTest {
             tokens("custom", "default")
         }
         assertEquals(null, defaultModel.contextLength)
+    }
+
+    @Test
+    fun testGpt63AstraInputModalitiesAreExact() {
+        try {
+            ModelRegistry.installCatalog(null)
+            assertEquals(
+                listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+                ModelRegistry.MODEL_INPUT_MODALITIES.getData("gpt-6.3-astra")
+            )
+            assertEquals(
+                listOf(Modality.TEXT, Modality.IMAGE),
+                ModelRegistry.MODEL_INPUT_MODALITIES.getData("gpt-6-astra")
+            )
+            assertEquals(
+                listOf(Modality.TEXT, Modality.IMAGE),
+                ModelRegistry.MODEL_INPUT_MODALITIES.getData("gpt-6")
+            )
+            assertTrue(ModelRegistry.GPT_6_3_ASTRA.match("gpt-6.3-astra"))
+            assertFalse(ModelRegistry.GPT_6_3_ASTRA.match("gpt-6-astra"))
+            assertFalse(ModelRegistry.GPT_6_3_ASTRA.match("gpt-6.3-astra-preview"))
+            assertEquals(
+                listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+                ModelRegistry.MODEL_ABILITIES.getData("gpt-6.3-astra")
+            )
+            assertEquals(
+                listOf(Modality.TEXT),
+                ModelRegistry.MODEL_OUTPUT_MODALITIES.getData("gpt-6.3-astra")
+            )
+        } finally {
+            ModelRegistry.installCatalog(null)
+        }
+    }
+
+    @Test
+    fun testLegacyModalitiesAndCompactionThresholdSerialization() {
+        val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+        val legacy = json.decodeFromString(
+            Model.serializer(),
+            """{"modelId":"legacy","inputModalities":["TEXT","IMAGE"],"outputModalities":["TEXT"]}""",
+        )
+        assertEquals(listOf(Modality.TEXT, Modality.IMAGE), legacy.inputModalities)
+        assertEquals(listOf(Modality.TEXT), legacy.outputModalities)
+        assertNull(legacy.compactionThresholdTokens)
+
+        val model = Model(
+            modelId = "audio-model",
+            inputModalities = listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+            outputModalities = listOf(Modality.TEXT),
+            compactionThresholdTokens = 4096,
+        )
+        val encoded = json.encodeToString(Model.serializer(), model)
+        val decoded = json.decodeFromString(Model.serializer(), encoded)
+        assertEquals(model, decoded)
     }
 }

@@ -105,6 +105,15 @@ class PreviewRepository(
                     source.mime == "application/vnd.oasis.opendocument.spreadsheet" -> WorkspaceFileType.SPREADSHEET
                 source.mime.contains("presentationml") || source.mime == "application/vnd.ms-powerpoint" ||
                     source.mime == "application/vnd.oasis.opendocument.presentation" -> WorkspaceFileType.PRESENTATION
+                source.mime == "application/zip" || source.mime == "application/x-zip-compressed" ||
+                    source.mime == "application/x-zip" || source.mime == "application/java-archive" ||
+                    source.mime == "application/vnd.android.package-archive" || source.mime == "application/x-tar" ||
+                    source.mime == "application/gzip" || source.mime == "application/x-gzip" ||
+                    source.mime == "application/x-bzip2" || source.mime == "application/x-xz" ||
+                    source.mime == "application/x-7z-compressed" || source.mime == "application/vnd.rar" ||
+                    source.mime == "application/x-rar-compressed" || source.mime == "application/x-rar" ||
+                    source.mime == "application/zstd" || source.mime == "application/x-lz4" ||
+                    source.mime == "application/vnd.ms-cab-compressed" -> WorkspaceFileType.ARCHIVE
                 source.mime.startsWith("text/") -> WorkspaceFileType.TEXT
                 else -> WorkspaceFileType.OTHER
             }
@@ -187,11 +196,32 @@ internal fun String.withMimeExtension(mime: String, type: WorkspaceFileType): St
         mime.contains("presentationml") -> "pptx"
         mime == "application/vnd.ms-powerpoint" -> "ppt"
         mime.startsWith("image/svg") -> "svg"
+        type == WorkspaceFileType.ARCHIVE || mime in ARCHIVE_MIME_EXTENSIONS -> ARCHIVE_MIME_EXTENSIONS[mime] ?: "zip"
         type == WorkspaceFileType.AUDIO || type == WorkspaceFileType.VIDEO -> mime.substringAfter('/').substringBefore(';')
         else -> "txt"
     }
     return "$this.$extension"
 }
+
+private val ARCHIVE_MIME_EXTENSIONS = mapOf(
+    "application/zip" to "zip",
+    "application/x-zip-compressed" to "zip",
+    "application/x-zip" to "zip",
+    "application/java-archive" to "jar",
+    "application/vnd.android.package-archive" to "apk",
+    "application/x-tar" to "tar",
+    "application/gzip" to "gz",
+    "application/x-gzip" to "gz",
+    "application/x-bzip2" to "bz2",
+    "application/x-xz" to "xz",
+    "application/x-7z-compressed" to "7z",
+    "application/vnd.rar" to "rar",
+    "application/x-rar-compressed" to "rar",
+    "application/x-rar" to "rar",
+    "application/zstd" to "zst",
+    "application/x-lz4" to "lz4",
+    "application/vnd.ms-cab-compressed" to "cab",
+)
 
 internal const val MAX_PREVIEW_CACHE_BYTES = 300L * 1024 * 1024
 
@@ -215,6 +245,7 @@ internal object PreviewLimits {
         WorkspaceFileType.WORD, WorkspaceFileType.SPREADSHEET, WorkspaceFileType.PRESENTATION -> 50L * 1024 * 1024
         WorkspaceFileType.TEXT -> 4L * 1024 * 1024
         WorkspaceFileType.AUDIO, WorkspaceFileType.VIDEO -> 500L * 1024 * 1024
+        WorkspaceFileType.ARCHIVE -> 256L * 1024 * 1024
         WorkspaceFileType.IMAGE, WorkspaceFileType.OTHER -> 100L * 1024 * 1024
     }
 }

@@ -1,11 +1,16 @@
 package me.rerere.rikkahub.data.groups
 
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
+import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.GroupSpeakingMode
+import me.rerere.rikkahub.ui.pages.group.groupOpeningPreview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +18,139 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class GroupChatModelsTest {
+    @Test
+    fun explicit_valid_group_route_wins_and_preserves_member_order() {
+        val memberModel = Model(modelId = "member-model", displayName = "Member model")
+        val groupModel = Model(modelId = "group-model", displayName = "Group model")
+        val provider = ProviderSetting.OpenAI(name = "Provider", models = listOf(memberModel, groupModel))
+        val first = Assistant(name = "First", chatModelId = memberModel.id)
+        val second = Assistant(name = "Second", chatModelId = memberModel.id)
+        val group = Assistant(isGroup = true)
+            .withGroupMembers(listOf(first.id, second.id))
+            .withGroupMemberRoute(GroupMemberRoute(second.id, provider.id, groupModel.id))
+        val settings = Settings(assistants = listOf(group, first, second), providers = listOf(provider))
+
+        assertEquals(listOf(first.id, second.id), group.groupMemberRoutes().map { it.memberId })
+        assertEquals(groupModel.id, settings.groupMemberModel(group.groupMemberRoutes().last())?.id)
+        assertEquals(
+            groupModel.id,
+            settings.effectiveGroupMemberAssistant(group, second).chatModelId,
+        )
+    }
+
+    @Test
+    fun invalid_group_route_falls_back_to_the_member_model() {
+        val memberModel = Model(modelId = "member-model")
+        val provider = ProviderSetting.OpenAI(name = "Provider", models = listOf(memberModel))
+        val member = Assistant(chatModelId = memberModel.id)
+        val group = Assistant(isGroup = true)
+            .withGroupMembers(listOf(member.id))
+            .withGroupMemberRoute(GroupMemberRoute(member.id, Uuid.random(), Uuid.random()))
+        val settings = Settings(assistants = listOf(group, member), providers = listOf(provider))
+
+        assertEquals(memberModel.id, settings.groupMemberModel(group.groupMemberRoutes().single())?.id)
+        assertEquals(memberModel.id, settings.effectiveGroupMemberAssistant(group, member).chatModelId)
+    }
+
+    @Test
+    fun group_route_with_wrong_provider_falls_back_to_the_member_model() {
+        val memberModel = Model(modelId = "member-model")
+        val groupModel = Model(modelId = "group-model")
+        val provider = ProviderSetting.OpenAI(name = "Provider", models = listOf(memberModel, groupModel))
+        val member = Assistant(chatModelId = memberModel.id)
+        val group = Assistant(isGroup = true)
+            .withGroupMembers(listOf(member.id))
+            .withGroupMemberRoute(GroupMemberRoute(member.id, Uuid.random(), groupModel.id))
+        val settings = Settings(assistants = listOf(group, member), providers = listOf(provider))
+
+        assertEquals(memberModel.id, settings.groupMemberModel(group.groupMemberRoutes().single())?.id)
+    }
+
+    @Test
+    fun missing_member_model_falls_back_to_configured_global_chat_model() {
+        val globalModel = Model(modelId = "global-model")
+        val firstAvailableModel = Model(modelId = "first-available")
+        val provider = ProviderSetting.OpenAI(
+            name = "Provider",
+            models = listOf(firstAvailableModel, globalModel),
+        )
+        val member = Assistant(chatModelId = Uuid.random())
+        val group = Assistant(isGroup = true).withGroupMembers(listOf(member.id))
+        val settings = Settings(
+            assistants = listOf(group, member),
+            providers = listOf(provider),
+            chatModelId = globalModel.id,
+        )
+
+        assertEquals(globalModel.id, settings.groupMemberModel(group.groupMemberRoutes().single())?.id)
+    }
+
+    @Test
+    fun invalid_global_chat_model_falls_back_to_first_available_chat_model() {
+        val firstAvailableModel = Model(modelId = "first-available")
+        val provider = ProviderSetting.OpenAI(name = "Provider", models = listOf(firstAvailableModel))
+        val member = Assistant(chatModelId = Uuid.random())
+        val group = Assistant(isGroup = true).withGroupMembers(listOf(member.id))
+        val settings = Settings(
+            assistants = listOf(group, member),
+            providers = listOf(provider),
+            chatModelId = Uuid.random(),
+        )
+
+        assertEquals(firstAvailableModel.id, settings.groupMemberModel(group.groupMemberRoutes().single())?.id)
+        assertTrue(settings.groupMembersHaveChatModels(group))
+    }
+
+    @Test
+    fun resetting_a_member_route_follows_the_member_model_again() {
+        val memberModel = Model(modelId = "member-model")
+        val groupModel = Model(modelId = "group-model")
+        val provider = ProviderSetting.OpenAI(name = "Provider", models = listOf(memberModel, groupModel))
+        val member = Assistant(chatModelId = memberModel.id)
+        val group = Assistant(isGroup = true)
+            .withGroupMembers(listOf(member.id))
+            .withGroupMemberRoute(GroupMemberRoute(member.id, provider.id, groupModel.id))
+        val reset = group.withGroupMemberRoute(GroupMemberRoute(member.id))
+        val settings = Settings(assistants = listOf(reset, member), providers = listOf(provider))
+
+        assertEquals(null, reset.groupMemberRoutes().single().modelId)
+        assertEquals(memberModel.id, settings.groupMemberModel(reset.groupMemberRoutes().single())?.id)
+    }
+
+    @Test
+    fun group_members_without_resolved_chat_models_are_reported_as_unavailable() {
+        val first = Assistant(name = "First")
+        val second = Assistant(name = "Second")
+        val group = Assistant(isGroup = true).withGroupMembers(listOf(first.id, second.id))
+        val settings = Settings(assistants = listOf(group, first, second))
+
+        assertFalse(settings.groupMembersHaveChatModels(group))
+    }
+
+    @Test
+    fun opening_preview_identifies_html_and_media_without_losing_text() {
+        val member = Assistant(
+            name = "Opening member",
+            avatar = Avatar.Image("file:///avatar.png"),
+            presetMessages = listOf(
+                UIMessage(
+                    role = MessageRole.ASSISTANT,
+                    parts = listOf(
+                        UIMessagePart.Text("<p>Hello <b>there</b></p>"),
+                        UIMessagePart.Image("file:///opening.png"),
+                    ),
+                ),
+            ),
+        )
+        val group = Assistant(isGroup = true).withGroupMembers(listOf(member.id))
+
+        val preview = groupOpeningPreview(groupOpeningCandidates(group, listOf(member)).single())
+
+        assertEquals("Hello there", preview.text)
+        assertTrue(preview.hasHtml)
+        assertTrue(preview.hasImage)
+    }
+
     @Test
     fun `group members round trip through assistant storage`() {
         val first = Uuid.random()

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="model_pricing_title">Model pricing</string>
+  <string name="model_pricing_desc">Estimated locally from input-token tiers and TTL; leave blank to skip pricing, 0 means free.</string>
+  <string name="model_pricing_enabled">Enable pricing</string>
+  <string name="model_pricing_multiplier">Multiplier</string>
+  <string name="model_pricing_fallback_ttl">Fallback TTL</string>
+  <string name="model_pricing_minutes_suffix">min</string>
+  <string name="model_pricing_unit">Unit: ¥ / 1M tokens</string>
+  <string name="model_pricing_tier">Tier</string>
+  <string name="model_pricing_input">Input</string>
+  <string name="model_pricing_output">Output</string>
+  <string name="model_pricing_cache_read">Cache read</string>
+  <string name="model_pricing_cache_write">Cache write</string>
+  <string name="model_pricing_input_limit">Input limit</string>
+  <string name="model_pricing_unlimited">Unlimited</string>
+  <string name="model_pricing_add_tier">Add tier</string>
+  <string name="model_pricing_delete_tier">Delete tier</string>
+  <string name="model_pricing_add_ttl">Add TTL column</string>
+  <string name="model_pricing_delete_ttl">Delete TTL column</string>
+  <string name="model_pricing_clear">Clear pricing</string>
+  <string name="model_pricing_tier_standard">Standard</string>
+  <string name="model_pricing_tier_long_context">Long context</string>
+  <string name="model_pricing_tier_number">Tier %1$d</string>
+  <string name="model_pricing_error_number">Enter a valid number (NaN/Infinity not allowed)</string>
+  <string name="model_pricing_error_negative">Must not be negative</string>
+  <string name="model_pricing_error_decimals">At most 6 decimal places</string>
+  <string name="model_pricing_error_price_max">Must not exceed 1,000,000</string>
+  <string name="model_pricing_error_multiplier_positive">Multiplier must be greater than 0</string>
+  <string name="model_pricing_error_multiplier_max">Multiplier must not exceed 1000</string>
+  <string name="model_pricing_error_ttl_blank">TTL is required</string>
+  <string name="model_pricing_error_ttl_integer">TTL must be whole minutes</string>
+  <string name="model_pricing_error_ttl_positive">TTL must be greater than 0</string>
+  <string name="model_pricing_error_ttl_max">TTL must not exceed 525600 minutes</string>
+  <string name="model_pricing_error_ttl_duplicate">TTL must be unique</string>
+  <string name="model_pricing_error_limit_required">Only the last tier can be unlimited</string>
+  <string name="model_pricing_error_limit_integer">Enter whole tokens</string>
+  <string name="model_pricing_error_limit_positive">Limit must be greater than 0</string>
+  <string name="model_pricing_error_limit_range">Out of range</string>
+  <string name="model_pricing_error_limit_increase">Must exceed the previous tier</string>
+  <string name="provider_key_unpriced">Unpriced (configure model pricing)</string>
+  <string name="provider_key_unpriced_extra">%1$d more unpriced</string>
+  <string name="provider_key_legacy_usd">Legacy estimate %1$s, not included in CNY</string>
+</resources>

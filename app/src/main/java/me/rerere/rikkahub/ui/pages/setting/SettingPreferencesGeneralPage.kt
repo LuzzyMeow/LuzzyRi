@@ -1,17 +1,24 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,11 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
+import me.rerere.rikkahub.data.ai.compaction.CompactionThresholdInput
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
 import me.rerere.rikkahub.data.datastore.ChatSendMode
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -137,27 +145,29 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         onCheckedChange = {
                             vm.updateSettings { latest -> latest.copy(enableAutoCompress = it) }
                         },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_auto_compress_desc)) },
+                        supportingContent = { Text(stringResource(R.string.luzzyri_v250_compaction_auto_compress_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_auto_compress_title)) },
                     )
                     if (settings.enableAutoCompress) {
+                        val thresholdTokens = settings.compactionThresholdTokens?.takeIf { it > 0 }
                         formItem(
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_auto_compress_threshold_title)) },
-                            supportingContent = { Text(stringResource(R.string.setting_display_page_auto_compress_threshold_desc)) },
+                            headlineContent = { Text(stringResource(R.string.luzzyri_v250_compaction_threshold_title)) },
+                            supportingContent = { Text(stringResource(R.string.luzzyri_v250_compaction_threshold_desc)) },
                             trailingContent = {
-                                CardGroupValue("${(settings.autoCompressThreshold * 100).roundToInt()}%")
+                                CardGroupValue(
+                                    thresholdTokens
+                                        ?.let { CompactionThresholdInput.formatTokens(it) }
+                                        ?: stringResource(R.string.luzzyri_v250_compaction_threshold_follow_default)
+                                )
                             },
                         ) {
-                            Slider(
-                                value = settings.autoCompressThreshold,
-                                onValueChange = {
-                                    // 按 5% 取整，避免浮点误差存成 0.79999995 之类的值
-                                    val value = (it * 20).roundToInt() / 20f
-                                    vm.updateSettings { latest -> latest.copy(autoCompressThreshold = value) }
+                            CompactionThresholdEditor(
+                                thresholdTokens = thresholdTokens,
+                                onThresholdChange = { tokens ->
+                                    vm.updateSettings { latest ->
+                                        latest.copy(compactionThresholdTokens = tokens)
+                                    }
                                 },
-                                valueRange = AUTO_COMPRESS_THRESHOLD_RANGE,
-                                steps = 8,
-                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -341,5 +351,115 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                 showUserSettings = false
             },
         )
+    }
+}
+
+// 常见压缩阈值预设，其余走自定义输入
+private val CompactionThresholdPresets = listOf(
+    128_000,
+    200_000,
+    272_000,
+    400_000,
+    1_000_000,
+)
+
+@Composable
+private fun CompactionThresholdEditor(
+    thresholdTokens: Int?,
+    onThresholdChange: (Int?) -> Unit,
+) {
+    val storedTokens = thresholdTokens?.takeIf { it > 0 }
+    val storedIsPreset = storedTokens != null && storedTokens in CompactionThresholdPresets
+    // 自定义模式在输入过程中保持不变，只有点选预设/跟随默认时才退出
+    var customMode by remember { mutableStateOf<Boolean?>(null) }
+    val customSelected = customMode ?: (storedTokens != null && !storedIsPreset)
+    var customText by remember {
+        mutableStateOf(if (storedTokens != null && !storedIsPreset) storedTokens.toString() else "")
+    }
+    // 页面首次组合时设置可能尚未加载完成；加载出非预设阈值时补显自定义输入
+    LaunchedEffect(storedTokens) {
+        if (customSelected && customText.isBlank() && storedTokens != null && !storedIsPreset) {
+            customText = storedTokens.toString()
+        }
+    }
+    val followDefaultSelected = !customSelected && storedTokens == null
+    val selectedPreset = if (customSelected) null else storedTokens?.takeIf { it in CompactionThresholdPresets }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = followDefaultSelected,
+                onClick = {
+                    customMode = false
+                    customText = ""
+                    if (storedTokens != null) onThresholdChange(null)
+                },
+                label = { Text(stringResource(R.string.luzzyri_v250_compaction_threshold_follow_default)) },
+            )
+            CompactionThresholdPresets.forEach { preset ->
+                FilterChip(
+                    selected = selectedPreset == preset,
+                    onClick = {
+                        customMode = false
+                        customText = ""
+                        if (storedTokens != preset) onThresholdChange(preset)
+                    },
+                    label = { Text(CompactionThresholdInput.formatTokens(preset)) },
+                )
+            }
+            FilterChip(
+                selected = customSelected,
+                onClick = {
+                    if (!customSelected) {
+                        customMode = true
+                        customText = storedTokens
+                            ?.let { CompactionThresholdInput.formatTokens(it) }
+                            .orEmpty()
+                    }
+                },
+                label = { Text(stringResource(R.string.luzzyri_v250_compaction_threshold_custom)) },
+            )
+        }
+        AnimatedVisibility(visible = customSelected) {
+            val parsedTokens = CompactionThresholdInput.parseInput(customText)
+            val blank = customText.isBlank()
+            val invalid = !blank && parsedTokens == null
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { raw ->
+                        customText = CompactionThresholdInput.sanitizeInput(raw)
+                        if (customText.isBlank()) {
+                            onThresholdChange(null)
+                        } else {
+                            CompactionThresholdInput.parseInput(customText)?.let(onThresholdChange)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    suffix = { Text("tokens") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    singleLine = true,
+                    isError = invalid,
+                )
+                Text(
+                    text = stringResource(
+                        when {
+                            blank -> R.string.luzzyri_v250_compaction_threshold_custom_empty
+                            invalid -> R.string.luzzyri_v250_compaction_threshold_custom_invalid
+                            else -> R.string.luzzyri_v250_compaction_threshold_custom_hint
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (invalid) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
     }
 }

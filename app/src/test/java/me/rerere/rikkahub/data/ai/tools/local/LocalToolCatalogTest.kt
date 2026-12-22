@@ -9,6 +9,11 @@ import me.rerere.rikkahub.data.craft.CraftApp
 import me.rerere.rikkahub.data.craft.CraftScriptMode
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
+import me.rerere.rikkahub.data.model.DefaultAssistant
+import me.rerere.rikkahub.ui.pages.assistant.detail.codeLocalToolOptions
+import me.rerere.rikkahub.ui.pages.assistant.detail.isLocalToolAvailableForRole
+import me.rerere.rikkahub.ui.pages.assistant.detail.isLocalToolLockedForRole
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -67,6 +72,20 @@ class LocalToolCatalogTest {
             LocalToolDisplayInfo("rp_grep", "显示", null, "分组", LocalToolOption.RpGrep)
                 .toJson(enabled = true).toString(),
         )
+    }
+
+    @Test
+    fun agentTeamBelongsToSystemGroup() {
+        val spec = LocalToolCatalog.spec(LocalToolOption.AgentTeam)
+        assertNotNull(spec)
+        assertEquals(LocalToolCategory.SYSTEM, spec!!.category)
+        assertEquals(R.string.assistant_page_local_tools_agent_team_title, spec.titleRes)
+        assertEquals(R.string.assistant_page_local_tools_agent_team_desc, spec.descriptionRes)
+        assertTrue(LocalToolCatalog.specs.none { it.option == LocalToolOption.AgentTeam && it.category == LocalToolCategory.CODE })
+
+        val info = LocalToolCatalog.displayInfo(LocalToolOption.AgentTeam, stringLookup = { "res:$it" })!!
+        assertEquals("agent_team", info.id)
+        assertEquals("res:${R.string.system_tool_group}", info.category)
     }
 
     @Test
@@ -137,5 +156,28 @@ class LocalToolCatalogTest {
         assertTrue(dedup["parent_enabled"]!!.jsonPrimitive.content.toBoolean())
         assertFalse(dedup["enabled"]!!.jsonPrimitive.content.toBoolean())
         assertFalse(dedup["effective_enabled"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun subAgentTeamToolIsSystemOnlyNormalMemoryAndUnlockedForLuxi() {
+        val spec = LocalToolCatalog.spec(LocalToolOption.AgentTeam)
+        assertNotNull(spec)
+        assertEquals(LocalToolCategory.SYSTEM, spec!!.category)
+        assertFalse(LocalToolOption.AgentTeam in codeLocalToolOptions())
+
+        val normal = Assistant(name = "normal", memoryMode = AssistantMemoryMode.NORMAL)
+        val rp = Assistant(name = "rp", memoryMode = AssistantMemoryMode.RP)
+        assertTrue(isLocalToolAvailableForRole(normal, LocalToolOption.AgentTeam))
+        assertFalse(isLocalToolAvailableForRole(rp, LocalToolOption.AgentTeam))
+        assertFalse(isLocalToolLockedForRole(normal, LocalToolOption.AgentTeam))
+
+        val luxi = Assistant(
+            id = DefaultAssistant.id,
+            name = "鹿溪",
+            memoryMode = AssistantMemoryMode.NORMAL,
+            isBuiltIn = true,
+        )
+        assertFalse(isLocalToolLockedForRole(luxi, LocalToolOption.AgentTeam))
+        assertTrue(isLocalToolLockedForRole(luxi, LocalToolOption.Worldbook))
     }
 }

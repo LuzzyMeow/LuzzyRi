@@ -1,6 +1,14 @@
 package me.rerere.rikkahub.data.knowledge
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
@@ -38,7 +46,52 @@ fun interface WorldbookKnowledgeRetriever {
         topK: Int,
         threshold: Float,
     ): List<KnowledgeRecallHit>
+
+    /** Requests in a batch may share a query vector. Results retain request order. */
+    suspend fun recallBatch(
+        requests: List<WorldbookKnowledgeRecallRequest>,
+        assistant: Assistant?,
+        query: String,
+    ): List<WorldbookKnowledgeRecallOutcome> {
+        val semaphore = Semaphore(WORLDBOOK_RECALL_PARALLELISM)
+        return coroutineScope {
+            requests.map { request ->
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    semaphore.withPermit {
+                        try {
+                            WorldbookKnowledgeRecallOutcome(
+                                hits = recall(
+                                    book = request.book,
+                                    assistant = assistant,
+                                    query = query,
+                                    topK = request.topK,
+                                    threshold = request.threshold,
+                                )
+                            )
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            WorldbookKnowledgeRecallOutcome(error = error)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
 }
+
+internal const val WORLDBOOK_RECALL_PARALLELISM = 2
+
+data class WorldbookKnowledgeRecallRequest(
+    val book: Lorebook,
+    val topK: Int,
+    val threshold: Float,
+)
+
+data class WorldbookKnowledgeRecallOutcome(
+    val hits: List<KnowledgeRecallHit> = emptyList(),
+    val error: Exception? = null,
+)
 
 /**
  * 世界书知识自动召回（每轮动态尾部注入用）。
@@ -62,43 +115,54 @@ class WorldbookKnowledgeRecallService(
         assistant: Assistant?,
         query: String,
         totalMaxChars: Int = DEFAULT_TOTAL_MAX_CHARS,
-    ): WorldbookKnowledgeRecallResult {
+    ): WorldbookKnowledgeRecallResult = withContext(Dispatchers.Default) {
         val cleanQuery = query.trim()
-        if (cleanQuery.isEmpty() || totalMaxChars <= 0) return WorldbookKnowledgeRecallResult()
+        if (cleanQuery.isEmpty() || totalMaxChars <= 0) return@withContext WorldbookKnowledgeRecallResult()
         val hits = mutableListOf<WorldbookKnowledgeHit>()
         val skipped = mutableListOf<WorldbookKnowledgeSkip>()
         var remainingTotal = totalMaxChars
 
-        books.filter { it.enabled && it.knowledgeRecallEnabled }.forEach { book ->
-            if (remainingTotal <= 0) return@forEach
+        val enabledBooks = books.filter { it.enabled && it.knowledgeRecallEnabled }
+        val requests = enabledBooks.mapNotNull { book ->
             val maxChars = book.knowledgeMaxChars.coerceAtLeast(0)
             if (maxChars <= 0) {
                 skipped += WorldbookKnowledgeSkip(book.id.toString(), book.name, "knowledgeMaxChars <= 0")
-                return@forEach
+                null
+            } else {
+                WorldbookKnowledgeRecallRequest(
+                    book = book,
+                    topK = book.knowledgeTopK.coerceIn(1, 20),
+                    threshold = book.knowledgeThreshold.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f,
+                )
             }
-            val topK = book.knowledgeTopK.coerceIn(1, 20)
-            val threshold = book.knowledgeThreshold.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
-            var recallFailed = false
-            val found = try {
-                retriever.recall(book, assistant, cleanQuery, topK, threshold)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                recallFailed = true
-                val reason = e.message ?: "recall failed"
-                Logging.log(TAG, "世界书 ${book.name}（${book.id}）召回失败：$reason")
+        }
+        val outcomes = if (requests.isEmpty()) {
+            emptyList()
+        } else {
+            retriever.recallBatch(requests, assistant, cleanQuery)
+        }
+        requests.forEachIndexed { index, request ->
+            if (remainingTotal <= 0) return@forEachIndexed
+            val book = request.book
+            val maxChars = book.knowledgeMaxChars.coerceAtLeast(0)
+            val outcome = outcomes.getOrNull(index)
+                ?: WorldbookKnowledgeRecallOutcome(error = IllegalStateException("missing recall result"))
+            val error = outcome.error
+            if (error != null) {
+                val reason = error.message ?: "recall failed"
+                Logging.log(TAG, "世界书 " + book.name + "（" + book.id + "）召回失败：" + reason)
                 skipped += WorldbookKnowledgeSkip(book.id.toString(), book.name, reason)
-                emptyList()
+                return@forEachIndexed
             }
-            if (!recallFailed && found.isEmpty()) {
+            val found = outcome.hits
+            if (found.isEmpty()) {
                 val reason = "未命中或未索引/未配置可用嵌入模型"
-                Logging.log(TAG, "世界书 ${book.name}（${book.id}）跳过：$reason")
+                Logging.log(TAG, "世界书 " + book.name + "（" + book.id + "）跳过：" + reason)
                 skipped += WorldbookKnowledgeSkip(book.id.toString(), book.name, reason)
-                return@forEach
+                return@forEachIndexed
             }
-            if (found.isEmpty()) return@forEach
             var used = 0
-            found.take(topK).forEach { hit ->
+            found.take(request.topK).forEach { hit ->
                 val text = hit.text.trim()
                 if (text.isEmpty()) return@forEach
                 val budget = minOf(maxChars - used, remainingTotal)
@@ -117,7 +181,7 @@ class WorldbookKnowledgeRecallService(
                 )
             }
         }
-        return WorldbookKnowledgeRecallResult(
+        WorldbookKnowledgeRecallResult(
             hits = hits.sortedWith(
                 compareByDescending<WorldbookKnowledgeHit> { it.score }
                     .thenBy { it.bookName }

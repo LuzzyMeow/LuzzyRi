@@ -52,16 +52,23 @@ import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.PinOff
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.StudioDestination
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
+import me.rerere.rikkahub.ui.pages.group.NewChatDestination
+import me.rerere.rikkahub.ui.pages.group.newChatDestinationFor
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
 import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 @Composable
@@ -71,7 +78,11 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     // null 表示不在多选状态
     var selectedIds by remember { mutableStateOf<Set<Uuid>?>(null) }
+    var groupConversationTarget by remember { mutableStateOf<Assistant?>(null) }
 
+    val settingsStore: SettingsStore = koinInject()
+    val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val assistant by vm.assistant.collectAsStateWithLifecycle()
     val conversations by vm.conversations.collectAsStateWithLifecycle()
 
     // 列表变了（删除、切换助手）就去掉已经不在列表里的选中项
@@ -161,7 +172,15 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                         icon = HugeIcons.MessageAdd01,
                         title = stringResource(R.string.chat_page_new_chat),
                         description = stringResource(R.string.studio_empty_history),
-                        onClick = { navigateToChatPage(navController) },
+                        onClick = {
+                            val current = assistant ?: settings.getCurrentAssistant()
+                            when (val destination = newChatDestinationFor(current)) {
+                                is NewChatDestination.LaunchGroup -> {
+                                    groupConversationTarget = destination.group
+                                }
+                                NewChatDestination.OpenPlainNewChat -> navigateToChatPage(navController)
+                            }
+                        },
                         emphasized = true,
                     )
                 }
@@ -234,6 +253,17 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
             }
         )
     }
+
+    GroupChatConversationLauncher(
+        group = groupConversationTarget,
+        settings = settings,
+        visible = groupConversationTarget != null,
+        onDismiss = { groupConversationTarget = null },
+        onCreated = { conversationId ->
+            groupConversationTarget = null
+            navigateToChatPage(navController, chatId = conversationId)
+        },
+    )
 }
 
 /** 多选时的底部操作栏：退出多选，删除选中的对话。 */

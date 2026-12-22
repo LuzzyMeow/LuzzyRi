@@ -3,6 +3,8 @@ package me.rerere.ai.registry
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ModelAbility
 
+private const val GPT_6_3_ASTRA_ID = "gpt-6.3-astra"
+
 fun interface ModelData<T> {
     fun getData(modelId: String): T
 }
@@ -84,6 +86,12 @@ object ModelRegistry {
     private val GPT_5_6 = defineModel {
         tokens("gpt", "5", "6")
         visionInput()
+        toolReasoningAbility()
+    }
+
+    val GPT_6_3_ASTRA = defineModel {
+        exact(GPT_6_3_ASTRA_ID)
+        input(Modality.TEXT, Modality.IMAGE, Modality.AUDIO)
         toolReasoningAbility()
     }
 
@@ -635,6 +643,7 @@ object ModelRegistry {
         GPT_5_4_NANO,
         GPT_5_5,
         GPT_5_6,
+        GPT_6_3_ASTRA,
         GPT_6,
         GEMINI_20_FLASH,
         GEMINI_2_5_FLASH,
@@ -734,7 +743,12 @@ object ModelRegistry {
     val MODEL_INPUT_MODALITIES = ModelData { modelId ->
         val info = catalog?.find(modelId)
         if (info != null) {
-            sortModalities(info.inputModalities)
+            val exactOverride: Set<Modality> = if (modelId.trim().equals(GPT_6_3_ASTRA_ID, ignoreCase = true)) {
+                GPT_6_3_ASTRA.inputModalities
+            } else {
+                emptySet()
+            }
+            sortModalities(info.inputModalities + exactOverride)
         } else {
             resolveModalities(modelId) { it.inputModalities }
         }
@@ -743,9 +757,11 @@ object ModelRegistry {
     val MODEL_OUTPUT_MODALITIES = ModelData { modelId ->
         val info = catalog?.find(modelId)
         if (info != null) {
-            sortModalities(info.outputModalities)
+            sortModalities(info.outputModalities - Modality.AUDIO)
         } else {
             resolveModalities(modelId) { it.outputModalities }
+                .filterNot { it == Modality.AUDIO }
+                .ifEmpty { listOf(Modality.TEXT) }
         }
     }
 
@@ -798,7 +814,7 @@ object ModelRegistry {
         return if (modalities.isEmpty()) {
             listOf(Modality.TEXT)
         } else {
-            listOf(Modality.TEXT, Modality.IMAGE).filter { it in modalities }
+            listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO).filter { it in modalities }
         }
     }
 

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import okhttp3.OkHttpClient
@@ -33,13 +34,40 @@ class GoogleRequestMessageTest {
     }
 
     // Helper to invoke private buildContents method via reflection
-    private fun invokeBuildContents(messages: List<UIMessage>): JsonArray {
+    private fun invokeBuildContents(
+        messages: List<UIMessage>,
+        inputModalities: List<Modality> = listOf(Modality.TEXT, Modality.IMAGE),
+    ): JsonArray {
         val method = GoogleProvider::class.java.getDeclaredMethod(
             "buildContents",
-            List::class.java
+            List::class.java,
+            List::class.java,
         )
         method.isAccessible = true
-        return method.invoke(provider, messages) as JsonArray
+        return method.invoke(provider, messages, inputModalities) as JsonArray
+    }
+
+    @Test
+    fun `gemini audio uses actual mime type and model capability gate`() {
+        val file = java.io.File.createTempFile("gemini-audio", ".ogg").apply {
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+            deleteOnExit()
+        }
+        val message = UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Audio(audioFileUri(file))),
+        )
+        val enabled = invokeBuildContents(listOf(message), listOf(Modality.TEXT, Modality.AUDIO))
+            .single().jsonObject["parts"]!!.jsonArray.single().jsonObject
+        assertEquals("audio/ogg", enabled["inlineData"]!!.jsonObject["mimeType"]!!.jsonPrimitive.content)
+
+        val disabled = invokeBuildContents(listOf(message)).single().jsonObject["parts"]!!.jsonArray.single().jsonObject
+        assertTrue(disabled["text"]!!.jsonPrimitive.content.contains("does not declare audio"))
+    }
+
+    private fun audioFileUri(file: java.io.File): String {
+        val path = file.absolutePath.replace('\\', '/')
+        return if (path.startsWith("/")) "file://$path" else "file:///$path"
     }
 
     @Test

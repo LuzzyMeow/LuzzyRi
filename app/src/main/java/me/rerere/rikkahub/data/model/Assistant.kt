@@ -66,7 +66,8 @@ data class Assistant(
     val modeInjectionIds: Set<Uuid> = emptySet(), // 关联的模式注入 ID
     val lorebookIds: Set<Uuid> = emptySet(), // 关联的 Lorebook ID
     val uiScriptIds: Set<Uuid> = emptySet(), // 关联的 UI 脚本 ID
-    val enabledSkills: Set<String> = emptySet(), // 启用的 skill 名称列表
+    val boundSkills: Set<String> = emptySet(), // 绑定到角色的 skill 名称列表
+    val enabledSkills: Set<String> = emptySet(), // 绑定且在工具页启用的 skill 子集
     val enableTimeReminder: Boolean = false, // 时间间隔提醒注入
     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
@@ -78,6 +79,9 @@ data class Assistant(
     val groupMemberIds: List<Uuid> = emptyList(), // 群聊成员；与 presetMessages 分离，避免成员配置进入聊天消息
     val groupSpeakingMode: GroupSpeakingMode = GroupSpeakingMode.SEQUENTIAL,
     val groupRoundLimit: Int = 1,
+    val groupHistoryRounds: Int = 20,
+    /** v2.5.0 鹿溪默认开启 AgentTeam 的一次性迁移标记。 */
+    val agentTeamDefaultMigrationDone: Boolean = false,
 )
 
 @Serializable
@@ -134,10 +138,39 @@ fun Assistant.withRpCardDefaults(clearUserFeatures: Boolean = true): Assistant {
         modeInjectionIds = modeInjectionIds + LuzzyRpPresets.allIds + LuzzyExtraPresets.allIds,
         luzzyPresetVersion = luzzyPresetVersion.coerceAtLeast(1),
         quickMessageIds = if (clearUserFeatures) emptySet() else quickMessageIds,
+        boundSkills = if (clearUserFeatures) emptySet() else boundSkills,
         enabledSkills = if (clearUserFeatures) emptySet() else enabledSkills,
         enableWebSearch = if (clearUserFeatures) true else enableWebSearch,
         useGlobalMemory = false,
     )
+}
+
+/** 绑定 Skill 时默认启用；解绑时同时移除启用状态。 */
+fun Assistant.withSkillBinding(skillId: String, bound: Boolean): Assistant {
+    return if (bound) {
+        val nextBound = boundSkills + skillId
+        val nextEnabled = enabledSkills + skillId
+        if (nextBound == boundSkills && nextEnabled == enabledSkills) {
+            this
+        } else {
+            copy(boundSkills = nextBound, enabledSkills = nextEnabled)
+        }
+    } else {
+        val nextBound = boundSkills - skillId
+        val nextEnabled = enabledSkills - skillId
+        if (nextBound == boundSkills && nextEnabled == enabledSkills) {
+            this
+        } else {
+            copy(boundSkills = nextBound, enabledSkills = nextEnabled)
+        }
+    }
+}
+
+/** 只有已绑定的 Skill 才能切换启用状态，未绑定时保持原状态。 */
+fun Assistant.withSkillEnabled(skillId: String, enabled: Boolean): Assistant {
+    if (skillId !in boundSkills) return this
+    val nextEnabled = if (enabled) enabledSkills + skillId else enabledSkills - skillId
+    return if (nextEnabled == enabledSkills) this else copy(enabledSkills = nextEnabled)
 }
 
 @Serializable

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="skills_page_loading_title">正在加载技能…</string>
+    <string name="skills_page_loading_hint">正在检查内置与本地技能</string>
+    <string name="skills_page_load_failed">加载技能失败</string>
+    <string name="skills_page_load_retry">重试</string>
+    <string name="skills_page_refresh_failed">刷新失败：%s</string>
+    <string name="skill_detail_page_binding_hint_v250">绑定后默认启用，可在角色工具页单独开关；解绑不会删除技能文件。</string>
+    <string name="assistant_tools_agent_team_normal_memory_only">子代理团队协作仅在角色使用普通记忆模式时可用。</string>
+</resources>

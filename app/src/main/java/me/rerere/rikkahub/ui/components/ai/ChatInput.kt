@@ -149,6 +149,7 @@ fun ChatInput(
     modifier: Modifier = Modifier,
     completionProviders: List<ChatCompletionProvider> = emptyList(),
     onUpdateChatModel: (Model) -> Unit,
+    onOpenGroupModels: () -> Unit = {},
     onUpdateAssistant: (Assistant) -> Unit,
     onMoreClick: () -> Unit,
     onCancelClick: () -> Unit,
@@ -318,21 +319,33 @@ fun ChatInput(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                // Model Picker
-                                ModelSelectorButton(
-                                    state = modelListState,
-                                    modifier = Modifier.widthIn(max = 148.dp),
-                                )
-
-                                // Reasoning
-                                if (chatModel?.abilities?.contains(ModelAbility.REASONING) == true) {
-                                    ReasoningButton(
-                                        reasoningLevel = assistant.reasoningLevel,
-                                        onUpdateReasoningLevel = {
-                                            onUpdateAssistant(assistant.copy(reasoningLevel = it))
-                                        },
-                                        onlyIcon = true,
+                                if (assistant.isGroup) {
+                                    TextButton(
+                                        onClick = onOpenGroupModels,
+                                        modifier = Modifier.widthIn(max = 164.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.luzzyri_v250_group_models_button),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
+                                } else {
+                                    ModelSelectorButton(
+                                        state = modelListState,
+                                        modifier = Modifier.widthIn(max = 148.dp),
                                     )
+
+                                    if (chatModel?.abilities?.contains(ModelAbility.REASONING) == true) {
+                                        ReasoningButton(
+                                            reasoningLevel = assistant.reasoningLevel,
+                                            onUpdateReasoningLevel = {
+                                                onUpdateAssistant(assistant.copy(reasoningLevel = it))
+                                            },
+                                            onlyIcon = true,
+                                        )
+                                    }
                                 }
                             }
 
@@ -403,10 +416,12 @@ fun ChatInput(
         }
     }
 
-    ModelListSheet(
-        state = modelListState,
-        onSelect = onUpdateChatModel,
-    )
+    if (!assistant.isGroup) {
+        ModelListSheet(
+            state = modelListState,
+            onSelect = onUpdateChatModel,
+        )
+    }
 }
 
 @Composable

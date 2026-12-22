@@ -180,11 +180,23 @@ internal fun parseGrokModels(cliCatalog: JsonObject?, apiCatalog: JsonObject?): 
                 meta?.get("contextWindow"),
                 meta?.get("totalContextTokens")
             ).firstNotNullOfOrNull { it?.number()?.toInt() }
+            val declaredInputModalities = listOf(
+                row["inputModalities"],
+                row["input_modalities"],
+                meta?.get("inputModalities"),
+                meta?.get("input_modalities"),
+            ).filterIsInstance<JsonArray>().flatten().mapNotNull { it.jsonPrimitiveOrNull?.contentOrNull }
             models[id] = Model(
                 modelId = id,
                 displayName = row.string("name") ?: row.string("displayName") ?: row.string("display_name")
                     ?: meta?.string("displayName") ?: id,
-                inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+                inputModalities = buildList {
+                    add(Modality.TEXT)
+                    add(Modality.IMAGE)
+                    if (declaredInputModalities.any { it.equals("audio", ignoreCase = true) }) {
+                        add(Modality.AUDIO)
+                    }
+                },
                 abilities = if (efforts.isNullOrEmpty()) {
                     listOf(ModelAbility.TOOL)
                 } else {

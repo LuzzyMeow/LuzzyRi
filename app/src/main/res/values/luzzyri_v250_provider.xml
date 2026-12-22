@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="setting_provider_page_audio">Audio</string>
+  <string name="setting_provider_page_compaction_threshold">Compaction threshold</string>
+  <string name="setting_provider_page_follow_global">Follow global</string>
+  <string name="setting_provider_page_custom">Custom</string>
+  <string name="setting_provider_page_tokens">tokens</string>
+</resources>

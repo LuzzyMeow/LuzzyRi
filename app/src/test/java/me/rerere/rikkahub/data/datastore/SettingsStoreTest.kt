@@ -19,6 +19,9 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import me.rerere.ai.provider.Modality
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.Assistant
@@ -44,6 +47,22 @@ class SettingsStoreTest {
     val timeout: Timeout = Timeout.seconds(30)
 
     private var opened: OpenedStore? = null
+
+    @Test
+    fun settings_normalization_removes_audio_from_stored_model_outputs_but_keeps_input_audio() {
+        val model = Model(
+            modelId = "legacy-audio-output",
+            inputModalities = listOf(Modality.TEXT, Modality.AUDIO),
+            outputModalities = listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+        )
+        val settings = Settings(providers = listOf(ProviderSetting.OpenAI(models = listOf(model))))
+
+        val normalized = settings.withBuiltInDefaults(phoneUseSupported = true)
+        val normalizedModel = normalized.providers.flatMap { it.models }.first { it.modelId == model.modelId }
+
+        assertEquals(listOf(Modality.TEXT, Modality.AUDIO), normalizedModel.inputModalities)
+        assertEquals(listOf(Modality.TEXT, Modality.IMAGE), normalizedModel.outputModalities)
+    }
 
     @After
     fun tearDown() {
@@ -101,16 +120,16 @@ class SettingsStoreTest {
     @Test
     fun `concurrent updates are all applied`() = runBlocking {
         val store = open().store
-        store.update { it.copy(webServerPort = 0) }
+        store.update { it.copy(translateThinkingBudget = 0) }
 
         (1..8).map {
             launch(Dispatchers.Default) {
-                repeat(50) { store.update { it.copy(webServerPort = it.webServerPort + 1) } }
+                repeat(50) { store.update { it.copy(translateThinkingBudget = it.translateThinkingBudget + 1) } }
             }
         }.joinAll()
 
-        assertEquals(400, store.settingsFlow.value.webServerPort)
-        assertEquals(400, reopened().webServerPort)
+        assertEquals(400, store.settingsFlow.value.translateThinkingBudget)
+        assertEquals(400, reopened().translateThinkingBudget)
     }
 
     @Test
@@ -121,17 +140,21 @@ class SettingsStoreTest {
         val gate = CompletableDeferred<Unit>()
         opened.disk.writeGate = gate
 
-        val first = launch(start = CoroutineStart.UNDISPATCHED) { store.update { it.copy(webServerPort = 9001) } }
+        val first = launch(start = CoroutineStart.UNDISPATCHED) {
+            store.update { it.copy(translateThinkingBudget = 9001) }
+        }
         while (opened.disk.writes.get() == 0) delay(1)
-        val rest = (9002..9050).map { port ->
-            launch(start = CoroutineStart.UNDISPATCHED) { store.update { it.copy(webServerPort = port) } }
+        val rest = (9002..9050).map { budget ->
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                store.update { it.copy(translateThinkingBudget = budget) }
+            }
         }
         gate.complete(Unit)
         (rest + first).joinAll()
 
         assertEquals(2, opened.disk.writes.get())
-        assertEquals(9050, store.settingsFlow.value.webServerPort)
-        assertEquals(9050, reopened().webServerPort)
+        assertEquals(9050, store.settingsFlow.value.translateThinkingBudget)
+        assertEquals(9050, reopened().translateThinkingBudget)
     }
 
     @Test

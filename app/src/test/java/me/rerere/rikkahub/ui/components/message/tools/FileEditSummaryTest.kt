@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.components.message.tools
 import me.rerere.ai.ui.DiffMetadata
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.toMetadata
+import me.rerere.rikkahub.data.ai.tools.INVOKE_TOOL_TOOL_NAME
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,6 +35,21 @@ class FileEditSummaryTest {
         input = """{"path":"$path"}""",
         output = if (executed) listOf(outputPart(metadata)) else emptyList(),
     )
+
+    @Test
+    fun dynamic_workspace_write_is_included_in_file_edit_summary() {
+        val wrappedWrite = UIMessagePart.Tool(
+            toolCallId = "wrapped-write",
+            toolName = INVOKE_TOOL_TOOL_NAME,
+            input = """{"name":"workspace_write_file","arguments":"{\"path\":\"/workspace/dynamic.md\"}"}""",
+            output = listOf(outputPart(DiffMetadata(diff = diff, beforeContent = null))),
+        )
+
+        val entries = buildFileEditEntries(listOf(wrappedWrite))
+
+        assertEquals(listOf("/workspace/dynamic.md"), entries.map { it.path })
+        assertTrue(entries.single().undoable)
+    }
 
     @Test
     fun `write of a new file is undoable by deleting`() {

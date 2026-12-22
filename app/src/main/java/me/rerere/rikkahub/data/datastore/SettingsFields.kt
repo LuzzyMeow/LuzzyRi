@@ -82,6 +82,19 @@ private fun nullableUuid(
     set: Settings.(Uuid?) -> Settings,
 ) = SettingsField(key, property, set, encode = { it?.toString() }, decode = { Uuid.parse(it) })
 
+/** 可空正整数：未设置或非正值不存 key，空串与非法值读成未设置。 */
+private fun positiveInt(
+    key: Preferences.Key<String>,
+    property: KProperty1<Settings, Int?>,
+    set: Settings.(Int?) -> Settings,
+) = SettingsField(
+    key,
+    property,
+    set,
+    encode = { value -> value?.takeIf { it > 0 }?.toString() },
+    decode = { value -> value.trim().toIntOrNull()?.takeIf { it > 0 } },
+)
+
 /** 存枚举名，认不出的值按 AUTO 处理。 */
 private fun reasoningLevel(
     key: Preferences.Key<String>,
@@ -151,6 +164,9 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 自动压缩
         plain(ENABLE_AUTO_COMPRESS, Settings::enableAutoCompress) { copy(enableAutoCompress = it) },
         plain(AUTO_COMPRESS_THRESHOLD, Settings::autoCompressThreshold) { copy(autoCompressThreshold = it) },
+        positiveInt(COMPACTION_THRESHOLD_TOKENS, Settings::compactionThresholdTokens) {
+            copy(compactionThresholdTokens = it)
+        },
         SettingsField(
             CHAT_SEND_MODE,
             Settings::chatSendMode,
@@ -212,13 +228,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
             encode = { it?.toString() },
             decode = { Uuid.parse(it) },
         ),
-
-        // Web Server
-        plain(WEB_SERVER_ENABLED, Settings::webServerEnabled) { copy(webServerEnabled = it) },
-        plain(WEB_SERVER_PORT, Settings::webServerPort) { copy(webServerPort = it) },
-        plain(WEB_SERVER_JWT_ENABLED, Settings::webServerJwtEnabled) { copy(webServerJwtEnabled = it) },
-        plain(WEB_SERVER_ACCESS_PASSWORD, Settings::webServerAccessPassword) { copy(webServerAccessPassword = it) },
-        plain(WEB_SERVER_LOCALHOST_ONLY, Settings::webServerLocalhostOnly) { copy(webServerLocalhostOnly = it) },
 
         // 提示词注入
         json(MODE_INJECTIONS, Settings::modeInjections) { copy(modeInjections = it) },

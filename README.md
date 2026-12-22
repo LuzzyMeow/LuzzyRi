@@ -1,16 +1,17 @@
 <h1 align="center">LuzzyRi</h1>
 
 <p align="center">
+  <img src="docs/readme/banner.png" alt="LuzzyRi" width="100%"><br>
   <strong>Android 上的 AI 聊天、多角色群聊与个人知识世界书</strong><br>
-  把多家模型、角色卡、双模式记忆、世界书知识、子代理团队与可扩展工具放在同一处。
+  连接多家模型，管理角色、记忆、Skill、工作区与按需工具。
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.4.1-566b76?style=for-the-badge" alt="版本 2.4.1">
-  <img src="https://img.shields.io/badge/build-206-788d85?style=for-the-badge" alt="构建 206">
+  <img src="https://img.shields.io/badge/version-2.5.0-566b76?style=for-the-badge" alt="版本 2.5.0">
+  <img src="https://img.shields.io/badge/build-207-788d85?style=for-the-badge" alt="构建 207">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
-  <img src="https://img.shields.io/badge/license-AGPL--3.0-477e9b?style=for-the-badge" alt="AGPL-3.0">
+  <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
 </p>
 
 <p align="center">
@@ -19,43 +20,52 @@
   <a href="#记忆与世界书知识">记忆与世界书知识</a> ·
   <a href="#工作区工具与创作">工作区与创作</a> ·
   <a href="#画图与-b-站">画图与 B 站</a> ·
+  <a href="#音频输入与上下文压缩">音频与压缩</a> ·
   <a href="#下载">下载</a> ·
   <a href="CHANGELOG.md">更新日志</a>
 </p>
 
 ---
 
-## LuzzyRi 2.4.1 · 群聊成局，知识入书
+## LuzzyRi 2.5.0 · 群聊同频，工具按需
 
-LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商进行聊天，导入角色卡，创建多助手多角色群聊，分别管理 RP 会话记忆与普通角色记忆，在世界书中绑定角色并导入文件建立可嵌入召回的知识内容，并通过工作区、子代理团队、Craft 离线创作工具、画图工具与 B 站只读工具完成更长链路的工作。
+LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
 
-**2.4.1（构建 206）完成三项小更新、两项重大更新与一次知识架构合并**：多助手多角色群聊上线，层级等同角色、支持顺序发言与成员自行判断、每成员独立供应商与模型，并固定使用 RP 会话记忆；子代理与共享任务板后端对齐 DeepSeek Harness，新增 DSH 风格子代理设置页，聊天页右上角三个团队快捷按钮移除，摘要条与 todo/目标同级；世界书与知识库合并，删除前端知识库入口，知识工具统一并入世界书（`worldbook_*`），支持按世界书绑定角色、导入文件、默认跟随记忆嵌入模型与自动召回；更新弹窗支持 Markdown 与镜像轮换图文；MCP HTTP/SSE/Stdio 标签适配窄屏；笔记功能按计划彻底移除（UI、路由、附件、导入、备份/测试与数据库表）。2.4.0 的技能、图生图、语义搜索、位置、MCP stdio、日历、译文 HTML、UI 脚本、PhotoCraft 等能力保留，完整变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.5.0（构建 207）** 增加 NORMAL 动态工具发现、群聊同轮上下文与开场选择、Skill 绑定开关、用户头像图片输入、多角色独立记忆模式、工作区文件预览和多格式上传。子代理只在 NORMAL 且角色启用系统工具时提供。模型配置新增音频输入能力和绝对 token 压缩阈值；关于页可手动检查更新。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2.4.1 更新要点
+### 2.5.0 更新要点
 
-- **多助手多角色群聊**：角色清单内新建（≥2 个角色），默认继承首个成员头像/背景，可设群名称、共享提示词、头像/背景、发言模式、轮数、成员模型、群级工具/MCP/Skill/预设/工作区；成员私有头像、提示词、UI 模板和世界书保持不变；顺序与成员自判断（`group_speak` / `group_pass`）两模式共用持久化 run、取消、恢复、重生成与作者快照。
-- **子代理对齐 DSH**：新增 `Settings.subAgentSettings`（递归深度 0–8、活跃上限 1–64、默认模型路由、精确模型白名单开关）；`subagent` / `wait_agent` / `wait_run` / `list_agents` / `send_message` / `interrupt_agent` 与 `team_task_*` 完整工具集；fresh/fork 上下文、任务 description、推理强度、preset、workspace_cwd、运行列持久化、共享任务板 256 任务上限与 owner/Lead CAS 规则；新增设置页，底部团队摘要条与 todo/目标同级。
-- **世界书知识融合**：删除前端知识库入口与页面，只保留世界书设置与 `worldbook` 工具；单条世界书直接勾选绑定角色，设置页内嵌知识内容分区，支持导入文件/笔记/链接、索引状态、重建与召回测试；嵌入模型默认跟随记忆设置（`rpMemory.embeddingModelId` / NORMAL 角色嵌入），旧迁移失效显式模型自动回退并重建；自动召回注入最终正文尾部；旧知识库迁移为同名世界书并保留绑定。
-- **小更新**：更新弹窗使用完整 Markdown 渲染 Release 图文，文字与图片同源，图片按全部镜像轮换后回退 GitHub；MCP 传输名称改短标签适配窄屏；彻底删除笔记页面/路由/编辑器/附件/选择器/导入/备份/测试与 `note_*` 数据表（DB 46→47）。
-- **数据与兼容**：数据库升级至 v48（47→48 新增 `group_chat_run` 并扩展子代理运行字段）；覆盖安装保留会话、角色、世界书、知识内容与设置；旧知识库自动迁移为世界书，旧知识绑定迁入角色 `lorebookIds`，旧预发布群成员标记自动迁出 `presetMessages`。
+- **群聊上下文与开场**：每位成员依序看到同轮用户输入和之前成员的正文，不注入其他成员的工具调用、工具结果或 Reasoning；跨轮历史按完整用户轮次保留，`groupHistoryRounds` 默认 20。新会话有候选开场时先选择成员，所有成员无开场才直接进入空会话。群聊模型选择标明成员，列表更多菜单支持删除。
+- **NORMAL 动态工具**：模型通过固定 `discover_tools`、`load_tools`、`invoke_tool` 按需使用工具，完整注册表、参数校验、审批、恢复、多模态结果和 UI 工具卡仍由应用管线处理；动态 wrapper 的引用、悬浮窗、记忆审计、预算、压缩、文件摘要、导出和列表预览按真实工具名处理，搜索与 B 站输出受 32 KiB 模型预算约束；目录及调用权限基于本次请求快照并与当前授权求交。RP 保持原有全量 schema。
+- **Skill、子代理与导入**：绑定的 Skill 即使关闭也能在扩展分组重新启用，解绑时清理启用关系；技能页首帧显示缓存内容或加载状态。子代理限定 NORMAL 和角色系统工具开关，鹿溪默认开启，模型可按供应商筛选。角色卡多选导入时每个角色可分别选 RP/NORMAL，不提供顶层酒馆 JSON 导入。
+- **头像、工作区与上传**：用户头像可选作为图片临时注入支持 IMAGE 的模型。工作区文件浏览器可预览文件和归档，多格式上传不因扩展名白名单拒绝，保留 MIME 与原文件名让模型查看和读取。
+- **音频、压缩与更新**：模型输入模态支持 AUDIO，输出模态过滤 AUDIO；GPT-6.3 Astra 使用 Responses 原生音频输入，Claude 不支持时明确提示。压缩阈值优先级为模型、全局、旧比例、`0.8`。关于页增加强制刷新式手动检查更新；删除 Web 服务器与关于页分享入口及相关多语言文案，Craft 副标题单行显示。
+
+### 2.5.0 修复后验收记录
+
+- 冷启动修复报告确认普通 ACTION_MAIN 不再被误排队，Chat 路由在解析期间显示轻量占位，并校验恢复会话的角色归属。冷启动首次/重复、20 秒稳定、取消、开场创建、切回普通角色以及 ChatDrawer、顶部 New、History、Share 入口均通过设备复验，FATAL/ANR 为 0。
+- 设备结论以修复后报告为准。qa_report_final.md 来自修复前 APK，其余设备场景未全部在最终 APK 上重跑。
+- 最终单测共 2,289 项，app 1,850、ai 439，0 失败、0 errors、1 个依赖可选本地真实归档假设的 skip。APK 为 156,492,003 bytes，SHA-256 为 ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145。
+- STA1N/SSLL 支持多 Key 顺序轮换、每 Key 独立协议/并发/消费上限；定价支持标准/长上下文及缓存读写分段计价。群聊、历史和图片编码完成性能优化。关于页提供手动检查更新，Web 服务器及关于页分享入口已移除，LOGO 更新。
+- MITNC-1.0 项目许可不覆盖 RikkaHub 上游代码与第三方依赖，其各自许可和署名继续适用。动态工具 fixture 为 119 definitions，cl100k_base 24,832→569、o200k_base 25,134→576 tokens，范围见 docs/dynamic-tools.md。
 
 ## 功能一览
 
 | 区域 | 当前能力 |
 |---|---|
-| **聊天与角色** | 流式聊天、RP 分析、RP 增强内部的 RP 回复去重、排队/插话发送、思考与工具调用时间线、Markdown/代码块/表格/HTML 面板、译文 HTML 保真与角色卡图片正则、CharX 设定卡与条件宏、角色卡 v2 / CharX 导入、世界书、预设、对话分支、消息编辑/重试/朗读/翻译。 |
-| **子代理团队** | 对齐 DSH：`subagent` 派遣、`wait_agent` 收件箱、`wait_run` 结果等待、点对点/广播消息、中断；fresh/fork、模型白名单、默认模型、并行/深度限制、任务板（owner/Lead 权限、CAS、依赖 DAG、分页、墓碑）与持久化；新增子代理设置页。 |
-| **多角色群聊** | 群聊为角色级对象，角色清单新建 ≥2 角色；顺序/成员自判断两模式；默认群头像背景取首成员；每成员独立供应商/模型；群级工具/MCP/Skill/预设/工作区；成员保留各自头像、提示词、UI 模板与世界书；RP 会话记忆；取消/恢复/重生成/删除。 |
-| **模型与服务商** | 内置 STA1N API🍪、SSLL API、DeepSeek；支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini 等协议；多 API Key、每 Key 协议/并发/消费上限、拖拽轮换与本机消费估算；自定义供应商与默认模型跟随。 |
-| **双模式记忆** | RP 按会话保存逐轮总结与召回，NORMAL 按角色管理 Markdown 记忆与来源证据；整理、补录、召回测试、记忆引用角标与压缩记忆展开；Weave 分条统计与溢出恢复。 |
-| **世界书与知识内容** | 世界书设置内直接绑定角色、导入文件/笔记/链接/目录、查看索引状态与召回测试；13 个 `worldbook_*` 知识工具；文档/PDF/图片 OCR 与多模态嵌入、后台代次索引、失败诊断；嵌入模型默认跟随记忆设置，无模型/失效有明确诊断；自动召回注入最终正文尾部。 |
-| **工作区与工具** | 工作区文件浏览/选择器；文件变更与“已交付”卡片；7 个 Craft 离线创作工具统一走清单 CLI（含 PhotoCraft）；日历删除/恢复；UI 脚本管理；位置获取、语义搜索、技能文件工具、MCP stdio；本地工具展示名同源。 |
+| **聊天与角色** | 流式聊天、RP 分析与去重、排队/插话、Markdown/HTML、CharX、角色卡多选导入、用户头像图片输入、世界书、预设、分支、翻译与朗读。 |
+| **子代理团队** | 子代理仅在 NORMAL 且角色系统分组开启时可用；fresh/fork、收件箱、消息、中断、模型白名单、深度/并行限制、共享任务板和持久化。 |
+| **多角色群聊** | 顺序/自判断发言、每成员供应商与模型、同轮正文同步、20 轮完整用户历史、成员开场选择、群级工具/Skill/MCP/预设/工作区与作者快照。 |
+| **模型与服务商** | 内置 STA1N API🍪、SSLL API、DeepSeek；OpenAI Chat/Responses、Anthropic Messages、Gemini；多 Key、每 Key 协议/并发/消费上限、供应商筛选与音频输入模态。 |
+| **双模式记忆** | RP 按会话保存逐轮总结与召回，NORMAL 按角色管理 Markdown 记忆与来源证据；模型/全局自定义压缩阈值、补录、召回测试与 Weave 溢出恢复。 |
+| **世界书与知识内容** | 世界书内绑定角色并管理文件/笔记/链接/目录、索引和召回；13 个 `worldbook_*` 工具、OCR、多模态嵌入与自动召回。独立知识库入口已并入世界书。 |
+| **工作区与工具** | 文件浏览、真实文件预览、多格式上传、文件变更与交付卡片；7 个 Craft CLI 工具、日历、UI 脚本、位置、语义搜索、Skill 文件工具与 MCP stdio。 |
 | **画图与 B 站** | `draw_image` 文生图/图生图（参考图或最近生成图），`draw_image_show` 显式嵌入正文；B 站只读视频/字幕/评论/弹幕/搜索、动态、Opus 图文、专栏与配图多模态读取。 |
 | **外部文件分享** | 从其他 Android 应用分享单个或多个文件/压缩包，先暂存到私有目录；分享页可选角色与会话，已有会话追加草稿、不自动发送，新会话按角色复用同一 pending 槽位；支持泛化 MIME、失败原因与重试、按来源去重与连续分享。 |
 | **上下文缓存** | 同一会话跨步骤稳定 system、工具 schema 与追加式历史；OpenAI `prompt_cache_key`/`X-Session-ID`、Claude 真实用户消息稳定断点与 `cacheWriteTokens`，解析各协议 cached tokens 并在界面显示“已缓存”。 |
 | **Agent 工作状态** | 内置目标、计划与待办工具（`goal_*`、`plan_*`、`todo_*`），按会话保存；聊天底部显示摘要并打开完整面板。 |
-| **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统，多主题网格）、阿里巴巴普惠体、自定义主题构建工具、品牌开屏动画、括号高亮、聊天背景与用户短气泡自适应、启动检查更新与应用内下载。 |
-| **数据与安全** | 私有空间存储；头像/角色卡 `protected_media` 隔离；API Key 与 Authorization 脱敏；HTML 面板 WebView 沙箱；不可信外部内容隔离；备份导入导出保留，已移除快速入门/赞助页。 |
+| **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统）、阿里巴巴普惠体、自定义主题、品牌开屏、括号高亮、启动与手动检查更新、应用内下载校验。 |
+| **数据与安全** | 私有空间存储；头像/角色卡 `protected_media` 隔离；API Key 与 Authorization 脱敏；HTML WebView 沙箱；不可信内容隔离；保留备份导入导出，Web 服务器与赞助入口已移除。 |
 
 ## 聊天与角色
 
@@ -71,6 +81,8 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 聊天工具调用使用应用内受限工具管线：工作区文件操作、搜索、MCP、世界书知识、子代理与创作工具均受当前角色启用项和数据绑定范围控制。工具调用按发生顺序显示为可折叠活动时间线；助手管理工具会同时返回内部 key 与前端实际展示名称，模型向用户说明开关位置时可使用与设置页一致的名称。
 
+NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的完整定义。用户资料开关允许在模型支持 IMAGE 时，把本地用户头像临时放在首条真实用户消息之前供模型识别；该图片不进入聊天历史。
+
 ## 记忆与世界书知识
 
 **RP 与 NORMAL 是两套独立记忆模式。** RP 记忆按会话保存逐轮总结与可选向量，默认保留最近 20 楼、补录并发 5；NORMAL 记忆按角色保存 Markdown 记忆及其来源证据。启用嵌入模型后可进行相似度召回；没有可用的嵌入模型时不会把记忆标记为已向量化。RP 与 NORMAL 的召回、整理、补录与清空按模式隔离。
@@ -84,15 +96,15 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 ## 工作区、工具与创作
 
 - **工作区**：支持工作目录管理、文件浏览/预览/分享、终端与工作目录选择；鹿溪固定绑定“鹿溪的工作区”且界面不可改绑。工作区工具与聊天文件操作受工作区边界与角色开关约束。
-- **聊天文件选择器**：聊天“+”抽屉默认只显示一行“浏览工作区文件 · 共 N 项 · /workspace”；点击进入二级面板，可逐层浏览目录、按文件名搜索、按类型筛选、切换隐藏点文件、多选后添加至对话或直接添加单个文件。
+- **聊天文件选择器**：聊天更多抽屉只保留“浏览工作区文件”；文件行可打开真实内容预览，支持常见文档、图片、音视频与安全归档预览。可多选不同格式上传，保留 MIME 和原文件名，模型可查看并通过 `/upload` 工作区工具读取。
 - **文件卡片**：工作区写入/编辑使用文件变更卡片；`present_file`、字幕导出等交付统一聚合为“已交付 N 个文件”大方框卡片（折叠/展开、预览、保存、分享），不再在消息底部堆叠绿色小气泡。
 - **Craft 离线创作**：提供 GridCraft（表格）、WordCraft（文档）、PdfCraft（PDF）、DeckCraft（演示）、PhotoCraft（图片）、FilmCraft（视频）与 SoundCraft（音频）7 个工具；安装到应用私有目录并只读挂载，升级失败回滚；默认关闭、按角色手动启用。
 - **PhotoCraft 统一入口**：2.4.0 起与其他 Craft 工具共用清单安装、升级、状态卡片与 CLI 执行，不再有专属桌面后端目录配置；保留 `info`、`convert`、`run`、`batch` 及只读适配命令。
-- **技能与 MCP**：技能包支持多层 metadata 编辑、catalog、内容寻址历史与分页文件工具；完整内置 `luzzy-distill-skill` 2.1.0 并默认绑定鹿溪，ZIP 导入优先根 `SKILL.md` 不拆散嵌套资料。MCP 支持 HTTP/SSE 与本地 stdio 子进程，空白配置也可删除；stdio 由用户在设置 → MCP 手动配置，模型侧仅可 `dry_run` 预览以防启动任意本地进程。
+- **技能与 MCP**：绑定 Skill 与启用开关分开管理；关闭后仍可从角色扩展分组重新启用，解绑后清除启用关系。技能页缓存可用目录并显示首载 loading。完整内置 `luzzy-distill-skill` 2.1.0 默认绑定鹿溪。MCP 支持 HTTP/SSE 与本地 stdio 子进程，stdio 由用户在设置 → MCP 手动配置，模型侧仅可 `dry_run` 预览。
 - **系统工具**：位置获取默认关闭、授权后按需读取 GPS（兼容 Android 8–10 与 11+）；语义搜索按角色记忆模式复用 NORMAL 角色嵌入模型或 RP 记忆嵌入模型；图生图、日历删除恢复、UI 脚本管理与技能管理按角色开关。
 - **Agent 工作状态**：目标、计划、待办工具按会话保存在应用私有 `agent-work/`，聊天底部显示当前摘要并可打开完整面板。
-- **子代理与任务板**：主代理可派遣 fresh/fork 子代理、等待收件箱或指定 run 结果、发送消息或中断；子代理可访问共享任务板并参与协作；聊天底部团队摘要条与 todo/目标摘要同级，提供成员、群聊与任务板完整面板；设置页提供 DSH 对齐的深度、活跃上限、默认模型与白名单配置。
-- **多角色群聊**：在角色清单新建群聊并多选至少两个角色，使用顺序发言或成员自行判断；支持独立成员模型、群级工具/技能/预设/工作区与 RP 会话记忆；运行摘要条显示当前发言成员与进度，可停止/继续；群聊消息保留作者头像与名字快照。
+- **子代理与任务板**：只有 NORMAL 角色在系统分组开启子代理工具后才能派遣、收件箱等待、发消息、中断和访问任务板；鹿溪默认开启，RP 不注册工具也不消费 inbox。设置页支持供应商筛选、深度、活跃上限、默认模型与模型白名单。
+- **多角色群聊**：群聊成员按顺序同步同轮正文并保留完整用户轮次历史；新会话有开场时由用户选成员开场。支持独立成员模型与明确的成员模型选择、群级工具/Skill/预设/工作区、取消/恢复/重生成、作者快照及列表直接删除。
 
 ## 画图与 B 站
 
@@ -100,11 +112,25 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 
 **B 站工具**均为只读：支持视频信息、WBI 播放器接口字幕（登录后使用内置 WebView 登录并自动保存最小 Cookie）、评论、弹幕、搜索，以及 2.0.0 新增的动态、Opus 图文与专栏读取工具 `bilibili_dynamic_get`。该工具支持动态 ID、`t.bilibili.com`、`opus`、`read/cv` 与 `b23.tv` 短链，返回正文、转发原动态、话题、互动统计与配图元数据；`include_images=true` 时下载并缩放前若干张配图作为多模态内容提供给模型。正文、图注、评论、字幕等外部内容均按不可信输入处理。
 
+## 音频输入与上下文压缩
+
+模型配置可声明文字、图片和音频输入模态。实际音频请求依模型目录能力与供应商协议启用；GPT-6.3 Astra 使用 OpenAI Responses 原生音频输入，Claude 不支持时保持明确的不可用提示。用户上传音频经文件编码器识别格式和 MIME，再通过支持该模态的 provider 序列化。
+
+压缩阈值以 token 数配置。有效值优先取模型单独设置，再取全局自定义阈值，然后回退兼容旧比例与 `0.8`。该阈值用于自动摘要、工具调用中途压缩与 NORMAL Weave；RP 保持自身逐轮摘要，不运行这套压缩。
+
+## 下载
+
+发布包名称为 `LuzzyRi-2.5.0.apk`，versionCode 为 `207`。正式 Release 发布后可从 [GitHub Releases](https://github.com/LuzzyMeow/LuzzyRi/releases) 获取。最终通用 Debug APK 为 156,492,003 bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
+
+最终验证命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。构建命令 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain 退出码 0；aapt2 核对 versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
+
+冷启动修复后的最终 APK 在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 复验冷启动和开场入口，均 PASS，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余设备场景未全部在最终 APK 上重跑。工作区实际文件预览、真实群聊生成、计费消费、音频 provider 请求、外部分享后的模型链路与真机为 NOT_RUN。
+
 ## 数据、导入与安全
 
 - 数据默认保存在本机应用私有空间（Room 数据库、DataStore 与应用私有文件）；API Key、Authorization 在日志/错误中脱敏，Cookie 不进入日志、工具输出、异常或 UI。
 - 用户头像、角色头像/背景、角色图片与角色卡图片保存在 `files/protected_media/`，不进入文件管理托管列表，清理上传文件或会话不会误删；更换头像只保留当前图片。旧版 `upload/` 中的相关图片在启动时幂等迁移并重写引用。
-- 备份页保留本地备份导入/导出与 Chatbox、Cherry Studio、DeepSeek 导入；设置页已移除「快速入门」与「赞助」入口及相关页面。删除角色时勾选「一并删除」会清理仅属于该角色的世界书与 UI 脚本，共享资源保持不动。
+- 备份页保留本地备份导入/导出与 Chatbox、Cherry Studio、DeepSeek 导入；已移除「快速入门」「赞助」、Web 服务器设置和「关于 → 分享」入口。关于页提供手动检查更新。删除角色时勾选「一并删除」会清理仅属于该角色的世界书与 UI 脚本，共享资源保留。
 - 数据库 v48 手写迁移：46→47 删除已下线本地笔记表，47→48 新增 `group_chat_run` 并扩展子代理运行字段；既有会话、角色、世界书、知识内容与设置覆盖安装兼容。LuzzyRi 不注册 `migration` 快照 Provider，也不自动回写或读取 LuzzyRP 的 Key。
 - HTML 面板由独立 WebView 渲染并禁用网络、文件/内容访问，清洗脚本、内联事件与危险 URL；字体由本地资源提供，不放开沙箱。
 - 应用包含的 Firebase 配置文件为非机密占位，分析与崩溃采集默认关闭；不保留隐藏 Debug/Extensions 页面或测试专用界面。
@@ -112,12 +138,16 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 ## 界面预览
 
 <p align="center">
+  <img src="docs/readme/screenshot-home.png" alt="LuzzyRi 聊天首页" width="100%">
+</p>
+
+<p align="center">
   <img src="docs/readme/icon.png" alt="LuzzyRi 应用图标" width="112">
 </p>
 
 <p align="center">
-  <img src="docs/readme/theme-warm-gray.png" alt="暖灰浅色主题" width="240">
-  <img src="docs/readme/theme-warm-gray-dark.png" alt="暖灰深色主题" width="240">
+  <img src="docs/readme/theme-warm-gray.png" alt="LuzzyRi 暖灰主题" width="48%">
+  <img src="docs/readme/theme-warm-gray-dark.png" alt="LuzzyRi 暖灰暗色主题" width="48%">
 </p>
 
 <p align="center"><sub>暖灰浅色与暖灰深色主题</sub></p>
@@ -127,17 +157,6 @@ RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析�
 </p>
 
 <p align="center"><sub>产品与数据流示意图（非应用界面截图）</sub></p>
-
-## 下载
-
-当前版本为 **2.4.1，versionCode 206**，提供 Android Debug APK（包名 `com.luzzymeow.luzzyrp.rikkahub`，调试包后缀 `.debug`）。本地产物位于 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`。
-
-- APK 大小：159,559,877 字节（约 152.2 MiB / 159.6 MB，包含内置 48 MB 的技能包）
-- SHA-256：`C8A60BC6F6683218B9F842449379B21A73CB5D481FB25810A687749939648E00`
-
-最终验证：`:ai:testDebugUnitTest` 382 项、`:app:testGithubDebugUnitTest` 1,623 项，合计 2,005 项，0 失败、1 项既有跳过；`:app:assembleGithubDebug` 成功，`aapt2` 核对 versionCode 206 / versionName 2.4.1、native-code `arm64-v8a` `x86_64`。模拟器实测记录见 [CHANGELOG.md](CHANGELOG.md)。
-
-最低系统版本为 Android 8.0（API 26）。
 
 ## 开发
 
@@ -156,10 +175,10 @@ Windows 环境使用 `gradlew.bat`。机器上若未配置 Android SDK 路径，
 | `app/` | Android 应用界面、聊天、角色、多角色群聊、记忆、世界书、子代理、工作区与本地工具 |
 | `ai/` | 模型接口与 AI 调用逻辑 |
 | `document/`、`search/`、`speech/`、`mediagen/` | 文档解析、搜索、语音与媒体能力模块 |
-| `workspace/`、`terminal/`、`web/` | 工作区、终端与 Web 能力 |
+| `workspace/`、`terminal/` | 工作区与终端能力 |
 | `docs/` | 项目文档、工具协议与 README 视觉素材 |
 | `CHANGELOG.md` | 版本更新日志与首版本功能清单 |
 
 ## 许可与致谢
 
-LuzzyRi 以 [GNU Affero General Public License v3.0](LICENSE) 授权。项目基于 RikkaHub 上游并包含 LuzzyRi 定制。感谢上游项目与所有开源依赖的作者。
+LuzzyRi 以 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 授权。项目基于 RikkaHub 上游并包含 LuzzyRi 定制；上游代码与第三方组件保留其各自原始许可与署名。感谢上游项目与所有开源依赖的作者。

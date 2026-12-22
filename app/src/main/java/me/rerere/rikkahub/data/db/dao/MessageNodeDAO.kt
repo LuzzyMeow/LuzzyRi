@@ -26,6 +26,18 @@ interface MessageNodeDAO {
         offset: Int
     ): List<MessageNodeEntity>
 
+    // 正常续读走 (conversation_id, node_index) 复合索引的 keyset，避免翻页时 OFFSET 随历史线性增大。
+    // node_index 由 saveMessageNodes 按 0..n-1 连续写入；异常回溯页仍使用 LIMIT/OFFSET 版本。
+    @Query(
+        "SELECT * FROM message_node WHERE conversation_id = :conversationId " +
+            "AND node_index > :afterNodeIndex ORDER BY node_index ASC LIMIT :limit"
+    )
+    suspend fun getNodesOfConversationAfter(
+        conversationId: String,
+        afterNodeIndex: Int,
+        limit: Int
+    ): List<MessageNodeEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(nodes: List<MessageNodeEntity>)
 

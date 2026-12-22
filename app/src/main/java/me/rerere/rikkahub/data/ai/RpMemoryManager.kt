@@ -2,6 +2,10 @@ package me.rerere.rikkahub.data.ai
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -36,11 +40,11 @@ import me.rerere.rikkahub.data.model.cosineSimilarity
 import me.rerere.rikkahub.data.model.dequantizeEmbedding
 import me.rerere.rikkahub.data.model.invalidatedFromTurn
 import me.rerere.rikkahub.data.model.quantizeEmbedding
-import me.rerere.rikkahub.data.model.rankRpMemoryRecalls
 import me.rerere.rikkahub.data.model.rpMemoryTurns
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.RpMemoryRepository
 import me.rerere.rikkahub.data.repository.rpMemoryStats
+import me.rerere.rikkahub.utils.PerfTrace
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.uuid.Uuid
@@ -284,28 +288,61 @@ class RpMemoryManager(
         val embeddingModel = settings.findModelById(settings.rpMemory.embeddingModelId)
             ?.takeIf { it.type == ModelType.EMBEDDING } ?: return null
         val available = entries ?: loadEntries(conversationId)
-        val candidates = available.filter {
-            it.conversationId == conversationId &&
-            it.enabled &&
-                !it.secondaryCompressed &&
-                (activeMessageIds == null || it.sourceAssistantIds.any(activeMessageIds::contains)) &&
-                it.embeddingModelId == embeddingModel.id.toString() &&
-                it.embeddingQ != null &&
-                dequantizeEmbedding(it).isNotEmpty()
+        val candidates = withContext(Dispatchers.Default) {
+            val valid = ArrayList<Pair<RpMemoryEntry, FloatArray>>()
+            for (entry in available) {
+                currentCoroutineContext().ensureActive()
+                val isActiveCandidate = entry.conversationId == conversationId && entry.enabled &&
+                    !entry.secondaryCompressed &&
+                    (activeMessageIds == null || entry.sourceAssistantIds.any(activeMessageIds::contains)) &&
+                    entry.embeddingModelId == embeddingModel.id.toString() && entry.embeddingQ != null
+                if (!isActiveCandidate) continue
+                val vector = dequantizeEmbedding(entry)
+                if (vector.isNotEmpty()) valid += entry to vector
+            }
+            valid
         }
         if (candidates.isEmpty()) return null
-        val startedAt = System.currentTimeMillis()
+        val startedAt = PerfTrace.nowNanos()
         return runCatching {
+            val providerStartedAt = PerfTrace.nowNanos()
             val queryVector = requestEmbeddings(settings, embeddingModel.id, listOf(query)).single()
-            val recalls = rankRpMemoryRecalls(
-                candidates = candidates.map { entry ->
-                    RpMemoryRecall(
-                        entry = entry,
-                        score = cosineSimilarity(queryVector.toFloatArray(), dequantizeEmbedding(entry)),
-                    )
-                },
-                limit = RP_MEMORY_RECALL_LIMIT,
-                minSimilarity = RP_MEMORY_RECALL_MIN_SIMILARITY,
+            PerfTrace.record(
+                name = "embedding.rp_memory.query",
+                startedAtNanos = providerStartedAt,
+                counters = mapOf(
+                    "request_count" to 1L,
+                    "candidate_count" to candidates.size.toLong(),
+                    "provider_rtt_ms" to ((System.nanoTime() - providerStartedAt) / 1_000_000L),
+                ),
+                labels = mapOf(
+                    "model_id" to embeddingModel.id.toString(),
+                    "provider_id" to (embeddingModel.findProvider(settings.providers)?.id?.toString() ?: "unknown"),
+                ),
+            )
+            val scoreStartedAt = PerfTrace.nowNanos()
+            val recalls = withContext(Dispatchers.Default) {
+                val queryVectorArray = queryVector.toFloatArray()
+                val scored = ArrayList<RpMemoryRecall>(candidates.size)
+                for ((entry, vector) in candidates) {
+                    currentCoroutineContext().ensureActive()
+                    scored += RpMemoryRecall(entry = entry, score = cosineSimilarity(queryVectorArray, vector))
+                }
+                val rankingJob = currentCoroutineContext()[Job]
+                scored.asSequence()
+                    .filter { it.score >= RP_MEMORY_RECALL_MIN_SIMILARITY }
+                    .sortedWith { first, second ->
+                        rankingJob?.ensureActive()
+                        second.score.compareTo(first.score)
+                    }
+                    .take(RP_MEMORY_RECALL_LIMIT)
+                    .toList()
+            }
+            PerfTrace.record(
+                name = "embedding.rp_memory.score",
+                startedAtNanos = scoreStartedAt,
+                counters = mapOf("candidate_count" to candidates.size.toLong(), "result_count" to recalls.size.toLong()),
+                labels = mapOf("model_id" to embeddingModel.id.toString()),
             )
             RpMemoryRecallTrace(
                 query = query,
@@ -313,9 +350,17 @@ class RpMemoryManager(
                 modelName = embeddingModel.displayName,
                 candidateCount = candidates.size,
                 recalls = recalls,
-                durationMs = System.currentTimeMillis() - startedAt,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
             )
         }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            PerfTrace.record(
+                name = "embedding.rp_memory.query",
+                startedAtNanos = startedAt,
+                counters = mapOf("request_count" to 1L, "candidate_count" to candidates.size.toLong()),
+                labels = mapOf("model_id" to embeddingModel.id.toString()),
+                outcome = if (error is kotlinx.coroutines.TimeoutCancellationException) "timeout" else "error",
+            )
             Logging.log(TAG, "enhanced recall failed: $error")
             RpMemoryRecallTrace(
                 query = query,
@@ -324,7 +369,7 @@ class RpMemoryManager(
                 candidateCount = candidates.size,
                 recalls = emptyList(),
                 error = error.message ?: error.javaClass.simpleName,
-                durationMs = System.currentTimeMillis() - startedAt,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
             )
         }
     }

@@ -1,51 +1,71 @@
 package me.rerere.ai.util
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 open class HttpException(
-    message: String
+    message: String,
+    val statusCode: Int? = null,
+    val errorType: String? = null,
+    val errorCode: String? = null,
 ) : RuntimeException(message)
 
-fun JsonElement.parseErrorDetail(): HttpException {
-    return when (this) {
-        is JsonObject -> {
-            // 尝试获取常见的错误字段
-            val errorFields = listOf("error", "detail", "message", "description")
+fun JsonElement.parseErrorDetail(statusCode: Int? = null): HttpException =
+    HttpException(
+        message = errorMessage(),
+        statusCode = statusCode,
+        errorType = findErrorField("type", "error_type", "status"),
+        errorCode = findErrorField("error_code", "code", "reason"),
+    )
 
-            // 查找第一个存在的错误字段
-            val foundField = errorFields.firstOrNull { this[it] != null }
+internal fun providerHttpFailure(statusCode: Int?, body: String?, fallback: Throwable?): Throwable {
+    if (fallback is CancellationException) return fallback
+    val parsed = body?.takeIf { it.isNotBlank() }?.let { responseBody ->
+        runCatching { Json.parseToJsonElement(responseBody).parseErrorDetail(statusCode) }.getOrNull()
+    }
+    if (parsed != null) return parsed
+    if (fallback is HttpException) {
+        return HttpException(fallback.message.orEmpty(), statusCode ?: fallback.statusCode, fallback.errorType, fallback.errorCode)
+    }
 
-            if (foundField != null) {
-                // 递归解析找到的字段值
-                this[foundField]!!.parseErrorDetail()
-            } else {
-                // 如果没有找到任何错误字段，序列化整个对象
-                HttpException(Json.encodeToString(JsonElement.serializer(), this))
-            }
-        }
+    val message = body?.takeIf { it.isNotBlank() }
+        ?: fallback?.message
+        ?: statusCode?.let { "HTTP $it" }
+        ?: "Provider request failed"
+    return HttpException(message, statusCode)
+}
 
-        is JsonArray -> {
-            if (this.isEmpty()) {
-                HttpException("Unknown error: Empty JSON array")
-            } else {
-                // 递归解析数组的第一个元素
-                this.first().parseErrorDetail()
-            }
-        }
-
-        is JsonPrimitive -> {
-            // 对于基本类型，直接使用其内容
-            HttpException(this.jsonPrimitive.content)
-        }
-
-        else -> {
-            // 其他情况，序列化整个元素
-            HttpException(Json.encodeToString(JsonElement.serializer(), this))
+private fun JsonElement.errorMessage(): String = when (this) {
+    is JsonObject -> {
+        // Keep the established display message extraction order used by provider error handling.
+        val errorFields = listOf("error", "detail", "message", "description")
+        val foundField = errorFields.firstOrNull { this[it] != null }
+        if (foundField != null) {
+            this[foundField]!!.errorMessage()
+        } else {
+            Json.encodeToString(JsonElement.serializer(), this)
         }
     }
+
+    is JsonArray -> if (isEmpty()) "Unknown error: Empty JSON array" else first().errorMessage()
+    is JsonPrimitive -> jsonPrimitive.content
+    JsonNull -> "null"
+}
+
+private fun JsonElement.findErrorField(vararg names: String): String? = when (this) {
+    is JsonObject -> {
+        names.firstNotNullOfOrNull { name ->
+            this[name]?.let { value -> runCatching { value.jsonPrimitive.contentOrNull }.getOrNull() }
+        } ?: values.firstNotNullOfOrNull { it.findErrorField(*names) }
+    }
+
+    is JsonArray -> firstNotNullOfOrNull { it.findErrorField(*names) }
+    else -> null
 }

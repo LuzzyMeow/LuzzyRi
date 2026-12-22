@@ -22,17 +22,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.rikkahub.R
-
-/**
- * 本地网络权限状态, Android 17 以下不需要这个权限, 返回 null
- */
-@Composable
-fun rememberLocalNetworkPermissionState(): PermissionState? {
-    return if (Build.VERSION.SDK_INT >= 37) rememberPermissionState(PermissionLocalNetwork) else null
-}
 
 /**
  * 通知权限状态, Android 13 以下不需要运行时申请, 返回 null
@@ -47,26 +38,7 @@ fun rememberNotificationPermissionState(): PermissionState? {
 }
 
 /**
- * 提示用户授予本地网络权限的卡片, 点击后发起申请
- *
- * 是否显示由调用方根据 [permissionState] 决定, 在 LazyColumn 里按条件添加 item, 避免留下空白间距
- */
-@Composable
-fun LocalNetworkPermissionCard(
-    permissionState: PermissionState,
-    modifier: Modifier = Modifier,
-) {
-    PermissionRequestCard(
-        permissionState = permissionState,
-        icon = HugeIcons.Alert01,
-        title = stringResource(R.string.permission_local_network),
-        description = stringResource(R.string.permission_local_network_desc),
-        modifier = modifier,
-    )
-}
-
-/**
- * 提示用户授予通知权限的卡片, 没有通知权限时前台服务（生成、Web 服务器等）的通知不会显示
+ * 提示用户授予通知权限的卡片, 没有通知权限时前台服务（生成等）的通知不会显示
  *
  * 是否显示由调用方根据 [permissionState] 决定, 在 LazyColumn 里按条件添加 item, 避免留下空白间距
  */

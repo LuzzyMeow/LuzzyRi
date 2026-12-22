@@ -374,6 +374,7 @@ private fun PreviewBody(
         }
         preview.type == WorkspaceFileType.AUDIO -> AudioPreview(preview)
         preview.type == WorkspaceFileType.VIDEO -> VideoPreview(preview, preview.file)
+        preview.type == WorkspaceFileType.ARCHIVE -> ArchivePreview(preview)
         extension in setOf("html", "htm") -> HtmlPreview(preview.file)
         preview.type == WorkspaceFileType.TEXT -> TextFilePreview(preview)
         else -> UnsupportedFilePreview(preview)
@@ -578,6 +579,7 @@ private fun WorkspaceFileType.label(): String = when (this) {
     WorkspaceFileType.PRESENTATION -> "演示文稿"
     WorkspaceFileType.AUDIO -> "音频"
     WorkspaceFileType.VIDEO -> "视频"
+    WorkspaceFileType.ARCHIVE -> "压缩包"
     WorkspaceFileType.OTHER -> "文件"
 }
 

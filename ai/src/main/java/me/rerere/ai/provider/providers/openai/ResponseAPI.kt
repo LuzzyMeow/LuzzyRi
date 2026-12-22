@@ -33,6 +33,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
@@ -57,9 +58,11 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.ProviderPerfTrace
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
+import me.rerere.ai.util.providerHttpFailure
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonObjectOrNull
@@ -121,20 +124,25 @@ class ResponseAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): TextGenerationResult = withContext(Dispatchers.IO) {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildRequestBody(
             capabilities = endpoint.capabilities,
             messages = messages,
             params = params,
             stream = false,
         )
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "openai-responses", params.model.modelId)
+        }
         val request = Request.Builder()
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .addHeader("Content-Type", "application/json")
             .build()
 
-        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "generateText", requestJson)
 
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
@@ -154,19 +162,24 @@ class ResponseAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams
     ): Flow<StreamChunk> = callbackFlow {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildRequestBody(
             capabilities = endpoint.capabilities,
             messages = messages,
             params = params,
             stream = true,
         )
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "openai-responses", params.model.modelId)
+        }
         val request = Request.Builder()
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .build()
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText", requestJson)
 
         val decoder = ResponseApiStreamDecoder()
 
@@ -206,13 +219,17 @@ class ResponseAPI(
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
                         println(bodyElement)
-                        exception = bodyElement.parseErrorDetail()
+                        exception = bodyElement.parseErrorDetail(response?.code)
                         Log.i(TAG, "onFailure: $exception")
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
                     e.printStackTrace()
+                    if (response != null) exception = providerHttpFailure(response.code, bodyRaw, t)
                 } finally {
+                    if (exception == null && response != null) {
+                        exception = providerHttpFailure(response.code, bodyRaw, t)
+                    }
                     close(exception)
                 }
             }
@@ -265,7 +282,7 @@ class ResponseAPI(
                         put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages).forEach { add(it) }
+                buildMessages(messages, params.model.inputModalities).forEach { add(it) }
             }
 
             // reasoning
@@ -343,7 +360,10 @@ class ResponseAPI(
         }.mergeCustomBody(params.customBody)
     }
 
-    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
+    internal fun buildMessages(
+        messages: List<UIMessage>,
+        inputModalities: List<Modality> = listOf(Modality.TEXT, Modality.IMAGE),
+    ) = buildJsonArray {
         messages
             .filter { message ->
                 message.role != MessageRole.SYSTEM && (
@@ -357,7 +377,7 @@ class ResponseAPI(
                 if (message.role == MessageRole.ASSISTANT) {
                     addAssistantItems(message)
                 } else {
-                    addUserItems(message)
+                    addUserItems(message, inputModalities)
                 }
             }
     }
@@ -437,6 +457,10 @@ class ResponseAPI(
                                 contentBuffer.add(part)
                             }
 
+                            is UIMessagePart.Audio -> {
+                                contentBuffer.add(UIMessagePart.Text("[Audio omitted from assistant history]"))
+                            }
+
                             is UIMessagePart.ServerTool -> {
                                 if (contentBuffer.isNotEmpty()) {
                                     addContentItem(MessageRole.ASSISTANT, contentBuffer)
@@ -490,6 +514,10 @@ class ResponseAPI(
                                                 put("type", "input_text")
                                                 put("text", part.text)
                                             })
+                                            is UIMessagePart.Audio -> add(buildJsonObject {
+                                                put("type", "input_text")
+                                                put("text", "[Audio omitted from tool history]")
+                                            })
                                             else -> {}
                                         }
                                     }
@@ -497,8 +525,13 @@ class ResponseAPI(
                             } else {
                                 put(
                                     "output",
-                                    tool.output.filterIsInstance<UIMessagePart.Text>()
-                                        .joinToString("\n") { it.text }
+                                    tool.output.joinToString("\n") { part ->
+                                        when (part) {
+                                            is UIMessagePart.Text -> part.text
+                                            is UIMessagePart.Audio -> "[Audio omitted from tool history]"
+                                            else -> ""
+                                        }
+                                    }
                                 )
                             }
                         })
@@ -541,14 +574,20 @@ class ResponseAPI(
         })
     }
 
-    private fun JsonArrayBuilder.addUserItems(message: UIMessage) {
-        val contentParts = message.parts.filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
+    private fun JsonArrayBuilder.addUserItems(message: UIMessage, inputModalities: List<Modality>) {
+        val contentParts = message.parts.filter {
+            it is UIMessagePart.Text || it is UIMessagePart.Image || it is UIMessagePart.Audio
+        }
         if (contentParts.isNotEmpty()) {
-            addContentItem(message.role, contentParts)
+            addContentItem(message.role, contentParts, inputModalities)
         }
     }
 
-    private fun JsonArrayBuilder.addContentItem(role: MessageRole, parts: List<UIMessagePart>) {
+    private fun JsonArrayBuilder.addContentItem(
+        role: MessageRole,
+        parts: List<UIMessagePart>,
+        inputModalities: List<Modality> = emptyList(),
+    ) {
         if (parts.isEmpty()) return
 
         add(buildJsonObject {
@@ -580,12 +619,49 @@ class ResponseAPI(
                                 })
                             }
 
+                            is UIMessagePart.Audio -> {
+                                if (role != MessageRole.USER || Modality.AUDIO !in inputModalities) {
+                                    add(buildJsonObject {
+                                        put("type", "input_text")
+                                        put("text", "[Audio omitted: the selected model does not declare audio input support]")
+                                    })
+                                } else {
+                                    part.encodeBase64(withPrefix = true)
+                                        .onSuccess { audio ->
+                                            if (audio.mimeType in RESPONSES_AUDIO_MIME_TYPES) {
+                                                add(buildJsonObject {
+                                                    put("type", "input_audio")
+                                                    put("audio_url", audio.base64)
+                                                    put("format", audio.format)
+                                                })
+                                            } else {
+                                                add(buildJsonObject {
+                                                    put("type", "input_text")
+                                                    put("text", "[Audio unavailable: OpenAI Responses does not accept ${audio.mimeType}]")
+                                                })
+                                            }
+                                        }
+                                        .onFailure { error ->
+                                            add(buildJsonObject {
+                                                put("type", "input_text")
+                                                put("text", "[Audio unavailable: ${error.message ?: "encoding failed"}]")
+                                            })
+                                        }
+                                }
+                            }
+
                             else -> {}
                         }
                     }
                 }
             }
         })
+    }
+
+    private companion object {
+        val RESPONSES_AUDIO_MIME_TYPES = setOf(
+            "audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm", "audio/pcm"
+        )
     }
 
     internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {

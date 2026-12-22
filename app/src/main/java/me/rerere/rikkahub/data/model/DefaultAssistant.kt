@@ -78,8 +78,10 @@ object DefaultAssistant {
         workspaceId = Uuid.parse(workspaceId),
         background = backgroundUrl.takeIf { it.isNotBlank() },
         backgroundOpacity = BACKGROUND_OPACITY,
+        boundSkills = defaultEnabledBuiltinSkillNames,
         enabledSkills = defaultEnabledBuiltinSkillNames,
         builtInSkillsSeen = builtinSkillNames,
+        agentTeamDefaultMigrationDone = true,
         allowConversationSystemPrompt = true,
         isBuiltIn = true,
     )
@@ -95,14 +97,30 @@ object DefaultAssistant {
             else -> null
         }
         val newSkills = defaultEnabledBuiltinSkillNames - assistant.builtInSkillsSeen
+        // boundSkills 是绑定真值：仅有 enabledSkills 的旧对象按旧绑定集合兼容提升一次；
+        // 已有 boundSkills 时丢弃不在绑定集合里的孤儿启用项，并把新内置默认技能绑定且启用。
+        val currentBoundSkills = when {
+            assistant.boundSkills.isEmpty() && assistant.enabledSkills.isNotEmpty() -> assistant.enabledSkills
+            else -> assistant.boundSkills
+        }
+        val currentEnabledSkills = assistant.enabledSkills.filterTo(LinkedHashSet()) {
+            it in currentBoundSkills
+        }
+        val nextBoundSkills = currentBoundSkills + newSkills
+        val nextEnabledSkills = currentEnabledSkills + newSkills
+        val migrateAgentTeamDefault = assistant.id == id && !assistant.agentTeamDefaultMigrationDone
         val fixedTools = if (assistant.id == id) {
             listOf(
                 LocalToolOption.BilibiliVideo,
                 LocalToolOption.Worldbook,
                 LocalToolOption.TimeInfo,
-                LocalToolOption.AgentTeam,
                 LocalToolOption.SemanticSearch,
             ) + FIXED_SYSTEM_TOOLS
+        } else {
+            emptyList()
+        }
+        val migratedTools: List<LocalToolOption> = if (migrateAgentTeamDefault) {
+            listOf(LocalToolOption.AgentTeam)
         } else {
             emptyList()
         }
@@ -120,7 +138,7 @@ object DefaultAssistant {
             enableWebSearch = true,
             timeReminderIntervalMinutes = 1,
             toolCallStrategy = ToolChoiceMode.AUTO,
-            localTools = (assistant.localTools + fixedTools).distinct()
+            localTools = (assistant.localTools + fixedTools + migratedTools).distinct()
                 .filter { phoneUseSupported || it != LocalToolOption.PhoneUse },
             modeInjectionIds = emptySet(),
             // 世界书绑定以世界书设置页为准；启动迁移写入的内置角色绑定必须保留
@@ -132,8 +150,10 @@ object DefaultAssistant {
             useAvatarAsBackground = false,
             memoryEmbeddingModelId = embedding,
             defaultEmbeddingPicked = assistant.defaultEmbeddingPicked || embedding != null,
-            enabledSkills = assistant.enabledSkills + newSkills,
+            boundSkills = nextBoundSkills,
+            enabledSkills = nextEnabledSkills,
             builtInSkillsSeen = assistant.builtInSkillsSeen + builtinSkillNames,
+            agentTeamDefaultMigrationDone = assistant.agentTeamDefaultMigrationDone || migrateAgentTeamDefault,
             isBuiltIn = true,
         )
     }

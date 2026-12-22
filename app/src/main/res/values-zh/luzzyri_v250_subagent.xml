@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_subagent_normal_memory_only_title">仅普通记忆模式可用</string>
+    <string name="luzzyri_v250_subagent_normal_memory_only_desc">仅普通记忆模式（NORMAL）支持子代理工具；RP 记忆模式角色不会暴露子代理工具。</string>
+    <string name="luzzyri_v250_subagent_provider_filter">供应商筛选</string>
+    <string name="luzzyri_v250_subagent_provider_all">全部供应商</string>
+    <string name="luzzyri_v250_subagent_unnamed_provider">未命名供应商</string>
+    <string name="luzzyri_v250_subagent_no_matching_models">当前筛选的供应商没有可用的聊天模型。</string>
+</resources>

@@ -130,7 +130,7 @@ class ChatGPTProviderTest {
                   "display_name": "GPT-5.5 mini",
                   "visibility": "list",
                   "supported_reasoning_levels": [],
-                  "input_modalities": ["text"]
+                  "input_modalities": ["text", "audio"]
                 },
                 {
                   "slug": "internal-model",
@@ -150,7 +150,7 @@ class ChatGPTProviderTest {
         assertEquals(listOf(ModelAbility.TOOL, ModelAbility.REASONING), full.abilities)
         assertEquals(272000, full.contextLength)
         val mini = models[1]
-        assertEquals(listOf(Modality.TEXT), mini.inputModalities)
+        assertEquals(listOf(Modality.TEXT, Modality.AUDIO), mini.inputModalities)
         assertEquals(listOf(ModelAbility.TOOL), mini.abilities)
     }
 

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.skills
 
 import java.io.File
 import java.util.zip.ZipFile
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.DefaultAssistant
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
@@ -66,20 +67,74 @@ class BuiltinSkillsTest {
         DefaultAssistant.defaultEnabledBuiltinSkillNames = setOf("luzzy-distill-skill")
         try {
             val defaults = DefaultAssistant.defaults()
+            assertTrue("luzzy-distill-skill" in defaults.boundSkills)
             assertTrue("luzzy-distill-skill" in defaults.enabledSkills)
             assertTrue("luzzy-distill-skill" in defaults.builtInSkillsSeen)
 
             val oldUser = DefaultAssistant.defaults().copy(
+                boundSkills = emptySet(),
                 enabledSkills = emptySet(),
                 builtInSkillsSeen = emptySet(),
             )
             val upgraded = DefaultAssistant.applyFixed(oldUser, embeddingModelId = null)
+            assertTrue("luzzy-distill-skill" in upgraded.boundSkills)
             assertTrue("luzzy-distill-skill" in upgraded.enabledSkills)
             assertTrue("luzzy-distill-skill" in upgraded.builtInSkillsSeen)
 
-            val unbound = upgraded.copy(enabledSkills = emptySet())
+            val unbound = upgraded.copy(boundSkills = emptySet(), enabledSkills = emptySet())
             val reapplied = DefaultAssistant.applyFixed(unbound, embeddingModelId = null)
+            assertFalse("luzzy-distill-skill" in reapplied.boundSkills)
             assertFalse("luzzy-distill-skill" in reapplied.enabledSkills)
+
+            val disabled = upgraded.copy(enabledSkills = emptySet())
+            val reappliedDisabled = DefaultAssistant.applyFixed(disabled, embeddingModelId = null)
+            assertTrue("luzzy-distill-skill" in reappliedDisabled.boundSkills)
+            assertFalse("luzzy-distill-skill" in reappliedDisabled.enabledSkills)
+        } finally {
+            DefaultAssistant.builtinSkillNames = previousNames
+            DefaultAssistant.defaultEnabledBuiltinSkillNames = previousEnabled
+        }
+    }
+
+    @Test
+    fun `default assistant fixed skills repair orphan enabled and legacy binding state`() {
+        val previousNames = DefaultAssistant.builtinSkillNames
+        val previousEnabled = DefaultAssistant.defaultEnabledBuiltinSkillNames
+        DefaultAssistant.builtinSkillNames = setOf("luzzy-distill-skill")
+        DefaultAssistant.defaultEnabledBuiltinSkillNames = setOf("luzzy-distill-skill")
+        try {
+            val seen = setOf("luzzy-distill-skill")
+            val orphaned = Assistant(
+                id = DefaultAssistant.id,
+                name = DefaultAssistant.NAME,
+                isBuiltIn = true,
+                boundSkills = setOf("manual"),
+                enabledSkills = setOf("manual", "orphan"),
+                builtInSkillsSeen = seen,
+            )
+            val repaired = DefaultAssistant.applyFixed(orphaned, embeddingModelId = null)
+            assertEquals(setOf("manual"), repaired.boundSkills)
+            assertEquals(setOf("manual"), repaired.enabledSkills)
+
+            val legacyEnabledOnly = Assistant(
+                id = DefaultAssistant.id,
+                name = DefaultAssistant.NAME,
+                isBuiltIn = true,
+                enabledSkills = setOf("legacy"),
+                builtInSkillsSeen = seen,
+            )
+            val promoted = DefaultAssistant.applyFixed(legacyEnabledOnly, embeddingModelId = null)
+            assertEquals(setOf("legacy"), promoted.boundSkills)
+            assertEquals(setOf("legacy"), promoted.enabledSkills)
+
+            val newDefault = Assistant(
+                id = DefaultAssistant.id,
+                name = DefaultAssistant.NAME,
+                isBuiltIn = true,
+            )
+            val withNewDefault = DefaultAssistant.applyFixed(newDefault, embeddingModelId = null)
+            assertEquals(setOf("luzzy-distill-skill"), withNewDefault.boundSkills)
+            assertEquals(setOf("luzzy-distill-skill"), withNewDefault.enabledSkills)
         } finally {
             DefaultAssistant.builtinSkillNames = previousNames
             DefaultAssistant.defaultEnabledBuiltinSkillNames = previousEnabled

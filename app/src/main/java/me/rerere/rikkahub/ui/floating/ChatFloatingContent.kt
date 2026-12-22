@@ -79,6 +79,7 @@ import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.service.ChatError
@@ -366,7 +367,8 @@ private fun PendingToolCard(
     onApproval: (approved: Boolean) -> Unit,
     onOpenConversation: () -> Unit,
 ) {
-    val isAskUser = tool.toolName == ASK_USER_TOOL_NAME
+    val effectiveToolCall = resolveEffectiveToolCall(tool)
+    val isAskUser = effectiveToolCall.toolName == ASK_USER_TOOL_NAME
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -379,14 +381,14 @@ private fun PendingToolCard(
                 text = if (isAskUser) {
                     stringResource(R.string.floating_chat_ask_user)
                 } else {
-                    stringResource(R.string.floating_chat_tool_request, tool.toolName.substringAfterLast("__"))
+                    stringResource(R.string.floating_chat_tool_request, effectiveToolCall.toolName.substringAfterLast("__"))
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
-            if (!isAskUser && tool.input.isNotBlank()) {
+            if (!isAskUser && effectiveToolCall.arguments.toString().isNotBlank()) {
                 Text(
-                    text = tool.input.take(300),
+                    text = effectiveToolCall.arguments.toString().take(300),
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
@@ -495,7 +497,8 @@ private fun FloatingChatUiState.statusText(): String {
     if (!generating) {
         return when {
             error != null -> error.title ?: error.error.message ?: stringResource(R.string.floating_chat_status_failed)
-            pendingTools.any { it.toolName == ASK_USER_TOOL_NAME } -> stringResource(R.string.floating_chat_status_awaiting_answer)
+            pendingTools.any { resolveEffectiveToolCall(it).toolName == ASK_USER_TOOL_NAME } ->
+                stringResource(R.string.floating_chat_status_awaiting_answer)
             pendingTools.isNotEmpty() -> stringResource(R.string.floating_chat_status_awaiting_approval)
             hasReply -> stringResource(R.string.floating_chat_status_done)
             else -> stringResource(R.string.floating_chat_status_idle)

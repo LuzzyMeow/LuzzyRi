@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
@@ -38,6 +40,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.utils.PerfTrace
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.GroupSpeakingMode
 import me.rerere.rikkahub.data.model.MessageNode
@@ -267,12 +270,23 @@ class GroupChatExecutor(
         run: GroupChatRunEntity,
         resumeFromCursor: Int?,
     ) {
+        val groupRunStartedAt = PerfTrace.nowNanos()
+        var completedMemberRuns = 0L
+        var firstMemberCompleted = false
+        var runOutcome = "finished"
         try {
-            val conversation = conversationRepository.getConversationById(conversationId) ?: return
+            val conversation = conversationRepository.getConversationById(conversationId) ?: run {
+                runOutcome = "not_found"
+                return
+            }
             val settings = settingsStore.awaitLoaded()
-            val group = settings.assistants.firstOrNull { it.id == conversation.assistantId && it.isGroup } ?: return
+            val group = settings.assistants.firstOrNull { it.id == conversation.assistantId && it.isGroup } ?: run {
+                runOutcome = "not_found"
+                return
+            }
             val members = settings.groupMembers(group)
             if (members.size < 2) {
+                runOutcome = "failed"
                 failRun(run, group.id.toString(), "群聊至少需要 2 名成员")
                 return
             }
@@ -301,16 +315,48 @@ class GroupChatExecutor(
             } else null
             if (singleTarget != null) {
                 val effective = settings.effectiveGroupMemberAssistant(group, singleTarget)
-                val reply = runMemberTurn(
-                    settings = settings,
-                    conversation = conversationState,
-                    group = group,
-                    member = singleTarget,
-                    effective = effective,
-                    userNodeId = userNodeId,
-                    runId = run.id,
+                val memberStartedAt = PerfTrace.nowNanos()
+                PerfTrace.record(
+                    name = "group.member.started",
+                    startedAtNanos = memberStartedAt,
+                    counters = mapOf("member_index" to 0L),
+                    labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
                 )
-                if (reply.spoken && reply.text.isNotBlank()) {
+                val reply = try {
+                    runMemberTurn(
+                        settings = settings,
+                        conversation = conversationState,
+                        group = group,
+                        member = singleTarget,
+                        effective = effective,
+                        userNodeId = userNodeId,
+                        historyRounds = group.groupHistoryRounds,
+                        runId = run.id,
+                    )
+                } catch (error: Throwable) {
+                    PerfTrace.record(
+                        name = "group.member.completed",
+                        startedAtNanos = memberStartedAt,
+                        counters = mapOf("member_index" to 0L),
+                        labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
+                        outcome = if (error is CancellationException) "cancelled" else "failed",
+                    )
+                    throw error
+                }
+                completedMemberRuns++
+                PerfTrace.record(
+                    name = "group.member.completed",
+                    startedAtNanos = memberStartedAt,
+                    counters = mapOf("member_index" to 0L),
+                    labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
+                )
+                PerfTrace.record(
+                    name = "group.first_member.completed",
+                    startedAtNanos = groupRunStartedAt,
+                    counters = mapOf("member_count" to completedMemberRuns),
+                )
+                firstMemberCompleted = true
+                if (groupReplyShouldBeAppended(reply.spoken, reply.text)) {
                     val finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
                     val replyParts = reply.parts.ifEmpty { listOf(UIMessagePart.Text(reply.text)) }
                     val targetIndex = conversationState.messageNodes.indexOfFirst { it.id == targetAssistantNodeId }
@@ -385,6 +431,29 @@ class GroupChatExecutor(
                 val memberId = planned[cursor]
                 val member = members.firstOrNull { it.id == memberId }
                     ?: run { cursor += 1; continue }
+                conversationState = conversationRepository.getConversationById(conversationId) ?: return
+                val priorRepliesByMember = planned.take(cursor).count { it == memberId }
+                if (groupReplyWasAlreadyAppended(
+                        conversation = conversationState,
+                        userNodeId = userNodeId,
+                        memberId = memberId,
+                        priorRepliesByMember = priorRepliesByMember,
+                    )
+                ) {
+                    cursor += 1
+                    currentRound = cursor / members.size.coerceAtLeast(1)
+                    runDao.updateProgress(
+                        id = persisted.id,
+                        cursor = cursor,
+                        roundIndex = currentRound,
+                        speakerIndex = cursor % members.size.coerceAtLeast(1),
+                        guardCount = guard,
+                        status = GroupRunStatus.RUNNING,
+                        error = null,
+                    )
+                    _live.value = _live.value.copy(cursor = cursor, guardCount = guard, roundIndex = currentRound)
+                    continue
+                }
                 val effective = settings.effectiveGroupMemberAssistant(group, member)
                 publishProgress(
                     run = persisted,
@@ -396,7 +465,15 @@ class GroupChatExecutor(
                     guard = guard,
                     roundIndex = currentRound,
                 )
+                var memberStartedAt = 0L
                 val reply = try {
+                    memberStartedAt = PerfTrace.nowNanos()
+                    PerfTrace.record(
+                        name = "group.member.started",
+                        startedAtNanos = memberStartedAt,
+                        counters = mapOf("member_index" to cursor.toLong()),
+                        labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
+                    )
                     runMemberTurn(
                         settings = settings,
                         conversation = conversationState,
@@ -404,17 +481,54 @@ class GroupChatExecutor(
                         member = member,
                         effective = effective,
                         userNodeId = userNodeId,
+                        historyRounds = group.groupHistoryRounds,
                         runId = run.id,
-                    )
+                    ).also {
+                        completedMemberRuns++
+                        PerfTrace.record(
+                            name = "group.member.completed",
+                            startedAtNanos = memberStartedAt,
+                            counters = mapOf("member_index" to cursor.toLong()),
+                            labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
+                        )
+                        if (!firstMemberCompleted) {
+                            firstMemberCompleted = true
+                            PerfTrace.record(
+                                name = "group.first_member.completed",
+                                startedAtNanos = groupRunStartedAt,
+                                counters = mapOf("member_count" to completedMemberRuns),
+                            )
+                        }
+                    }
                 } catch (e: CancellationException) {
+                    runOutcome = "cancelled"
+                    if (memberStartedAt != 0L) {
+                        PerfTrace.record(
+                            name = "group.member.completed",
+                            startedAtNanos = memberStartedAt,
+                            counters = mapOf("member_index" to cursor.toLong()),
+                            labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
+                            outcome = "cancelled",
+                        )
+                    }
                     throw e
                 } catch (e: Throwable) {
+                    runOutcome = "failed"
+                    if (memberStartedAt != 0L) {
+                        PerfTrace.record(
+                            name = "group.member.completed",
+                            startedAtNanos = memberStartedAt,
+                            counters = mapOf("member_index" to cursor.toLong()),
+                            labels = mapOf("speaking_mode" to group.groupSpeakingMode.name),
+                            outcome = "failed",
+                        )
+                    }
                     throw IllegalStateException(
                         "群成员「${member.name.ifBlank { "成员" }}」失败：${e.message ?: e::class.simpleName}",
                         e,
                     )
                 }
-                if (reply.spoken && reply.text.isNotBlank()) {
+                if (groupReplyShouldBeAppended(reply.spoken, reply.text)) {
                     if (conversationRepository.getConversationById(conversationId) == null) return
                     val finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
                     val replyParts = reply.parts.ifEmpty { listOf(UIMessagePart.Text(reply.text)) }
@@ -460,6 +574,7 @@ class GroupChatExecutor(
             }
             finishRun(persisted, group.id.toString(), planned, cursor)
         } catch (e: CancellationException) {
+            runOutcome = "cancelled"
             withContext(NonCancellable) {
                 val latest = runDao.findLatest(run.conversationId)
                 val id = latest?.id ?: run.id
@@ -484,12 +599,20 @@ class GroupChatExecutor(
             }
             throw e
         } catch (e: Throwable) {
+            runOutcome = "failed"
             withContext(NonCancellable) {
                 val latest = runDao.findLatest(run.conversationId) ?: run
                 failRun(latest, latest.groupId.ifBlank { _live.value.groupId }, e.message?.take(1024))
             }
         } finally {
             withContext(NonCancellable) {
+                PerfTrace.record(
+                    name = "group.turn.finished",
+                    startedAtNanos = groupRunStartedAt,
+                    counters = mapOf("completed_member_runs" to completedMemberRuns),
+                    labels = mapOf("result" to runOutcome),
+                    outcome = runOutcome,
+                )
                 runCatching { onRunFinished?.invoke(conversationId) }
             }
         }
@@ -570,6 +693,7 @@ class GroupChatExecutor(
         member: Assistant,
         effective: Assistant,
         userNodeId: Uuid,
+        historyRounds: Int,
         runId: String,
     ): MemberReply {
         val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id }
@@ -612,7 +736,12 @@ class GroupChatExecutor(
             emptyList()
         }
         val decisionToolNames = decisionTools.mapTo(HashSet()) { it.name }
-        val memberConversation = buildGroupMemberConversation(conversation, member)
+        val memberConversation = buildGroupMemberConversation(
+            conversation = conversation,
+            member = member,
+            userNodeId = userNodeId,
+            historyRounds = historyRounds,
+        )
         val baseSystem = buildString {
             append(effective.systemPrompt.trim())
             appendLine()
@@ -650,8 +779,7 @@ class GroupChatExecutor(
             messages = memberConversation.currentMessages,
             processingStatus = MutableStateFlow(null),
         )
-        val request = baseRequest.copy(
-            tools = baseRequest.tools.filterNot { it.name in decisionToolNames } + decisionTools,
+        val request = baseRequest.withGroupDecisionTools(decisionTools).copy(
             stream = false,
             maxSteps = if (selfDecide) 32 else 96,
         )
@@ -689,7 +817,7 @@ class GroupChatExecutor(
 
             override suspend fun shouldPause(message: UIMessage): Boolean = baseHooks.shouldPause(message)
         }
-        runAgent(request, hooks).collect { event ->
+        runAgent(request, hooks).onGroupMemberDispatcher().collect { event ->
             when (event) {
                 is AgentEvent.MessageUpdated -> {
                     finalText = event.message.parts.filterIsInstance<UIMessagePart.Text>()
@@ -750,6 +878,21 @@ class GroupChatExecutor(
     }
 }
 
+internal fun me.rerere.ai.agent.AgentRequest.withGroupDecisionTools(
+    decisionTools: List<Tool>,
+): me.rerere.ai.agent.AgentRequest {
+    if (decisionTools.isEmpty()) return this
+    val decisionNames = decisionTools.mapTo(HashSet()) { it.name }
+    val registered = (tools.filterNot { it.name in decisionNames } + decisionTools).distinctBy { it.name }
+    val exposed = exposedTools?.let { current ->
+        (current.filterNot { it.name in decisionNames } + decisionTools).distinctBy { it.name }
+    }
+    return copy(tools = registered, exposedTools = exposed)
+}
+
+internal fun <T> kotlinx.coroutines.flow.Flow<T>.onGroupMemberDispatcher(): kotlinx.coroutines.flow.Flow<T> =
+    flowOn(Dispatchers.IO)
+
 /**
  * 群聊成员上下文投影（对齐 Operit2 `getMemoryFromMessages`）：
  * - 用户消息保持原样；
@@ -760,17 +903,68 @@ class GroupChatExecutor(
 internal fun buildGroupMemberConversation(
     conversation: Conversation,
     member: Assistant,
+    userNodeId: Uuid? = null,
+    historyRounds: Int = DEFAULT_GROUP_HISTORY_ROUNDS,
 ): Conversation {
-    val nodes = conversation.messageNodes.map { node ->
+    val sourceNodes = conversation.messageNodes
+    val currentMessages = sourceNodes.map { it.currentMessage }
+    val userIndices = currentMessages.indices.filter { index ->
+        currentMessages[index].isGroupConversationUserMessage()
+    }
+    val triggerIndex = userNodeId?.let { id -> sourceNodes.indexOfFirst { it.id == id } }
+        ?.takeIf { it >= 0 }
+    val triggerMessage = triggerIndex?.let(currentMessages::get)
+    val currentUserIndex = when {
+        triggerIndex != null && triggerMessage?.isGroupConversationUserMessage() == true -> triggerIndex
+        triggerIndex != null && triggerMessage?.role == MessageRole.ASSISTANT ->
+            userIndices.lastOrNull { it < triggerIndex }
+        else -> userIndices.lastOrNull()
+    }
+    val selectedIndices = if (currentUserIndex == null) {
+        if (triggerIndex != null && triggerMessage?.role == MessageRole.ASSISTANT) {
+            (0 until triggerIndex).toSet()
+        } else {
+            sourceNodes.indices.toSet()
+        }
+    } else {
+        val firstUserIndex = userIndices.firstOrNull() ?: currentUserIndex
+        val historicalUserIndices = userIndices.filter { it < currentUserIndex }
+        val retainedHistoricalStarts = historicalUserIndices.takeLast(effectiveGroupHistoryRounds(historyRounds))
+        val openingIndices = (0 until firstUserIndex).toSet()
+        val retainedHistoricalIndices = retainedHistoricalStarts.flatMap { start ->
+            val end = historicalUserIndices.firstOrNull { it > start } ?: currentUserIndex
+            (start until end).toList()
+        }.toSet()
+        val currentTurnEnd = when {
+            triggerIndex != null && triggerMessage?.role == MessageRole.ASSISTANT -> triggerIndex
+            else -> userIndices.firstOrNull { it > currentUserIndex } ?: sourceNodes.size
+        }
+        val currentMemberReplyIndex = if (triggerMessage?.role == MessageRole.USER) {
+            (currentUserIndex + 1 until currentTurnEnd).firstOrNull { index ->
+                val message = currentMessages[index]
+                message.role == MessageRole.ASSISTANT && message.authorAssistantId == member.id
+            }
+        } else {
+            null
+        }
+        val currentEnd = currentMemberReplyIndex ?: currentTurnEnd
+        openingIndices + retainedHistoricalIndices + (currentUserIndex until currentEnd)
+    }
+    val nodes = selectedIndices.sorted().mapNotNull { index ->
+        val node = sourceNodes[index]
         val message = node.currentMessage
         if (message.role != MessageRole.ASSISTANT) {
             node
         } else if (message.authorAssistantId == null || message.authorAssistantId == member.id) {
             node
         } else {
-            val onlySpeech = message.parts.filterIsInstance<UIMessagePart.Text>()
-                .joinToString("\n") { it.text.trim() }.trim()
-            if (onlySpeech.isEmpty()) node else node.copy(
+            val onlySpeech = if (message.isSynthetic || message.isContextCheckpoint || message.isNoticeOnly) {
+                ""
+            } else {
+                message.parts.filterIsInstance<UIMessagePart.Text>()
+                    .joinToString("\n") { it.text.trim() }.trim()
+            }
+            if (onlySpeech.isEmpty()) null else node.copy(
                 messages = listOf(
                     UIMessage(
                         role = MessageRole.USER,
@@ -792,3 +986,34 @@ internal fun buildGroupMemberConversation(
     }
     return conversation.copy(messageNodes = nodes, assistantId = member.id)
 }
+
+internal const val DEFAULT_GROUP_HISTORY_ROUNDS = 20
+internal const val MAX_GROUP_HISTORY_ROUNDS = 200
+
+internal fun effectiveGroupHistoryRounds(configuredRounds: Int): Int =
+    if (configuredRounds <= 0) DEFAULT_GROUP_HISTORY_ROUNDS
+    else configuredRounds.coerceIn(1, MAX_GROUP_HISTORY_ROUNDS)
+
+internal fun groupReplyShouldBeAppended(spoken: Boolean, text: String): Boolean =
+    spoken && text.isNotBlank()
+
+internal fun groupReplyWasAlreadyAppended(
+    conversation: Conversation,
+    userNodeId: Uuid,
+    memberId: Uuid,
+    priorRepliesByMember: Int,
+): Boolean {
+    val userIndex = conversation.messageNodes.indexOfFirst { it.id == userNodeId }
+    if (userIndex < 0) return false
+    val committedReplies = conversation.messageNodes.drop(userIndex + 1)
+        .takeWhile { !it.currentMessage.isGroupConversationUserMessage() }
+        .count { node ->
+            val message = node.currentMessage
+            message.role == MessageRole.ASSISTANT && message.authorAssistantId == memberId
+        }
+    return committedReplies > priorRepliesByMember
+}
+
+private fun UIMessage.isGroupConversationUserMessage(): Boolean =
+    role == MessageRole.USER && authorAssistantId == null &&
+        !isSynthetic && !isContextCheckpoint && !isNoticeOnly

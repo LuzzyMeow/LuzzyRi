@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,12 +32,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,9 +55,11 @@ import me.rerere.rikkahub.ui.components.ui.UpdateAvailableDialog
 import me.rerere.rikkahub.ui.components.update.UpdateDownloadSheet
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.utils.UpdateDownload
-import me.rerere.rikkahub.utils.UpdateInfo
 import me.rerere.rikkahub.ui.pages.bilibili.BilibiliLoginPage
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -73,12 +78,16 @@ import coil3.svg.SvgDecoder
 import me.rerere.ui.toast.Toaster
 import me.rerere.ui.toast.rememberToasterState
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
-import me.rerere.rikkahub.data.files.hasChatDraft
+import me.rerere.rikkahub.data.files.chatDraftStore
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
@@ -115,7 +124,14 @@ import me.rerere.rikkahub.ui.pages.preview.PreviewSource
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.rikkahub.ui.pages.group.GroupChatListPage
+import me.rerere.rikkahub.ui.pages.group.ColdStartDestination
+import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
 import me.rerere.rikkahub.ui.pages.group.GroupDetailPage
+import me.rerere.rikkahub.ui.pages.group.effectiveAssistantForNewConversation
+import me.rerere.rikkahub.ui.pages.group.coldStartOpeningConversationId
+import me.rerere.rikkahub.ui.pages.group.groupRequiresOpeningSelection
+import me.rerere.rikkahub.ui.pages.group.resolveColdStartDestination
+import me.rerere.rikkahub.ui.pages.group.shouldRenderChatPageForColdStart
 import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
@@ -141,7 +157,6 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSearchDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSubAgentPage
-import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
@@ -158,8 +173,23 @@ private const val TAG = "RouteActivity"
 private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
 
-/** 更新提示在每次进程生命周期里只检查一次，避免旋转屏幕或恢复 Activity 时重复请求 GitHub。 */
-private var updatePromptedInProcess = false
+/**
+ * 更新检查的进程内状态：
+ * - 每次冷启动立即检查；从后台回到前台超过冷却期也会重新检查；
+ * - 同一版本在当前进程里只提示一次，用户点“稍后/关闭”后旋转或切回不重复弹窗；
+ * - 出现更高版本时会重新提示。当前弹窗与忽略状态由 UpdateChecker 统一持有，
+ *   启动检查与关于页手动检查共用同一状态，避免同时弹出两个更新窗口。
+ */
+private const val UPDATE_FOREGROUND_CHECK_COOLDOWN_MILLIS = 60_000L
+private var lastUpdateForegroundCheckAtMillis = 0L
+private var updateCheckInProcess = false
+
+internal fun shouldQueueIntentUntilNavigationReady(action: String?, hasConversationId: Boolean): Boolean =
+    hasConversationId ||
+        action == ACTION_TRANSLATE ||
+        action == Intent.ACTION_SEND ||
+        action == Intent.ACTION_SEND_MULTIPLE ||
+        action == Intent.ACTION_PROCESS_TEXT
 
 private fun Intent.sharedUris(): List<Uri> = buildList {
     fun addUri(uri: Uri?) {
@@ -295,7 +325,13 @@ class RouteActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { explicitConversationId = it }
         val backStack = navStack ?: run {
             // Compose 尚未创建导航栈，待就绪后处理。
-            pendingIntents.addLast(intent)
+            if (shouldQueueIntentUntilNavigationReady(
+                    action = intent.action,
+                    hasConversationId = intent.getStringExtra(EXTRA_CONVERSATION_ID) != null,
+                )
+            ) {
+                pendingIntents.addLast(intent)
+            }
             return
         }
         val destination = when (intent.action) {
@@ -333,20 +369,47 @@ class RouteActivity : ComponentActivity() {
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
         val conversationRepository = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
-        var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        val updateScope = rememberCoroutineScope()
+        val availableUpdate by updateChecker.activeUpdatePrompt.collectAsStateWithLifecycle()
         var downloadTarget by remember { mutableStateOf<UpdateDownload?>(null) }
-        // 启动后异步检测一次：Play 版交给商店；失败静默；设置页旧的暂停时间仅作兼容。
-        LaunchedEffect(Unit) {
-            if (updatePromptedInProcess) return@LaunchedEffect
-            updatePromptedInProcess = true
-            if (BuildConfig.IS_PLAY_STORE) return@LaunchedEffect
-            val loaded = settingsStore.awaitLoaded()
-            if (loaded.init) return@LaunchedEffect
-            if (loaded.displaySetting.updateCheckDisabledUntilEpochMillis > System.currentTimeMillis()) {
-                return@LaunchedEffect
+
+        // 启动/回到前台时异步检测：Play 版交给商店；失败静默；旧的暂停时间设置兼容保留。
+        suspend fun runUpdateCheck() {
+            if (BuildConfig.IS_PLAY_STORE || updateCheckInProcess) return
+            updateCheckInProcess = true
+            try {
+                val loaded = settingsStore.awaitLoaded()
+                if (loaded.init) return
+                if (loaded.displaySetting.updateCheckDisabledUntilEpochMillis > System.currentTimeMillis()) {
+                    return
+                }
+                updateChecker.checkForUpdateForStartup()
+            } finally {
+                updateCheckInProcess = false
             }
-            availableUpdate = updateChecker.checkForUpdate()
         }
+
+        DisposableEffect(lifecycleOwner) {
+            fun checkIfDue(force: Boolean) {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastUpdateForegroundCheckAtMillis < UPDATE_FOREGROUND_CHECK_COOLDOWN_MILLIS) {
+                    return
+                }
+                lastUpdateForegroundCheckAtMillis = now
+                updateScope.launch { runUpdateCheck() }
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    checkIfDue(force = false)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            // 首次组合时无需等待 ON_START 回调；冷启动立即检测一次。
+            checkIfDue(force = lastUpdateForegroundCheckAtMillis == 0L)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+
         LaunchedEffect(tts) {
             eventBus.events.collect { event ->
                 when (event) {
@@ -359,9 +422,11 @@ class RouteActivity : ComponentActivity() {
         }
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()
 
-        val startScreen = remember {
-            val lastId = readStringPreference("lastConversationId", null)?.let(Uuid::parseOrNull)
-            Screen.Chat(id = (lastId ?: Uuid.random()).toString())
+        val initialConversationId = remember {
+            readStringPreference("lastConversationId", null)?.let(Uuid::parseOrNull) ?: Uuid.random()
+        }
+        val startScreen = remember(initialConversationId) {
+            Screen.Chat(id = initialConversationId.toString())
         }
 
         val backStack = rememberNavBackStack(startScreen)
@@ -374,18 +439,97 @@ class RouteActivity : ComponentActivity() {
             }
             if (backStack.isEmpty()) backStack.add(startScreen)
         }
+        var coldStartResolved by remember {
+            mutableStateOf(explicitConversationId != null || pendingIntents.isNotEmpty())
+        }
+        var coldStartGroup by remember { mutableStateOf<Assistant?>(null) }
+        var coldStartGroupConversationId by remember { mutableStateOf<Uuid?>(null) }
         LaunchedEffect(Unit) {
-            if (explicitConversationId != null) return@LaunchedEffect
-            if (backStack.lastOrNull() != startScreen || hasChatDraft(Uuid.parse(startScreen.id))) {
-                return@LaunchedEffect
-            }
-            val assistantId = settingsStore.awaitLoaded().assistantId
-            val latest = conversationRepository.getLatestConversationWithMessages(assistantId)
-                ?: return@LaunchedEffect
-            val target = Screen.Chat(latest.id.toString())
-            if (backStack.lastOrNull() == startScreen && startScreen != target) {
-                backStack.clear()
-                backStack.add(target)
+            try {
+                if (coldStartResolved) return@LaunchedEffect
+                if (explicitConversationId != null || pendingIntents.isNotEmpty()) {
+                    coldStartResolved = true
+                    return@LaunchedEffect
+                }
+                val loadedSettings = settingsStore.awaitLoaded()
+                val startChatScreen = backStack.lastOrNull() as? Screen.Chat
+                    ?: return@LaunchedEffect
+                val startId = Uuid.parse(startChatScreen.id)
+                val draftStore = chatDraftStore()
+                val hasDraft = !draftStore.read(startId).isEmpty
+                val pendingOwnerId = draftStore.pendingNewConversationOwner(startId)
+                val currentAssistant = loadedSettings.getCurrentAssistant()
+                val effectiveAssistant = effectiveAssistantForNewConversation(
+                    settings = loadedSettings,
+                    pendingOwnerId = pendingOwnerId,
+                    hasDraft = hasDraft,
+                    currentAssistant = currentAssistant,
+                )
+                val needsOpeningGate = effectiveAssistant?.let {
+                    groupRequiresOpeningSelection(it, loadedSettings)
+                } == true
+                if (!needsOpeningGate) {
+                    // Roles and groups without opening candidates keep the legacy behavior:
+                    // show the chat page immediately and redirect to the latest conversation.
+                    coldStartResolved = true
+                    if (!hasDraft) {
+                        val latest = conversationRepository.getLatestConversationWithMessages(currentAssistant.id)
+                        if (latest != null && backStack.lastOrNull() == startChatScreen) {
+                            val target = Screen.Chat(latest.id.toString())
+                            if (target != startChatScreen) {
+                                backStack.clear()
+                                backStack.add(target)
+                            }
+                        }
+                    }
+                    return@LaunchedEffect
+                }
+                val latest = if (!hasDraft) {
+                    conversationRepository.getLatestConversationWithMessages(currentAssistant.id)
+                } else {
+                    null
+                }
+                val preferredConversation = if (latest == null) {
+                    conversationRepository.getConversationById(startId)
+                } else {
+                    null
+                }
+                when (val destination = resolveColdStartDestination(
+                    startConversationId = startId,
+                    hasExplicitConversation = false,
+                    hasDraft = hasDraft,
+                    conversationExists = preferredConversation != null,
+                    conversationAssistantId = preferredConversation?.assistantId,
+                    latestConversationId = latest?.id,
+                    pendingOwnerId = pendingOwnerId,
+                    currentAssistant = currentAssistant,
+                    settings = loadedSettings,
+                )) {
+                    is ColdStartDestination.OpenConversation -> {
+                        if (destination.conversationId != startId && backStack.lastOrNull() == startChatScreen) {
+                            backStack.clear()
+                            backStack.add(Screen.Chat(destination.conversationId.toString()))
+                        }
+                    }
+                    is ColdStartDestination.LaunchGroupOpening -> {
+                        if (backStack.lastOrNull() == startChatScreen) {
+                            coldStartGroupConversationId = coldStartOpeningConversationId(
+                                startConversationId = destination.conversationId,
+                                groupId = destination.group.id,
+                                existingConversationAssistantId = preferredConversation?.assistantId,
+                            )
+                            coldStartGroup = destination.group
+                            backStack.clear()
+                            backStack.add(Screen.Assistant)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "resolve cold start destination failed", e)
+            } finally {
+                coldStartResolved = true
             }
         }
         SideEffect {
@@ -443,14 +587,26 @@ class RouteActivity : ComponentActivity() {
                                 metadata = NavDisplay.transitionSpec { fadeIn(tween(previewEnterDuration)) togetherWith fadeOut(tween(previewExitDuration)) }
                                     + NavDisplay.popTransitionSpec { fadeIn(tween(previewEnterDuration)) togetherWith fadeOut(tween(previewExitDuration)) }
                             ) { key ->
-                                ChatPage(
-                                    id = Uuid.parse(key.id),
-                                    text = key.text,
-                                    files = key.files.distinct().map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) },
-                                    fileNames = key.fileNames,
-                                    fileMimes = key.fileMimes,
-                                )
+                                if (!shouldRenderChatPageForColdStart(
+                                        coldStartResolved = coldStartResolved,
+                                        openingSelectionActive = coldStartGroup != null,
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(MaterialTheme.colorScheme.background)
+                                    )
+                                } else {
+                                    ChatPage(
+                                        id = Uuid.parse(key.id),
+                                        text = key.text,
+                                        files = key.files.distinct().map { it.toUri() },
+                                        nodeId = key.nodeId?.let { Uuid.parse(it) },
+                                        fileNames = key.fileNames,
+                                        fileMimes = key.fileMimes,
+                                    )
+                                }
                             }
 
                             entry<Screen.ShareHandler> { key ->
@@ -610,10 +766,6 @@ class RouteActivity : ComponentActivity() {
                                 SettingFilesPage()
                             }
 
-                            entry<Screen.SettingWeb> {
-                                SettingWebPage()
-                            }
-
                             entry<Screen.Log> {
                                 LogPage()
                             }
@@ -748,14 +900,15 @@ class RouteActivity : ComponentActivity() {
                             publishedAt = update.publishedAt,
                             source = update.source,
                             onDownload = {
-                                availableUpdate = null
+                                updateChecker.dismissUpdatePrompt(update)
                                 downloadTarget = update.downloads.firstOrNull()
                             },
                             onIgnore = {
-                                availableUpdate = null
                                 updateChecker.ignoreVersion(update)
                             },
-                            onDismissRequest = { availableUpdate = null },
+                            onDismissRequest = {
+                                updateChecker.dismissUpdatePrompt(update)
+                            },
                         )
                     }
                     downloadTarget?.let { download ->
@@ -765,6 +918,22 @@ class RouteActivity : ComponentActivity() {
                             onDismissRequest = { downloadTarget = null },
                         )
                     }
+                    GroupChatConversationLauncher(
+                        group = coldStartGroup,
+                        settings = settings,
+                        visible = coldStartGroup != null,
+                        preferredConversationId = coldStartGroupConversationId,
+                        onDismiss = {
+                            coldStartGroup = null
+                            coldStartGroupConversationId = null
+                        },
+                        onCreated = { conversationId ->
+                            coldStartGroup = null
+                            coldStartGroupConversationId = null
+                            backStack.clear()
+                            backStack.add(Screen.Chat(id = conversationId.toString()))
+                        },
+                    )
                     Toaster(
                         state = toastState,
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -926,9 +1095,6 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingFiles : Screen
-
-    @Serializable
-    data object SettingWeb : Screen
 
     @Serializable
     data object Log : Screen

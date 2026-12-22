@@ -304,9 +304,9 @@
   <string name="provider_key_protocol">Protocol</string>
   <string name="provider_key_concurrency">Concurrency limit</string>
   <string name="provider_key_concurrency_hint">0 = unlimited</string>
-  <string name="provider_key_spend_limit">Spend limit (USD)</string>
-  <string name="provider_key_spend_hint">0 = unlimited. Spend is estimated locally from the model pricing published by the site.</string>
-  <string name="provider_key_spent">Used $%1$s</string>
+  <string name="provider_key_spend_limit">Spend limit (CNY)</string>
+  <string name="provider_key_spend_hint">0 = unlimited. Accumulated locally from your model pricing.</string>
+  <string name="provider_key_spent">Used %1$s</string>
   <string name="provider_key_usage">%1$d requests · %2$d tokens</string>
   <string name="provider_key_reset_usage">Reset usage</string>
   <string name="provider_key_enabled">Enabled</string>

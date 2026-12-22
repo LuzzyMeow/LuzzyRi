@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="luzzy_user_avatar_inject_title">注入用户头像</string>
+  <string name="luzzy_user_avatar_inject_desc">用户头像也可随用户信息注入给助手，需助手配置的模型支持图片输入。</string>
+  <string name="luzzy_user_avatar_inject_unavailable">仅本地上传的头像可注入；需助手配置的模型支持图片输入。</string>
+  <string name="luzzy_user_avatar_inject_model_unsupported">当前模型不支持图片输入，无法注入头像。</string>
+</resources>

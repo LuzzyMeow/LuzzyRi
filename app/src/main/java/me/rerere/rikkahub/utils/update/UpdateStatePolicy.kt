@@ -106,7 +106,8 @@ object UpdateStateCodec {
 }
 
 object UpdateCachePolicy {
-    const val DEFAULT_TTL_MILLIS = 6L * 60 * 60 * 1000
+    /** 只缓存“严格高于本地版本”的候选，且缓存较短时间，避免新 Release 被旧结果挡住。 */
+    const val DEFAULT_TTL_MILLIS = 30L * 60 * 1000
 
     fun isValid(
         record: UpdateCacheRecord,
@@ -122,12 +123,23 @@ object UpdateCachePolicy {
         if (nowMillis < record.fetchedAtEpochMillis) return false
         if (nowMillis - record.fetchedAtEpochMillis > ttlMillis) return false
 
-        val candidate = record.candidate ?: return true
+        // 没有更新、或缓存候选并不比本地新的结果绝不作为缓存复用：
+        // 否则发布新版本后，用户仍会在整个 TTL 内读到“无更新”。
+        val candidate = record.candidate ?: return false
         if (candidate.version.isBlank()) return false
         if (ReleaseMetadata.extractVersionName(candidate.asset.name) != candidate.version) return false
         if (!UpdateUrlPolicy.isAllowedRawDownloadUrl(candidate.asset.browserDownloadUrl)) return false
         if (candidate.asset.size < 0L) return false
         if (candidate.versionCode != null && candidate.versionCode < 0) return false
+        if (!UpdateVersionPolicy.isRemoteNewer(
+                remoteVersion = candidate.version,
+                remoteVersionCode = candidate.versionCode,
+                localVersion = localVersionName,
+                localVersionCode = localVersionCode,
+            )
+        ) {
+            return false
+        }
         return true
     }
 }
@@ -170,6 +182,10 @@ class UpdateStateStore(
         source: String,
         candidate: AppUpdate?,
     ) {
+        if (candidate == null) {
+            storage.remove(KEY_CACHE)
+            return
+        }
         storage.put(
             KEY_CACHE,
             UpdateStateCodec.encodeCache(
@@ -184,6 +200,10 @@ class UpdateStateStore(
         )
     }
 
+    fun clearCache() {
+        storage.remove(KEY_CACHE)
+    }
+
     fun readIgnored(): IgnoredUpdateVersion? {
         val raw = storage.get(KEY_IGNORED) ?: return null
         val record = UpdateStateCodec.decodeIgnored(raw)
@@ -192,6 +212,8 @@ class UpdateStateStore(
     }
 
     fun writeIgnored(versionName: String, versionCode: Int?) {
+        // 忽略某个版本后清掉对应缓存，下一次检查才能发现更高版本。
+        storage.remove(KEY_CACHE)
         storage.put(
             KEY_IGNORED,
             UpdateStateCodec.encodeIgnored(

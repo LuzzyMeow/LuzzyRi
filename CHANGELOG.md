@@ -2,6 +2,62 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.5.0 — 2026-12-22 · 群聊同频，工具按需（构建 207）
+
+### 概览
+- NORMAL 模式加入固定三入口的动态工具发现；RP 继续按启用状态直接注入工具。
+- 群聊同轮上下文同步、完整用户轮次裁剪和成员开场选择；补齐角色 Skill 绑定、用户头像图片输入、角色卡批量导入与工作区预览/上传。
+- 新增音频输入模态与自定义压缩阈值；子代理限定 NORMAL 模式并受角色系统工具开关控制；关于页增加手动检查更新。
+- 项目许可证更新为 MIT + NO CLAUDE License (MITNC-1.0)。
+- STA1N/SSLL 多 Key 按列表顺序轮换，独立设置协议、并发与消费上限；模型定价支持标准/长上下文和缓存读写分段计价，消费按公开价格估算。群聊、历史与图片编码性能优化；更新 LuzzyRi LOGO。
+- 版本升至 `2.5.0` / `207`。本版本只构建 `:app:assembleGithubDebug`，不构建 release/AAB。
+
+### 1. 群聊上下文、开场与管理
+- 群聊设置页采用与普通角色一致的组件样式；成员模型选择明确标识当前成员，群聊列表提供更多菜单与删除操作。
+- 同一用户轮次中，每位成员依序看到用户消息及前面成员的本轮正文。投影只带正文文本，不带工具调用、工具结果或 Reasoning；作者快照保持稳定。
+- `groupHistoryRounds` 默认保留 20 个完整用户轮次，不能从助手消息中间截断。新会话有成员开场候选时先由用户选择；仅当全员无开场时才直接创建空会话。开场支持文本与 HTML。
+- SELF_DECIDE 的 `group_speak` / `group_pass` 同时进入 AgentRequest 执行注册表与模型可见列表；恢复时若回复已落库但游标尚未前进，会识别已提交回复并只推进游标。
+
+### 2. Skill 绑定与技能页首帧
+- `boundSkills` 表示角色绑定，`enabledSkills` 是角色可用工具页中的开关子集。绑定默认启用；关闭后仍在扩展分组显示并可重开；解绑后从工具页移除并同步清掉启用项。
+- 技能页通过缓存/预热显示可用 Skill，首次加载使用 loading 状态，仅真实空目录显示空态。
+
+### 3. NORMAL 动态工具
+- 增加调研与正式设计文档。NORMAL 请求只暴露固定的 `discover_tools`、`load_tools`、`invoke_tool` 和 eager 例外；`AgentRequest.tools` 仍持有完整真实工具注册表。工具搜索确定性地从启用目录检索，加载 schema 后按最新角色设置、权限与参数 schema 校验再执行。
+- 动态目录与调用解析使用本次请求的 Assistant / Model 快照，并与当前开关和授权求交；动态 wrapper 下游的引用、悬浮窗、记忆审计、预算、压缩、文件编辑摘要、导出和列表预览按真实工具名与参数处理。搜索与 B 站模型输出仍受 32 KiB 上限约束，持久化工具结果保留完整内容。
+- 真实工具审批、工具批次配对、恢复、取消、多模态结果和 UI 工具名映射沿用 AgentLoop。RP 正文继续全量注册直接工具，RP analysis 仍传空工具列表。代表性 fixture token 对比与范围说明见 [docs/dynamic-tools.md](docs/dynamic-tools.md)。
+
+### 4. 用户资料与角色卡导入
+- 用户设置支持可选头像注入。开关默认关闭；仅本地 `file://` 头像、存在真实 USER 消息且选中模型支持 IMAGE 时，在首个真实 USER 前临时添加合成 USER 图片消息，不写入历史或 system。当前聊天模型不支持 IMAGE 时，相关入口禁用开关并显示模型能力提示；群聊无单一模型时保留通用说明。
+- 角色卡导入不再提供顶层 JSON 导入；PNG/JPEG 移除前置 logo 并支持多选混合导入，每个角色独立选择 RP/NORMAL 记忆。角色卡 PNG 内部 `chara` / `ccv3` JSON 解析继续保留。
+
+### 5. 工作区浏览与多格式上传
+- 聊天更多抽屉只保留“浏览工作区文件”入口，文件浏览器可预览实际文件及常见媒体、办公文档和归档内容；ZIP/TAR/GZIP 预览有界扫描，异常条目安全提示。
+- 多选上传允许文档、图片、压缩包和音视频等格式，不以文件类型白名单直接拒收。保留 MIME、原文件名和受管索引，让模型可查看附件并通过 `/upload` 工作区工具读取。
+
+### 6. 子代理与设置入口
+- 子代理工具仅在 NORMAL 模式且角色系统分组开关开启时注册，鹿溪默认开启；RP 不注册子代理工具且不消费 lead inbox。子代理设置提示 NORMAL-only，模型列表支持按供应商筛选。
+- 删除 Web 服务器设置、服务、路由、依赖、相关权限入口和全部八种语言资源中的专属文案及本地网络权限文案；同时清理两份生成 baseline profile 中匹配符号。删除“关于 → 分享”，其它系统分享能力保留。关于页新增手动检查更新，沿用更新弹窗和下载校验链路。本地创作工具副标题改为单行省略。
+
+### 7. 音频输入与压缩阈值
+- 模型输入模态增加 `Modality.AUDIO`，模型设置、能力检测、音频附件、provider 路由和序列化兼容旧配置。GPT-6.3 Astra 的 OpenAI Responses 音频请求使用原生 `input_audio` 链路；OpenAI Chat、Gemini 与 Interactions 按已声明能力处理，Claude 不支持时给出明确降级，不臆造其它模型能力。
+- AUDIO 只作为输入模态；模型目录、fallback 解析及设置归一化均从输出模态移除 AUDIO，同时保留输入 AUDIO。
+- 新增全局及单模型绝对 token 压缩阈值。优先级为模型 > 全局 > 旧比例 > `0.8`，用于自动摘要、工具中途压缩和 NORMAL Weave；RP 不启用这些压缩。
+
+### 8. 更新检查收尾
+- 保留 `UpdateChecker`、`UpdateStatePolicy`、`RouteActivity` 与 `UpdatePolicyTest` 四文件更新链路；启动/回前台检查使用 30 分钟候选缓存和 60 秒冷却。用户忽略版本后清除一次旧候选缓存以发现更高版本；候选重取后写入缓存，后续启动检查直接返回忽略状态，不重复请求。关于页手动检查强制刷新并绕过忽略状态，启动与手动检查共享提示状态。
+
+### 9. 验证结果
+- 最终单测命令为 :app:testGithubDebugUnitTest :ai:testDebugUnitTest --no-daemon --no-configuration-cache --rerun-tasks --console=plain，退出码 0。共 2,289 项（app 1,850、ai 439），0 失败、0 errors、1 个依赖可选真实归档假设的 skip。
+- 最终构建命令为 :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain，退出码 0；aapt2 核对 debug 包名、versionCode 207、versionName 2.5.0、minSdk 26、targetSdk 37。
+- 最终通用 Debug APK 为 `156,492,003` bytes，SHA-256 为 `ceb6eabff5df9c9b2aeae763458552f30889598c42940cbee51249808510b145`。
+- 冷启动修复后在 emulator-5554 / medium_phone / Android 15 / API 35 / x86_64 复验：冷启动首次与重复、20 秒稳定、取消返回、选择开场建会话、切回普通角色，以及 ChatDrawer、顶部 New、History、Share 均 PASS，FATAL/ANR 为 0。qa_report_final.md 基于修复前 APK，其余场景未全部在最终 APK 上重跑。实际文件预览、真实群聊生成、计费消费、音频请求和真机为 NOT_RUN。
+- 代表性 119-definition 动态工具 fixture 测得 `cl100k_base` 24,832→569 tokens、`o200k_base` 25,134→576 tokens，均减少 97.71%；22 个生产 schema builder 与 97 个 representative 项的测量边界及复现方法见 [docs/dynamic-tools.md](docs/dynamic-tools.md)，数值不代表完整运行期注册表精确计数。
+- 发布说明草稿在 [docs/releases/luzzyri-2.5.0.md](docs/releases/luzzyri-2.5.0.md)；hero、features、banner 三张 Release 图文附件仍待上传。
+
+### 10. 许可证
+- `LICENSE` 替换为 MIT + NO CLAUDE License（MITNC-1.0，SPDX `LicenseRef-MITNC-1.0`），保留版权与第 2 节 NO CLAUDE 排除条款；README 许可证徽章与“许可与致谢”同步更新。基于 RikkaHub 上游的代码及第三方依赖继续保留其各自原始许可与署名。
+
 ## 2.4.1 — 2026-12-20 · 群聊成局，知识入书（构建 206）
 
 ### 概览

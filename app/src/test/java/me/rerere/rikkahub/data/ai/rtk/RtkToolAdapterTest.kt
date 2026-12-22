@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.rtk
 
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.INVOKE_TOOL_TOOL_NAME
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -99,6 +100,24 @@ class RtkToolAdapterTest {
         assertEquals(null, result.report)
         assertEquals(null, result.originalPath)
         assertTrue(spill.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun dynamic_wrappers_use_the_same_model_output_budget_as_native_calls() {
+        val big = "x".repeat(40_000)
+        val native = UIMessagePart.Tool(toolCallId = "native-search", toolName = "search_web", input = "{}", output = listOf(UIMessagePart.Text(big)))
+        val wrapped = UIMessagePart.Tool(
+            toolCallId = "wrapped-search",
+            toolName = INVOKE_TOOL_TOOL_NAME,
+            input = """{"name":"search_web","arguments":"{\"query\":\"weather\"}"}""",
+            output = listOf(UIMessagePart.Text(big)),
+        )
+        val messages = listOf(me.rerere.ai.ui.UIMessage(role = me.rerere.ai.core.MessageRole.ASSISTANT, parts = listOf(native, wrapped)))
+        val capped = messages.capModelToolOutputs(maxBytes = 1_024).single()
+        val outputs = capped.parts.filterIsInstance<UIMessagePart.Tool>().map { (it.output.single() as UIMessagePart.Text).text }
+        assertEquals(outputs[0], outputs[1])
+        assertTrue(outputs.all { it.toByteArray(Charsets.UTF_8).size <= 1_024 })
+        assertEquals(big, (messages.single().parts[1] as UIMessagePart.Tool).output.single().let { (it as UIMessagePart.Text).text })
     }
 
     @Test

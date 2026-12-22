@@ -5,6 +5,11 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.elementNames
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.provider.ModelCacheWritePrice
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelPriceConfig
+import me.rerere.ai.provider.ModelPriceTier
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
@@ -24,6 +29,8 @@ import me.rerere.rikkahub.data.model.UiScriptRegexRule
 import me.rerere.rikkahub.data.model.UiScriptRegexType
 import me.rerere.rikkahub.data.model.UiScriptSettings
 import me.rerere.rikkahub.data.model.UiScriptVariableMode
+import me.rerere.rikkahub.data.model.withSkillBinding
+import me.rerere.rikkahub.data.model.withSkillEnabled
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -32,6 +39,7 @@ import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchServiceOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import kotlin.uuid.Uuid
 
@@ -65,9 +73,9 @@ class SettingsFieldsTest {
 
         assertEquals(STORED_KEYS, stored.keys)
         assertEquals(true, stored["dynamic_color"])
-        assertEquals(9090, stored["web_server_port"])
         assertEquals(1.5f, stored["default_tts_playback_speed"])
         assertEquals(0.9f, stored["auto_compress_threshold"])
+        assertEquals("200000", stored["compaction_threshold_tokens"])
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
         assertEquals("LOW", stored["fast_model_reasoning_level"])
@@ -94,7 +102,120 @@ class SettingsFieldsTest {
         assertEquals(5, settings.rpMemory.classicConcurrency)
         assertEquals(false, settings.dynamicColor)
         assertEquals(PresetThemes[0].id, settings.themeId)
-        assertEquals(8080, settings.webServerPort)
+        assertNull(settings.compactionThresholdTokens)
+    }
+
+    @Test
+    fun `legacy display setting keeps avatar injection disabled and setup flag untouched`() {
+        val preferences = mutablePreferencesOf(
+            SettingsStore.DISPLAY_SETTING to """{"userNickname":"legacy"}"""
+        )
+
+        val display = preferences.toSettings().displaySetting
+
+        assertEquals("legacy", display.userNickname)
+        assertFalse(display.injectUserAvatar)
+        val normalized = Settings(displaySetting = DisplaySetting(injectUserAvatar = true)).normalized()
+        assertFalse(normalized.displaySetting.userSetupShown)
+    }
+
+    @Test
+    fun `skill binding migration aligns legacy enabled skills for every assistant`() {
+        val legacySkills = setOf("legacy-skill", "second-skill")
+        val settings = Settings(
+            assistants = listOf(
+                Assistant(id = id(40), name = "legacy", enabledSkills = legacySkills),
+                Assistant(id = id(41), name = "group", isGroup = true, enabledSkills = setOf("group-skill")),
+                Assistant(id = id(42), name = "builtin", isBuiltIn = true, enabledSkills = setOf("builtin-skill")),
+                Assistant(
+                    id = id(43),
+                    name = "mixed",
+                    boundSkills = setOf("bound-skill"),
+                    enabledSkills = setOf("bound-skill", "orphan-skill"),
+                ),
+            )
+        )
+
+        val assistants = settings.normalized().assistants.associateBy { it.id }
+
+        assertEquals(legacySkills, assistants.getValue(id(40)).boundSkills)
+        assertEquals(legacySkills, assistants.getValue(id(40)).enabledSkills)
+        assertEquals(setOf("group-skill"), assistants.getValue(id(41)).boundSkills)
+        assertEquals(setOf("group-skill"), assistants.getValue(id(41)).enabledSkills)
+        assertEquals(setOf("builtin-skill"), assistants.getValue(id(42)).boundSkills)
+        assertEquals(setOf("builtin-skill"), assistants.getValue(id(42)).enabledSkills)
+        assertEquals(setOf("bound-skill"), assistants.getValue(id(43)).boundSkills)
+        assertEquals(setOf("bound-skill"), assistants.getValue(id(43)).enabledSkills)
+    }
+
+    @Test
+    fun `skill binding helpers separate binding from enabling`() {
+        val bound = Assistant().withSkillBinding("alpha", true)
+        assertEquals(setOf("alpha"), bound.boundSkills)
+        assertEquals(setOf("alpha"), bound.enabledSkills)
+
+        val disabled = bound.withSkillEnabled("alpha", false)
+        assertEquals(setOf("alpha"), disabled.boundSkills)
+        assertEquals(emptySet<String>(), disabled.enabledSkills)
+        assertEquals(disabled, disabled.withSkillEnabled("unbound", true))
+        assertEquals(setOf("alpha"), disabled.withSkillEnabled("alpha", true).enabledSkills)
+
+        val unbound = disabled.withSkillBinding("alpha", false)
+        assertEquals(emptySet<String>(), unbound.boundSkills)
+        assertEquals(emptySet<String>(), unbound.enabledSkills)
+    }
+
+    @Test
+    fun `compaction thresholds are normalized and invalid values stay unset`() {
+        val oversizedModel = Model(
+            id = id(50),
+            modelId = "model-a",
+            contextLength = 128_000,
+            compactionThresholdTokens = 500_000,
+        )
+        val invalidModel = Model(
+            id = id(51),
+            modelId = "model-b",
+            contextLength = 128_000,
+            compactionThresholdTokens = -1,
+        )
+        val normalized = Settings(
+            compactionThresholdTokens = -5,
+            providers = listOf(
+                ProviderSetting.OpenAI(
+                    id = id(52),
+                    name = "Provider",
+                    models = listOf(oversizedModel, invalidModel),
+                )
+            ),
+        ).normalized()
+
+        assertNull(normalized.compactionThresholdTokens)
+        val models = normalized.providers.flatMap { it.models }.associateBy { it.id }
+        assertEquals(128_000, models.getValue(id(50)).compactionThresholdTokens)
+        assertNull(models.getValue(id(51)).compactionThresholdTokens)
+        val capped = Settings(compactionThresholdTokens = Int.MAX_VALUE).normalized()
+        assertEquals(2_000_000, capped.compactionThresholdTokens)
+        assertEquals(4096, Settings(compactionThresholdTokens = 4096).normalized().compactionThresholdTokens)
+    }
+
+    @Test
+    fun `compaction threshold storage treats blank and invalid values as unset`() {
+        val preferences = mutablePreferencesOf()
+
+        preferences[SettingsStore.COMPACTION_THRESHOLD_TOKENS] = ""
+        assertNull(preferences.toSettings().compactionThresholdTokens)
+        preferences[SettingsStore.COMPACTION_THRESHOLD_TOKENS] = "not-a-number"
+        assertNull(preferences.toSettings().compactionThresholdTokens)
+        preferences[SettingsStore.COMPACTION_THRESHOLD_TOKENS] = "0"
+        assertNull(preferences.toSettings().compactionThresholdTokens)
+        preferences[SettingsStore.COMPACTION_THRESHOLD_TOKENS] = " 4096 "
+        assertEquals(4096, preferences.toSettings().compactionThresholdTokens)
+
+        preferences.putSettings(SAMPLE)
+        preferences.putSettings(SAMPLE.copy(compactionThresholdTokens = null), persisted = SAMPLE)
+        assertFalse(SettingsStore.COMPACTION_THRESHOLD_TOKENS in preferences)
+        assertNull(preferences.toSettings().compactionThresholdTokens)
     }
 
     @Test
@@ -229,7 +350,11 @@ private val SAMPLE = Settings(
         ThemeRevision(id = "theme-revision", themeId = "theme", theme = CustomTheme(id = "theme", name = "Theme"))
     ),
     developerMode = true,
-    displaySetting = DisplaySetting(userNickname = "me", swipeToConversationMap = false),
+    displaySetting = DisplaySetting(
+        userNickname = "me",
+        swipeToConversationMap = false,
+        injectUserAvatar = true,
+    ),
     networkSetting = NetworkSetting(userAgent = "agent"),
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
@@ -258,8 +383,42 @@ private val SAMPLE = Settings(
     ocrPrompt = "ocr",
     enableAutoCompress = false,
     autoCompressThreshold = 0.9f,
+    compactionThresholdTokens = 200_000,
     assistantId = id(20),
-    providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider")),
+    providers = listOf(
+        ProviderSetting.OpenAI(
+            id = id(31),
+            name = "Provider",
+            models = listOf(
+                Model(
+                    id = id(33),
+                    modelId = "sample",
+                    inputModalities = listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+                    compactionThresholdTokens = 100_000,
+                    priceConfig = ModelPriceConfig(
+                        multiplier = 0.15,
+                        tiers = listOf(
+                            ModelPriceTier(
+                                maxInputTokens = 200_000,
+                                inputPerMillion = 1.2,
+                                outputPerMillion = 6.0,
+                                cacheReadPerMillion = 0.06,
+                                cacheWritePrices = listOf(
+                                    ModelCacheWritePrice(30, 1.5),
+                                    ModelCacheWritePrice(720, 2.0),
+                                ),
+                            ),
+                            ModelPriceTier(
+                                maxInputTokens = null,
+                                inputPerMillion = 0.0,
+                                outputPerMillion = 0.0,
+                            ),
+                        ),
+                    ),
+                )
+            ),
+        )
+    ),
     assistants = listOf(Assistant(id = id(20), name = "Assistant")),
     assistantTags = listOf(Tag(id = id(7), name = "tag")),
     archivedAssistants = listOf(
@@ -297,11 +456,6 @@ private val SAMPLE = Settings(
     modeInjections = listOf(PromptInjection.ModeInjection(id = id(14), name = "mode")),
     lorebooks = listOf(Lorebook(id = id(12), name = "lorebook")),
     quickMessages = listOf(QuickMessage(id = id(13), title = "hi")),
-    webServerEnabled = true,
-    webServerPort = 9090,
-    webServerJwtEnabled = true,
-    webServerAccessPassword = "secret",
-    webServerLocalhostOnly = true,
     uiScripts = listOf(
         UiScript(
             id = id(15),
@@ -366,6 +520,7 @@ private val STORED_KEYS = setOf(
     "ocr_prompt",
     "enable_auto_compress",
     "auto_compress_threshold",
+    "compaction_threshold_tokens",
     "providers",
     "select_assistant",
     "assistants",
@@ -385,11 +540,6 @@ private val STORED_KEYS = setOf(
     "default_tts_playback_speed",
     "asr_providers",
     "selected_asr_provider",
-    "web_server_enabled",
-    "web_server_port",
-    "web_server_jwt_enabled",
-    "web_server_access_password",
-    "web_server_localhost_only",
     "mode_injections",
     "lorebooks",
     "quick_messages",

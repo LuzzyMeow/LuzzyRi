@@ -5,6 +5,7 @@ import me.rerere.ai.provider.ModelAbility
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 
@@ -93,6 +94,18 @@ class ModelsDevCatalogTest {
                 "tool_call": true,
                 "modalities": { "input": ["text"], "output": ["text"] },
                 "limit": { "context": 200000 }
+              },
+              "gpt-6.3-astra": {
+                "id": "gpt-6.3-astra",
+                "reasoning": true,
+                "tool_call": true,
+                "modalities": { "input": ["text", "image"], "output": ["text"] },
+                "limit": { "context": 1050000 }
+              },
+              "gpt-audio-1": {
+                "id": "gpt-audio-1",
+                "tool_call": true,
+                "modalities": { "input": ["text", "audio"], "output": ["text", "audio"] }
               }
             }
           },
@@ -111,6 +124,7 @@ class ModelsDevCatalogTest {
 
     private val visionInput = setOf(Modality.TEXT, Modality.IMAGE)
     private val textOnly = setOf(Modality.TEXT)
+    private val audioInput = setOf(Modality.TEXT, Modality.AUDIO)
     private val toolReasoning = setOf(ModelAbility.TOOL, ModelAbility.REASONING)
 
     @Test
@@ -126,6 +140,8 @@ class ModelsDevCatalogTest {
         assertEquals(textOnly, catalog.find("qwen3-8b")!!.inputModalities)
         assertEquals(visionInput, catalog.find("gemini-2.5-flash-image")!!.outputModalities)
         assertEquals(emptySet<ModelAbility>(), catalog.find("gemini-2.5-flash-image")!!.abilities)
+        assertEquals(audioInput, catalog.find("gpt-audio-1")!!.inputModalities)
+        assertEquals(textOnly, catalog.find("gpt-audio-1")!!.outputModalities)
     }
 
     @Test
@@ -163,12 +179,15 @@ class ModelsDevCatalogTest {
         val encoded = output.toString(Charsets.UTF_8)
         assertFalse(encoded.contains("cost"))
         assertFalse(encoded.contains("pdf"))
+        assertTrue(encoded.contains("\"audio\""))
 
         val decoded = ModelsDevCatalog.decode(encoded.byteInputStream())
         assertEquals(catalog.size, decoded.size)
         assertEquals(visionInput, decoded.find("kimi-k3")!!.inputModalities)
         assertEquals(1_000_000, decoded.find("claude-sonnet-4-5")!!.contextLength)
         assertEquals(visionInput, decoded.find("gemini-2.5-flash-image")!!.outputModalities)
+        assertEquals(audioInput, decoded.find("gpt-audio-1")!!.inputModalities)
+        assertEquals(textOnly, decoded.find("gpt-audio-1")!!.outputModalities)
     }
 
     @Test
@@ -181,6 +200,22 @@ class ModelsDevCatalogTest {
             assertEquals(
                 listOf(Modality.TEXT, Modality.IMAGE),
                 ModelRegistry.MODEL_OUTPUT_MODALITIES.getData("gemini-2.5-flash-image")
+            )
+            assertEquals(
+                listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
+                ModelRegistry.MODEL_INPUT_MODALITIES.getData("gpt-6.3-astra")
+            )
+            assertEquals(
+                listOf(Modality.TEXT, Modality.IMAGE),
+                ModelRegistry.MODEL_INPUT_MODALITIES.getData("gpt-6-astra")
+            )
+            assertEquals(
+                listOf(Modality.TEXT, Modality.AUDIO),
+                ModelRegistry.MODEL_INPUT_MODALITIES.getData("gpt-audio-1")
+            )
+            assertEquals(
+                listOf(Modality.TEXT),
+                ModelRegistry.MODEL_OUTPUT_MODALITIES.getData("gpt-audio-1")
             )
             assertEquals(listOf(ModelAbility.TOOL), ModelRegistry.MODEL_ABILITIES.getData("deepseek-v3"))
             // 目录里没有的模型走 token 规则

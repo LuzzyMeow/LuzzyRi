@@ -22,6 +22,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.ui.toolStepIndexOrNull
 import me.rerere.ai.ui.withToolBatchMetadata
+import me.rerere.ai.util.ProviderPerfTrace
 import me.rerere.ai.util.json
 import java.io.File
 import java.net.URI
@@ -81,21 +82,30 @@ internal class AgentLoop(
         }
     }
 
-    // 已启用工具的调用不需要审批，只有 ask_user 保留等待用户回答的交互状态。
+    // 直接已启用工具沿用自动批准；ask_user 和动态包装的真实工具保留所需审批状态。
     private suspend fun requestApprovals(current: UIMessage): Set<String> {
         val updated = current.copy(
             parts = current.parts.map { part ->
-                if (part is UIMessagePart.Tool && part.toolName != "ask_user" && !part.isExecuted &&
-                    part.approvalState == ToolApprovalState.Pending
-                ) {
-                    part.copy(approvalState = ToolApprovalState.Approved)
-                } else if (part is UIMessagePart.Tool && part.toolName == "ask_user" && !part.isExecuted &&
+                if (part !is UIMessagePart.Tool || part.isExecuted) return@map part
+
+                val input = part.inputAsJson()
+                val resolved = request.resolveToolCall?.invoke(part.toolName, input)
+                val definition = resolved?.tool ?: findTool(part.toolName)
+                val arguments = resolved?.arguments ?: input
+                val wrappedCallNeedsApproval = resolved != null &&
+                    definition?.needsApproval?.invoke(arguments) == true
+                val askUserNeedsApproval = part.toolName == "ask_user" &&
+                    definition?.needsApproval?.invoke(arguments) == true
+
+                when {
+                    part.toolName != "ask_user" && part.approvalState == ToolApprovalState.Pending &&
+                        !wrappedCallNeedsApproval -> part.copy(approvalState = ToolApprovalState.Approved)
+
                     part.approvalState == ToolApprovalState.Auto &&
-                    findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true
-                ) {
-                    part.copy(approvalState = ToolApprovalState.Pending)
-                } else {
-                    part
+                        (wrappedCallNeedsApproval || askUserNeedsApproval) ->
+                        part.copy(approvalState = ToolApprovalState.Pending)
+
+                    else -> part
                 }
             }
         )
@@ -106,8 +116,22 @@ internal class AgentLoop(
     private suspend fun generateStep() {
         appendPendingParts()
         val current = message
+        val preparationStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val step = hooks.prepareStep(if (current == null) history else history + current)
-        val params = step.params.copy(tools = if (step.allowTools) request.tools else emptyList())
+        preparationStartedAt?.let { startedAt ->
+            ProviderPerfTrace.record(
+                name = "agent.request.prepare",
+                startedAtNanos = startedAt,
+                counters = mapOf(
+                    "message_count" to step.messages.size.toLong(),
+                    "tool_count" to step.params.tools.size.toLong(),
+                ),
+                labels = mapOf("model" to ProviderPerfTrace.safeLabel(step.params.model.modelId)),
+            )
+        }
+        val params = step.params.copy(
+            tools = if (step.allowTools) (request.exposedTools ?: request.tools) else emptyList()
+        )
         // 只带着追加内容创建的消息还没有模型 id
         val base = current?.let { it.copy(modelId = it.modelId ?: params.model.id) } ?: UIMessage(
             role = MessageRole.ASSISTANT,
@@ -115,7 +139,13 @@ internal class AgentLoop(
             modelId = params.model.id,
         )
         var generated = if (request.stream) {
-            stream(step.messages, params, base, bufferPreview = step.bufferPreview)
+            stream(
+                step.messages,
+                params,
+                base,
+                bufferPreview = step.bufferPreview,
+                requestPreparedAtNanos = preparationStartedAt,
+            )
         } else {
             generate(step.messages, params, base, bufferPreview = step.bufferPreview)
         }
@@ -155,20 +185,46 @@ internal class AgentLoop(
         params: TextGenerationParams,
         base: UIMessage,
         bufferPreview: Boolean,
+        requestPreparedAtNanos: Long?,
     ): UIMessage {
         // 多轮工具调用共用同一条助手消息，消息上已有的 usage 和耗时来自之前的步骤。
         // 本步从清空的统计开始（merge 只适合同一次请求内的快照），再与之前的步骤累加。
         val stepStart = base.copy(usage = null, generationTimeMs = null)
         return try {
+            var attemptNumber = 0
             withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
+                attemptNumber++
                 // 每次重试都从本步开始时的消息重新合并，不会把重试的响应接在已经展示的半截回复后面；
                 // 各次尝试共用同一个消息 id，调用方直接覆盖即可。
                 val handler = StreamChunkHandler(params.model)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
+                val providerStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else 0L
                 request.provider.streamText(request.providerSetting, messages, params).collect { chunk ->
                     try {
-                        val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
+                        val mark = firstChunk ?: TimeSource.Monotonic.markNow().also {
+                            firstChunk = it
+                            if (ProviderPerfTrace.isEnabled) {
+                                val labels = mapOf(
+                                    "provider" to ProviderPerfTrace.safeLabel(request.provider::class.simpleName ?: "provider"),
+                                    "model" to ProviderPerfTrace.safeLabel(params.model.modelId),
+                                )
+                                ProviderPerfTrace.record(
+                                    name = "agent.provider.call_to_first_chunk",
+                                    startedAtNanos = providerStartedAt,
+                                    counters = mapOf("attempt" to attemptNumber.toLong()),
+                                    labels = labels,
+                                )
+                                requestPreparedAtNanos?.let { preparedAt ->
+                                    ProviderPerfTrace.record(
+                                        name = "agent.request_prepare_to_first_chunk",
+                                        startedAtNanos = preparedAt,
+                                        counters = mapOf("attempt" to attemptNumber.toLong()),
+                                        labels = labels,
+                                    )
+                                }
+                            }
+                        }
                         attempt = handler.handle(listOf(attempt), chunk).single()
                         // 空响应的 Finish 不能先把空助手消息预览给会话（否则报错后仍留下空气泡）
                         if (!bufferPreview && attempt.hasVisibleOrToolContent(base.parts.size)) {

@@ -1,10 +1,10 @@
 name: Release
 
 on:
-  # 推送版本号 tag（如 3.4.0，不带 v）时触发；nightly 等非版本号 tag 不会匹配
+  # 版本 tag 使用 v 前缀，例如 v2.5.0。nightly 等非版本号 tag 不会匹配。
   push:
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
+      - 'v*'
 
 jobs:
   release:
@@ -21,11 +21,18 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           VERSION_NAME=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
-          if [ "$TAG" != "$VERSION_NAME" ]; then
+          VERSION_CODE=$(sed -n 's/^ *versionCode = \([0-9][0-9]*\)/\1/p' app/build.gradle.kts)
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::版本 tag 必须符合 v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          TAG_VERSION="${BASH_REMATCH[1]}"
+          if [ "$TAG_VERSION" != "$VERSION_NAME" ]; then
             echo "::error::tag ($TAG) 与 versionName ($VERSION_NAME) 不一致"
             exit 1
           fi
-          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       # 与 Android Studio 自带的 JetBrains Runtime 21 保持一致
       - name: Set up JDK
@@ -36,25 +43,6 @@ jobs:
         env:
           # jetbrains 安装器通过 GitHub API 查询版本，带上 token 避免被限流
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # web 模块的 preBuild 会执行 `pnpm run build` 构建前端，必须准备好 Node + pnpm
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      # 仓库根就是工程根：web-ui/ 是根目录下的前端工程
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web-ui/pnpm-lock.yaml
-
-      # gradle 的 buildWebUi 任务只跑 build 不跑 install，需在此提前安装依赖
-      - name: Install web-ui dependencies
-        working-directory: web-ui
-        run: pnpm install --frozen-lockfile
 
       - name: Gradle cache
         uses: actions/cache@v4
@@ -77,7 +65,7 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/github/debug/app-github-universal-debug.apk \
-            "dist/LuzzyRi-${VERSION}-debug.apk"
+            "dist/LuzzyRi-${VERSION}.apk"
           ls -l dist
 
       # 建草稿 Release，填好更新日志后在 GitHub 上手动发布
@@ -85,7 +73,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.repository == 'LuzzyMeow/LuzzyRi'
         with:
-          tag_name: ${{ steps.version.outputs.version }}
+          tag_name: ${{ github.ref_name }}
           name: ${{ steps.version.outputs.version }}
           draft: true
-          files: dist/LuzzyRi-${{ steps.version.outputs.version }}-debug.apk
+          body_path: docs/releases/luzzyri-${{ steps.version.outputs.version }}.md
+          files: dist/LuzzyRi-${{ steps.version.outputs.version }}.apk

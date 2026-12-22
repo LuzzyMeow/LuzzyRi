@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_compaction_auto_compress_desc">回复后，当上下文达到压缩阈值时，自动将历史记录压缩为摘要（仅普通记忆模式角色生效）</string>
+    <string name="luzzyri_v250_compaction_threshold_title">压缩阈值</string>
+    <string name="luzzyri_v250_compaction_threshold_desc">上下文达到该 token 数时触发压缩；留空跟随默认（按模型上下文窗口自动计算并保留安全余量）。模型单独设置的阈值优先于此处。</string>
+    <string name="luzzyri_v250_compaction_threshold_follow_default">跟随默认</string>
+    <string name="luzzyri_v250_compaction_threshold_custom">自定义</string>
+    <string name="luzzyri_v250_compaction_threshold_custom_hint">输入正整数，支持 K/M 后缀，例如 272000、272K、1M；留空跟随默认。</string>
+    <string name="luzzyri_v250_compaction_threshold_custom_invalid">请输入大于 0 的 token 数</string>
+    <string name="luzzyri_v250_compaction_threshold_custom_empty">留空将跟随默认阈值</string>
+</resources>

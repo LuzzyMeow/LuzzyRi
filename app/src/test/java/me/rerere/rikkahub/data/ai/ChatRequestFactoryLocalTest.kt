@@ -8,7 +8,21 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ToolChoiceMode
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.CompletableDeferred
+import me.rerere.rikkahub.data.ai.tools.DISCOVER_TOOLS_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.INVOKE_TOOL_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.LOAD_TOOLS_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.dynamicToolsVisibleToModel
+import me.rerere.rikkahub.data.ai.tools.hasEnabledAgentTeamTool
+import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.knowledge.toPromptBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -122,5 +136,180 @@ class ChatRequestFactoryLocalTest {
                 localInference = true,
             ),
         )
+    }
+
+    @Test
+    fun normalDynamicModeExposesOnlyMetaToolsAndEagerTools() {
+        val registered = listOf(
+            tool("todo_list"),
+            tool(DISCOVER_TOOLS_TOOL_NAME),
+            tool(LOAD_TOOLS_TOOL_NAME),
+            tool("ask_user"),
+            tool("group_speak"),
+            tool(INVOKE_TOOL_TOOL_NAME),
+            tool("workspace_read_file"),
+            tool("group_pass"),
+        )
+
+        assertEquals(
+            listOf(DISCOVER_TOOLS_TOOL_NAME, LOAD_TOOLS_TOOL_NAME, INVOKE_TOOL_TOOL_NAME,
+                "ask_user", "group_speak", "group_pass"),
+            exposedToolsForTurn(Assistant(memoryMode = AssistantMemoryMode.NORMAL), registered, localInference = false)
+                .map { it.name },
+        )
+        assertTrue(
+            exposedToolsForTurn(Assistant(memoryMode = AssistantMemoryMode.NORMAL), registered, localInference = true)
+                .isEmpty()
+        )
+        assertTrue(
+            exposedToolsForTurn(
+                Assistant(memoryMode = AssistantMemoryMode.NORMAL),
+                registered,
+                localInference = false,
+                rpAnalysisPhase = true,
+            ).isEmpty()
+        )
+    }
+
+    @Test
+    fun normal_dynamic_system_prompts_only_come_from_model_visible_tools() {
+        val registered = listOf(
+            tool(DISCOVER_TOOLS_TOOL_NAME),
+            tool(LOAD_TOOLS_TOOL_NAME),
+            tool(INVOKE_TOOL_TOOL_NAME),
+            tool("ask_user"),
+            tool("search_web").copy(systemPrompt = { _, _ -> "PROMPT:search_web" }),
+            tool("bilibili_video").copy(systemPrompt = { _, _ -> "PROMPT:bilibili_video" }),
+        )
+        val visible = exposedToolsForTurn(
+            assistant = Assistant(memoryMode = AssistantMemoryMode.NORMAL),
+            tools = registered,
+            localInference = false,
+        )
+
+        assertEquals(
+            listOf("PROMPT:$DISCOVER_TOOLS_TOOL_NAME", "PROMPT:$LOAD_TOOLS_TOOL_NAME", "PROMPT:$INVOKE_TOOL_TOOL_NAME", "PROMPT:ask_user"),
+            toolSystemPrompts(visible, Model(), userMessages, localInference = false),
+        )
+    }
+
+    @Test
+    fun rpModeExposesOriginalToolListWithoutReordering() {
+        val registered = listOf(tool("workspace_read_file"), tool("calendar_create"))
+
+        assertEquals(
+            registered,
+            exposedToolsForTurn(Assistant(memoryMode = AssistantMemoryMode.RP), registered, localInference = false),
+        )
+        assertEquals(
+            registered.map { it.name },
+            dynamicToolsVisibleToModel(registered).map { it.name },
+        )
+    }
+
+    @Test
+    fun subagentToolsAndInboxRequireNormalModeAndEnabledTeamTool() {
+        val enabledNormal = Assistant(
+            memoryMode = AssistantMemoryMode.NORMAL,
+            localTools = listOf(LocalToolOption.AgentTeam),
+        )
+        val disabledNormal = Assistant(memoryMode = AssistantMemoryMode.NORMAL, localTools = emptyList())
+        val enabledRp = Assistant(memoryMode = AssistantMemoryMode.RP, localTools = listOf(LocalToolOption.AgentTeam))
+
+        assertTrue(enabledNormal.hasEnabledAgentTeamTool())
+        assertFalse(disabledNormal.hasEnabledAgentTeamTool())
+        assertFalse(enabledRp.hasEnabledAgentTeamTool())
+        assertTrue(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = true, rpAnalysisPhase = false))
+        assertFalse(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = false, rpAnalysisPhase = false))
+        assertFalse(shouldConsumeLeadSubAgentInbox(enabledRp, includeSubAgentInbox = true, rpAnalysisPhase = false))
+        assertFalse(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = true, rpAnalysisPhase = true))
+    }
+
+    @Test
+    fun worldbook_recall_is_deferred_only_for_rp_enhancement() {
+        assertTrue(shouldDeferWorldbookRecall(Assistant(
+            memoryMode = AssistantMemoryMode.RP,
+            localTools = listOf(LocalToolOption.RpEnhanced),
+        )))
+        assertFalse(shouldDeferWorldbookRecall(Assistant(memoryMode = AssistantMemoryMode.RP)))
+        assertFalse(shouldDeferWorldbookRecall(Assistant(
+            memoryMode = AssistantMemoryMode.NORMAL,
+            localTools = listOf(LocalToolOption.RpEnhanced),
+        )))
+    }
+
+    @Test
+    fun rp_analysis_does_not_load_worldbook_and_final_step_injects_it_once() = runTest {
+        val result = me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallResult(
+            hits = listOf(
+                me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeHit(
+                    bookId = "book-id",
+                    bookName = "世界书",
+                    itemTitle = "设定",
+                    heading = null,
+                    ordinal = 0,
+                    text = "最终正文可用的知识片段",
+                    score = 0.9f,
+                ),
+            ),
+        )
+        var recallCalls = 0
+        val loader: suspend () -> me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallResult? = {
+            recallCalls++
+            result
+        }
+        var state = DeferredWorldbookRecallState(result = null, resolved = false)
+
+        state = state.resolveForStep(analysisPhase = true, loader = loader)
+        assertEquals(0, recallCalls)
+        state = state.resolveForStep(analysisPhase = false, loader = loader)
+        assertEquals(1, recallCalls)
+        assertEquals(result, state.result)
+        state = state.resolveForStep(analysisPhase = false, loader = loader)
+        assertEquals(1, recallCalls)
+
+        val finalMessages = listOf(UIMessage.user("本轮问题"))
+            .appendWorldbookKnowledgeBlock(state.result?.toPromptBlock())
+        assertTrue(finalMessages.single().toText().contains("<worldbook_knowledge>"))
+        assertTrue(finalMessages.single().toText().contains("最终正文可用的知识片段"))
+    }
+
+    @Test
+    fun independent_recall_branches_start_together_and_cancel_as_one_scope() = runTest {
+        val allStarted = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var startedCount = 0
+        val results = async {
+            runIndependentRecallBranches(
+                first = { startedCount++; if (startedCount == 3) allStarted.complete(Unit); release.await(); "rp" },
+                second = { startedCount++; if (startedCount == 3) allStarted.complete(Unit); release.await(); "normal" },
+                third = { startedCount++; if (startedCount == 3) allStarted.complete(Unit); release.await(); "worldbook" },
+            )
+        }
+        allStarted.await()
+        release.complete(Unit)
+        assertEquals(Triple("rp", "normal", "worldbook"), results.await())
+
+        val branchesStarted = CompletableDeferred<Unit>()
+        val cancelledBranches = java.util.concurrent.atomic.AtomicInteger()
+        val cancellationBranchStarts = java.util.concurrent.atomic.AtomicInteger()
+        suspend fun awaitBranchCancellation() {
+            try {
+                if (cancellationBranchStarts.incrementAndGet() == 3) branchesStarted.complete(Unit)
+                awaitCancellation()
+            } finally {
+                cancelledBranches.incrementAndGet()
+            }
+        }
+        val running = launch {
+            runIndependentRecallBranches(
+                first = { awaitBranchCancellation() },
+                second = { awaitBranchCancellation() },
+                third = { awaitBranchCancellation() },
+            )
+        }
+        branchesStarted.await()
+        running.cancelAndJoin()
+        assertEquals(3, cancelledBranches.get())
     }
 }

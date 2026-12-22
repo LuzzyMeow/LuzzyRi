@@ -67,9 +67,12 @@ data class Settings(
     val translateTargetLanguage: String = "zh-CN",
     val enableSuggestion: Boolean = true,
     val suggestionPrompt: String = DEFAULT_SUGGESTION_PROMPT,
-    // 回复结束后上下文占用达到聊天模型上下文窗口的 autoCompressThreshold 时自动压缩历史
+    // 自动压缩：compactionThresholdTokens（绝对 token 数）优先，未设置时回退旧比例阈值 autoCompressThreshold
     val enableAutoCompress: Boolean = true,
+    // 旧比例阈值 0.5..0.95，保留兼容；仅在新 token 阈值未设置时生效
     val autoCompressThreshold: Float = 0.8f,
+    // 全局绝对 token 压缩阈值；正整数，null 表示未设置
+    val compactionThresholdTokens: Int? = null,
     val chatSendMode: ChatSendMode = ChatSendMode.QUEUE,
     // 为空时跟随全局聊天模型
     val ocrModelId: Uuid? = null,
@@ -101,11 +104,6 @@ data class Settings(
     // UI 脚本：背景嵌入、变量系统与正则组，需要绑定角色卡才生效
     val uiScripts: List<UiScript> = emptyList(),
     val uiScriptSettings: UiScriptSettings = UiScriptSettings(),
-    val webServerEnabled: Boolean = false,
-    val webServerPort: Int = 8080,
-    val webServerJwtEnabled: Boolean = false,
-    val webServerAccessPassword: String = "",
-    val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val requestLoggingEnabled: Boolean = true,
 ) {
@@ -175,6 +173,7 @@ data class DisplaySetting(
     val userPreferences: String = "",
     val userDescription: String = "",
     val showUserAvatar: Boolean = true,
+    val injectUserAvatar: Boolean = false,
     val showAssistantBubble: Boolean = false,
     val splitAssistantBubbleByParagraph: Boolean = false,
     val bubbleOpacity: Float = 1.0f,

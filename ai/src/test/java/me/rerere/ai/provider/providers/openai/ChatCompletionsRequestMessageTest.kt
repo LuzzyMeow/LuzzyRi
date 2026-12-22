@@ -43,6 +43,7 @@ class ChatCompletionsRequestMessageTest {
         messages: List<UIMessage>,
         includeHistoryReasoning: Boolean = true,
         reasoningReplayFormat: ReasoningReplayFormat = ReasoningReplayFormat.REASONING_CONTENT,
+        inputModalities: List<Modality> = listOf(Modality.TEXT, Modality.IMAGE),
     ): JsonArray {
         val method = ChatCompletionsAPI::class.java.getDeclaredMethod(
             "buildMessages",
@@ -57,8 +58,56 @@ class ChatCompletionsRequestMessageTest {
             messages,
             includeHistoryReasoning,
             reasoningReplayFormat,
-            listOf(Modality.TEXT, Modality.IMAGE)
+            inputModalities
         ) as JsonArray
+    }
+
+    @Test
+    fun `user audio is sent only for declared audio models and supported formats`() {
+        val wavMessage = UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Audio(temporaryAudioUri("voice.wav"))),
+        )
+
+        val supported = invokeBuildMessages(
+            listOf(wavMessage),
+            inputModalities = listOf(Modality.TEXT, Modality.AUDIO),
+        ).single().jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("input_audio", supported["type"]!!.jsonPrimitive.content)
+        assertEquals("wav", supported["input_audio"]!!.jsonObject["format"]!!.jsonPrimitive.content)
+
+        val undeclared = invokeBuildMessages(listOf(wavMessage)).single().jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("text", undeclared["type"]!!.jsonPrimitive.content)
+        assertTrue(undeclared["text"]!!.jsonPrimitive.content.contains("does not declare audio"))
+
+        val unsupported = invokeBuildMessages(
+            listOf(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Audio(temporaryAudioUri("voice.ogg"))))),
+            inputModalities = listOf(Modality.AUDIO),
+        ).single().jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("text", unsupported["type"]!!.jsonPrimitive.content)
+        assertTrue(unsupported["text"]!!.jsonPrimitive.content.contains("WAV and MP3"))
+    }
+
+    @Test
+    fun `assistant audio history is represented as text`() {
+        val assistant = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Audio(temporaryAudioUri("reply.wav"))),
+        )
+        val content = invokeBuildMessages(listOf(assistant)).single().jsonObject["content"]!!
+        assertTrue(content.jsonPrimitive.content.contains("Audio omitted from assistant history"))
+    }
+
+    private fun temporaryAudioUri(name: String): String {
+        val file = java.io.File.createTempFile(name.substringBefore('.'), ".${name.substringAfterLast('.') }")
+        file.writeBytes(byteArrayOf(0, 1, 2, 3))
+        file.deleteOnExit()
+        return audioFileUri(file)
+    }
+
+    private fun audioFileUri(file: java.io.File): String {
+        val path = file.absolutePath.replace('\\', '/')
+        return if (path.startsWith("/")) "file://$path" else "file:///$path"
     }
 
     private fun invokeParseMessage(message: JsonObject): UIMessage {

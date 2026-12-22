@@ -238,8 +238,8 @@ class ProviderKeyRotationTest {
         val b = key("b", spendLimit = 2.0)
         val runtime = runtime(
             usageSeed = mapOf(
-                "$providerId/${a.id}" to ProviderKeyUsage(spentUsd = 1.5),
-                "$providerId/${b.id}" to ProviderKeyUsage(spentUsd = 2.0),
+                providerId.toString() + "/" + a.id to ProviderKeyUsage(spentCnyMicros = 1_500_000),
+                providerId.toString() + "/" + b.id to ProviderKeyUsage(spentCnyMicros = 2_000_000),
             )
         )
 
@@ -308,6 +308,6 @@ class ProviderKeyRotationTest {
 
         assertEquals(a.id, first.entry.id)
         assertEquals(b.id, second.entry.id)
-        assertEquals(0.0, runtime.usageOf(providerId, a.id).spentUsd, 0.0)
+        assertEquals(0.0, runtime.usageOf(providerId, a.id).legacySpentUsd, 0.0)
     }
 }

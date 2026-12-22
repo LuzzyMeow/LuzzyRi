@@ -20,6 +20,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -29,6 +30,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +50,8 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.ModelType
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -55,6 +60,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.groups.GroupMemberRoute
 import me.rerere.rikkahub.data.groups.groupMemberIds
 import me.rerere.rikkahub.data.groups.groupMemberModel
+import me.rerere.rikkahub.data.groups.groupMemberOverrideModel
 import me.rerere.rikkahub.data.groups.groupMemberRoutes
 import me.rerere.rikkahub.data.groups.groupMembers
 import me.rerere.rikkahub.data.groups.withEffectiveGroupMemoryMode
@@ -63,8 +69,6 @@ import me.rerere.rikkahub.data.groups.withGroupMembers
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.GroupSpeakingMode
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.rikkahub.service.ChatService
-import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.WorkspaceSelectSheet
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
@@ -73,8 +77,13 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.assistant.AssistantVM
 import me.rerere.rikkahub.ui.pages.assistant.detail.BackgroundPicker
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.toast.ToastType
+import androidx.compose.ui.platform.LocalContext
+import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
@@ -91,11 +100,14 @@ import kotlin.uuid.Uuid
 fun GroupDetailPage(groupId: String) {
     val settingsStore: SettingsStore = koinInject()
     val workspaceRepository: WorkspaceRepository = koinInject()
-    val chatService: ChatService = koinInject()
+    val assistantVm: AssistantVM = koinViewModel()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val workspaces by workspaceRepository.listFlow().collectAsStateWithLifecycle(initialValue = emptyList())
     val navController = LocalNavController.current
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val group = settings.assistants.firstOrNull { it.id.toString() == groupId && it.isGroup }
 
     if (group == null) {
@@ -133,6 +145,21 @@ fun GroupDetailPage(groupId: String) {
         }
     }
 
+    fun moveMember(memberId: Uuid, offset: Int) {
+        updateGroup { current ->
+            val orderedIds = current.groupMemberIds().toMutableList()
+            val index = orderedIds.indexOf(memberId)
+            val targetIndex = index + offset
+            if (index < 0 || targetIndex !in orderedIds.indices) {
+                current
+            } else {
+                val movingId = orderedIds.removeAt(index)
+                orderedIds.add(targetIndex, movingId)
+                current.withGroupMembers(orderedIds)
+            }
+        }
+    }
+
     val members = remember(settings.assistants, group) { settings.groupMembers(group) }
     val memberIds = members.map { it.id }
     val providers = settings.providers
@@ -145,9 +172,7 @@ fun GroupDetailPage(groupId: String) {
     val editingRoute = editingMemberId?.let { id ->
         group.groupMemberRoutes().firstOrNull { it.memberId == id } ?: GroupMemberRoute(id)
     }
-    val editingModel = editingRoute?.let { settings.groupMemberModel(it) }
-        ?: editingMemberId?.let { id -> members.firstOrNull { it.id == id }?.chatModelId }
-            ?.let { id -> settings.providers.flatMap { it.models }.firstOrNull { it.id == id } }
+    val editingModel = editingRoute?.let { settings.groupMemberOverrideModel(it) }
     val modelListState = rememberModelListState(
         modelId = editingModel?.id,
         providers = modelListProviders,
@@ -179,7 +204,7 @@ fun GroupDetailPage(groupId: String) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            LargeFlexibleTopAppBar(
                 title = {
                     Text(
                         text = group.name.ifBlank { stringResource(R.string.group_page_settings_title) },
@@ -188,8 +213,15 @@ fun GroupDetailPage(groupId: String) {
                     )
                 },
                 navigationIcon = { BackButton() },
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
             )
-        }
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         Column(
             modifier = Modifier
@@ -279,6 +311,30 @@ fun GroupDetailPage(groupId: String) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds)) },
+                    supportingContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds_desc)) },
+                    trailingContent = {
+                        Text(
+                            text = stringResource(
+                                R.string.luzzyri_v250_group_history_rounds_value,
+                                group.groupHistoryRounds.coerceIn(1, 200),
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                ) {
+                    Slider(
+                        value = group.groupHistoryRounds.coerceIn(1, 200).toFloat(),
+                        onValueChange = { value ->
+                            updateGroup { it.copy(groupHistoryRounds = value.roundToInt().coerceIn(1, 200)) }
+                        },
+                        valueRange = 1f..200f,
+                        steps = 198,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 item(
                     headlineContent = { Text(stringResource(R.string.group_page_memory_mode)) },
                     supportingContent = { Text(stringResource(R.string.group_page_memory_mode_desc)) },
@@ -350,10 +406,15 @@ fun GroupDetailPage(groupId: String) {
                     headlineContent = { Text(stringResource(R.string.group_page_members)) },
                     supportingContent = { Text(stringResource(R.string.group_page_members_desc)) },
                 )
-                members.forEach { member ->
+                members.forEachIndexed { index, member ->
                     val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id }
                     val model = route?.let { settings.groupMemberModel(it) }
+                    val activeOverride = route?.let { settings.groupMemberOverrideModel(it) } != null
                     item(
+                        onClick = {
+                            editingMemberId = member.id
+                            modelListState.open()
+                        },
                         leadingContent = {
                             UIAvatar(
                                 value = member.avatar,
@@ -371,9 +432,27 @@ fun GroupDetailPage(groupId: String) {
                         supportingContent = {
                             Column {
                                 Text(
-                                    text = model?.let { it.displayName.ifBlank { it.modelId } }
-                                        ?: stringResource(R.string.group_page_follow_member_model),
+                                    text = model?.let {
+                                        val providerName = it.findProvider(settings.providers)?.name
+                                        val modelName = it.displayName.ifBlank { it.modelId }
+                                        if (providerName.isNullOrBlank()) modelName else "$providerName · $modelName"
+                                    } ?: stringResource(R.string.luzzyri_v250_group_models_unavailable),
                                     style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (route?.modelId == null) {
+                                            R.string.luzzyri_v250_group_models_following
+                                        } else if (!activeOverride) {
+                                            R.string.luzzyri_v250_group_models_route_unavailable
+                                        } else {
+                                            R.string.luzzyri_v250_group_models_override
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 if (route?.modelId != null) {
                                     TextButton(
@@ -391,13 +470,23 @@ fun GroupDetailPage(groupId: String) {
                         },
                         trailingContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = {
-                                        editingMemberId = member.id
-                                        modelListState.open()
-                                    },
+                                IconButton(
+                                    enabled = index > 0,
+                                    onClick = { moveMember(member.id, -1) },
                                 ) {
-                                    Text(stringResource(R.string.group_page_choose_model))
+                                    Icon(
+                                        imageVector = HugeIcons.ArrowUp01,
+                                        contentDescription = stringResource(R.string.luzzyri_v250_group_member_move_up),
+                                    )
+                                }
+                                IconButton(
+                                    enabled = index < members.lastIndex,
+                                    onClick = { moveMember(member.id, 1) },
+                                ) {
+                                    Icon(
+                                        imageVector = HugeIcons.ArrowDown01,
+                                        contentDescription = stringResource(R.string.luzzyri_v250_group_member_move_down),
+                                    )
                                 }
                                 if (members.size > 2) {
                                     IconButton(
@@ -598,20 +687,15 @@ fun GroupDetailPage(groupId: String) {
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
             showDeleteConfirm = false
-            scope.launch {
-                settingsStore.update { current ->
-                    val remaining = current.assistants.filterNot { it.id == group.id }
-                    current.copy(
-                        assistants = remaining,
-                        assistantId = if (current.assistantId == group.id) {
-                            remaining.firstOrNull()?.id ?: current.assistantId
-                        } else {
-                            current.assistantId
-                        },
+            assistantVm.removeGroup(group) { result ->
+                if (result.isSuccess) {
+                    navController.popBackStack()
+                } else {
+                    toaster.show(
+                        message = context.getString(R.string.luzzyri_v250_group_delete_failed, group.name),
+                        type = ToastType.Error,
                     )
                 }
-                chatService.deleteConversationsOfAssistant(group.id)
-                navController.popBackStack()
             }
         },
         onDismiss = { showDeleteConfirm = false },

@@ -100,12 +100,14 @@ private data class ModelsDevLimit(
     val context: Int? = null,
 )
 
-private val USED_MODALITIES = setOf("text", "image")
+private val USED_MODALITIES = setOf("text", "image", "audio")
 
 private class Votes {
     var total = 0
     var imageInput = 0
     var imageOutput = 0
+    var audioInput = 0
+    var audioOutput = 0
     var tool = 0
     var reasoning = 0
     val contexts = HashMap<Int, Int>()
@@ -114,6 +116,8 @@ private class Votes {
         total += 1
         if ("image" in model.modalities.input) imageInput += 1
         if ("image" in model.modalities.output) imageOutput += 1
+        if ("audio" in model.modalities.input) audioInput += 1
+        if ("audio" in model.modalities.output) audioOutput += 1
         if (model.toolCall) tool += 1
         if (model.reasoning) reasoning += 1
         model.limit?.context?.takeIf { it > 0 }?.let { contexts.merge(it, 1, Int::plus) }
@@ -123,8 +127,15 @@ private class Votes {
     private fun majority(count: Int) = count * 2 >= total
 
     fun toModelInfo() = ModelInfo(
-        inputModalities = if (majority(imageInput)) setOf(Modality.TEXT, Modality.IMAGE) else setOf(Modality.TEXT),
-        outputModalities = if (majority(imageOutput)) setOf(Modality.TEXT, Modality.IMAGE) else setOf(Modality.TEXT),
+        inputModalities = buildSet {
+            add(Modality.TEXT)
+            if (majority(imageInput)) add(Modality.IMAGE)
+            if (majority(audioInput)) add(Modality.AUDIO)
+        },
+        outputModalities = buildSet {
+            add(Modality.TEXT)
+            if (majority(imageOutput)) add(Modality.IMAGE)
+        },
         abilities = buildSet {
             if (majority(tool)) add(ModelAbility.TOOL)
             if (majority(reasoning)) add(ModelAbility.REASONING)

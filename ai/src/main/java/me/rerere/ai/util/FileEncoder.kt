@@ -4,12 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
-import android.util.Base64
-import android.util.Base64OutputStream
+import android.media.MediaMetadataRetriever
 import androidx.core.net.toUri
 import me.rerere.ai.ui.UIMessagePart
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.URI
+import java.util.Base64
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -24,6 +25,15 @@ data class EncodedImage(
     val base64: String,
     val mimeType: String
 )
+
+data class EncodedAudio(
+    val base64: String,
+    val mimeType: String,
+    val format: String,
+)
+
+private const val MAX_AUDIO_FILE_BYTES = 32L * 1024 * 1024
+private const val MAX_AUDIO_DURATION_MILLIS = 20L * 60 * 1000
 
 internal enum class ExifTransformType {
     NONE,
@@ -102,23 +112,53 @@ fun UIMessagePart.Video.encodeBase64(withPrefix: Boolean = true): Result<String>
     }
 }
 
-fun UIMessagePart.Audio.encodeBase64(withPrefix: Boolean = true): Result<String> = runCatching {
-    when {
-        this.url.startsWith("file://") -> {
-            val filePath =
-                this.url.toUri().path ?: throw IllegalArgumentException("Invalid file URI: ${this.url}")
-            val file = File(filePath)
-            if (!file.exists()) {
-                throw IllegalArgumentException("File does not exist: ${this.url}")
-            }
-            if (file.looksLikeArchiveContainer()) {
-                throw IllegalArgumentException("Archive or binary content cannot be sent as audio: ${file.name}")
-            }
-            val encoded = file.encodeToBase64Streaming()
-            if (withPrefix) "data:audio/mp3;base64,$encoded" else encoded
-        }
+fun UIMessagePart.Audio.encodeBase64(withPrefix: Boolean = true): Result<EncodedAudio> = runCatching {
+    require(url.startsWith("file://")) { "Only local file audio is supported; content:// audio must be copied first" }
+    val filePath = URI(url).path ?: throw IllegalArgumentException("Invalid file URI: $url")
+    val localPath = if (Regex("^/[A-Za-z]:/").containsMatchIn(filePath)) filePath.drop(1) else filePath
+    val file = File(localPath)
+    require(file.isFile && file.canRead()) { "Audio file is missing or unreadable: ${file.name}" }
+    require(file.length() in 1..MAX_AUDIO_FILE_BYTES) {
+        "Audio file must be between 1 byte and ${MAX_AUDIO_FILE_BYTES / (1024 * 1024)} MiB"
+    }
+    require(!file.looksLikeArchiveContainer()) { "Archive or binary content cannot be sent as audio: ${file.name}" }
+    val (mimeType, format) = audioMimeAndFormat(file.extension)
+    file.requireWithinAudioDuration()
+    val encoded = file.encodeToBase64Streaming(maxBytes = MAX_AUDIO_FILE_BYTES)
+    EncodedAudio(
+        base64 = if (withPrefix) "data:$mimeType;base64,$encoded" else encoded,
+        mimeType = mimeType,
+        format = format,
+    )
+}
 
-        else -> throw IllegalArgumentException("Unsupported URL format: $url")
+internal fun audioMimeAndFormat(extension: String): Pair<String, String> = when (extension.lowercase()) {
+    "wav", "wave" -> "audio/wav" to "wav"
+    "mp3", "mpga" -> "audio/mpeg" to "mp3"
+    "m4a", "mp4" -> "audio/mp4" to "mp4"
+    "ogg", "oga", "opus" -> "audio/ogg" to "ogg"
+    "webm" -> "audio/webm" to "webm"
+    "aac" -> "audio/aac" to "aac"
+    "flac" -> "audio/flac" to "flac"
+    "3gp" -> "audio/3gpp" to "3gp"
+    "amr" -> "audio/amr" to "amr"
+    "caf" -> "audio/x-caf" to "caf"
+    "pcm" -> throw IllegalArgumentException("Raw PCM audio requires a sample rate that is not available")
+    else -> throw IllegalArgumentException("Unsupported audio file extension: .$extension")
+}
+
+private fun File.requireWithinAudioDuration() {
+    val durationMillis = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()
+    require(durationMillis == null || durationMillis <= MAX_AUDIO_DURATION_MILLIS) {
+        "Audio duration exceeds 20 minutes"
     }
 }
 
@@ -162,24 +202,64 @@ private fun File.compressAndEncode(
     maxPixels: Long = MAX_IMAGE_PIXELS,
     quality: Int = 85
 ): Pair<String, String> {
-    // GIF 保持原样（可能是动图）
-    if (mimeType == "image/gif") {
-        require(length() <= MAX_UNCOMPRESSED_IMAGE_BYTES) {
-            "GIF is too large to send without re-encoding: ${length()} bytes (limit $MAX_UNCOMPRESSED_IMAGE_BYTES)"
+    val traceEnabled = ProviderPerfTrace.isEnabled
+    val traceStartedAt = if (traceEnabled) ProviderPerfTrace.nowNanos() else 0L
+    var cacheHit = 0L
+    var cacheMiss = 0L
+    var encodedBytes = 0L
+    var compressionNanos = 0L
+    var outcome = "success"
+    try {
+        // GIF 保持原样（可能是动图）
+        if (mimeType == "image/gif") {
+            require(length() <= MAX_UNCOMPRESSED_IMAGE_BYTES) {
+                "GIF is too large to send without re-encoding: ${length()} bytes (limit $MAX_UNCOMPRESSED_IMAGE_BYTES)"
+            }
+            val base64 = encodeToBase64Streaming()
+            encodedBytes = length()
+            return Pair(base64, mimeType)
         }
-        return Pair(encodeToBase64Streaming(), mimeType)
+
+        // 历史图片每轮请求都会重新编码，命中缓存时跳过解码和 JPEG 重编码
+        val cacheKey = "$absolutePath|${lastModified()}|${length()}|$maxDimension|$maxPixels|$quality"
+        // 缓存文件可能在命中后、读取前被系统清理，读取失败按未命中处理，继续从原图编码
+        val cachedFile = ImageEncodeCache.get(cacheKey)
+        val cachedEncoding = cachedFile?.let { cached ->
+            runCatching { cached.encodeToBase64Streaming() }.getOrNull()?.let { base64 ->
+                cacheHit = 1L
+                encodedBytes = cached.length()
+                base64
+            }
+        }
+        if (cachedEncoding != null) return Pair(cachedEncoding, "image/jpeg")
+        cacheMiss = 1L
+
+        val compressionStartedAt = if (traceEnabled) ProviderPerfTrace.nowNanos() else 0L
+        val jpegBytes = compressToJpeg(maxDimension = maxDimension, maxPixels = maxPixels, quality = quality)
+        if (traceEnabled) compressionNanos = (ProviderPerfTrace.nowNanos() - compressionStartedAt).coerceAtLeast(0L)
+        encodedBytes = jpegBytes.size.toLong()
+        ImageEncodeCache.put(cacheKey, jpegBytes)
+        return Pair(Base64.getEncoder().encodeToString(jpegBytes), "image/jpeg")
+    } catch (error: Throwable) {
+        outcome = "failed"
+        throw error
+    } finally {
+        if (traceEnabled) {
+            ProviderPerfTrace.record(
+                name = "image.encode",
+                startedAtNanos = traceStartedAt,
+                counters = mapOf(
+                    "cache_hit" to cacheHit,
+                    "cache_miss" to cacheMiss,
+                    "raw_bytes" to runCatching { length() }.getOrDefault(0L),
+                    "compressed_bytes" to encodedBytes,
+                    "compression_nanos" to compressionNanos,
+                ),
+                labels = mapOf("image_type" to if (mimeType == "image/gif") "gif" else "raster"),
+                outcome = outcome,
+            )
+        }
     }
-
-    // 历史图片每轮请求都会重新编码，命中缓存时跳过解码和 JPEG 重编码
-    val cacheKey = "$absolutePath|${lastModified()}|${length()}|$maxDimension|$maxPixels|$quality"
-    // 缓存文件可能在命中后、读取前被系统清理，读取失败按未命中处理，继续从原图编码
-    ImageEncodeCache.get(cacheKey)
-        ?.let { cached -> runCatching { cached.encodeToBase64Streaming() }.getOrNull() }
-        ?.let { encoded -> return Pair(encoded, "image/jpeg") }
-
-    val jpegBytes = compressToJpeg(maxDimension = maxDimension, maxPixels = maxPixels, quality = quality)
-    ImageEncodeCache.put(cacheKey, jpegBytes)
-    return Pair(Base64.encodeToString(jpegBytes, Base64.NO_WRAP), "image/jpeg")
 }
 
 private fun File.compressToJpeg(maxDimension: Int, maxPixels: Long, quality: Int): ByteArray {
@@ -268,11 +348,19 @@ private fun applyExifTransform(bitmap: Bitmap, transform: ExifTransformType): Bi
     }.getOrElse { bitmap }
 }
 
-private fun File.encodeToBase64Streaming(): String {
+private fun File.encodeToBase64Streaming(maxBytes: Long = Long.MAX_VALUE): String {
     val byteArrayOutputStream = ByteArrayOutputStream()
-    Base64OutputStream(byteArrayOutputStream, Base64.NO_WRAP).use { base64Stream ->
+    Base64.getEncoder().wrap(byteArrayOutputStream).use { base64Stream ->
         inputStream().use { input ->
-            input.copyTo(base64Stream, bufferSize = 8 * 1024)
+            val buffer = ByteArray(8 * 1024)
+            var totalBytes = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                totalBytes += read
+                require(totalBytes <= maxBytes) { "File exceeds the ${maxBytes / (1024 * 1024)} MiB size limit" }
+                base64Stream.write(buffer, 0, read)
+            }
         }
     }
     return byteArrayOutputStream.toString(Charsets.ISO_8859_1.name())

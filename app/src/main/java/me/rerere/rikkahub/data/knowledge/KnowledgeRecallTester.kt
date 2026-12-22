@@ -1,16 +1,26 @@
 package me.rerere.rikkahub.data.knowledge
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.data.db.dao.KnowledgeBaseDao
 import me.rerere.rikkahub.data.db.dao.KnowledgeEmbeddingDao
 import me.rerere.rikkahub.data.db.dao.KnowledgeItemDao
 import me.rerere.rikkahub.data.db.entity.KnowledgeEmbeddingRow
+import me.rerere.rikkahub.data.db.entity.KnowledgeBaseEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.cosineSimilarity
 import me.rerere.rikkahub.data.repository.KnowledgeRepository
+import me.rerere.rikkahub.utils.PerfTrace
+import java.security.MessageDigest
 
 /** 召回测试的一条命中（`docs/knowledge-base-design.md` §6.5）。 */
 data class KnowledgeRecallHit(
@@ -69,6 +79,20 @@ class KnowledgeRecallTester(
         /** P1 只有纯向量余弦，量纲固定。 */
         const val SCORE_KIND_COSINE = "cosine"
     }
+
+    private data class WorldbookQueryKey(
+        val queryHash: String,
+        val modelId: String,
+        val providerId: String,
+        val dimensions: Int,
+    )
+
+    private data class PreparedWorldbookRecall(
+        val request: WorldbookKnowledgeRecallRequest,
+        val base: KnowledgeBaseEntity? = null,
+        val resolved: ResolvedEmbeddingModel? = null,
+        val immediateOutcome: WorldbookKnowledgeRecallOutcome? = null,
+    )
 
     /**
      * Explain why recall may fail without touching the network. Used by the recall sheet and by
@@ -204,23 +228,218 @@ class KnowledgeRecallTester(
         if (queryVector.isEmpty() || queryVector.size != base.dimensions) return@withContext emptyList()
         val rows = embeddingDao.listByBase(baseId, base.generation, resolved.modelId)
         if (rows.isEmpty()) return@withContext emptyList()
-        val scored = ArrayList<ScoredRow>(rows.size)
-        rows.chunked(SCORE_BATCH_SIZE).forEach { batch ->
-            batch.forEach { row ->
+        val scored = withContext(Dispatchers.Default) {
+            val results = ArrayList<ScoredRow>(rows.size)
+            for (row in rows) {
+                currentCoroutineContext().ensureActive()
                 val vector = decodeVector(row)
-                if (vector.isEmpty() || vector.size != queryVector.size) return@forEach
+                if (vector.isEmpty() || vector.size != queryVector.size) continue
                 val score = cosineSimilarity(queryVector, vector)
-                if (!score.isFinite() || score < 0f) return@forEach
-                if (threshold > 0f && score < threshold) return@forEach
-                scored += ScoredRow(row = row, score = score)
+                if (!score.isFinite() || score < 0f) continue
+                if (threshold > 0f && score < threshold) continue
+                results += ScoredRow(row = row, score = score)
+            }
+            results.sortedWith(
+                compareByDescending<ScoredRow> { it.score }
+                    .thenBy { it.row.itemId }
+                    .thenBy { it.row.ordinal }
+            ).take(topK)
+        }
+        scored.map { it.toRecallHit() }
+    }
+
+    /** Runs several book recalls while sharing one query vector per vector space. */
+    suspend fun testForWorldbooks(
+        requests: List<WorldbookKnowledgeRecallRequest>,
+        assistant: Assistant?,
+        query: String,
+        syncBinding: Boolean = true,
+        onModelChanged: suspend (Lorebook, ResolvedEmbeddingModel) -> Unit = { _, _ -> },
+    ): List<WorldbookKnowledgeRecallOutcome> = withContext(Dispatchers.IO) {
+        if (requests.isEmpty() || query.isBlank()) return@withContext emptyList()
+        val cleanQuery = query.trim()
+        val queryHash = sha256(cleanQuery)
+        val semaphore = Semaphore(WORLDBOOK_RECALL_PARALLELISM)
+        val prepared = coroutineScope {
+            requests.map { request ->
+                async {
+                    semaphore.withPermit {
+                        try {
+                            prepareWorldbookRecall(request, assistant, syncBinding, onModelChanged)
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            PreparedWorldbookRecall(
+                                request = request,
+                                immediateOutcome = WorldbookKnowledgeRecallOutcome(error = error),
+                            )
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        val keyed = prepared.mapNotNull { entry ->
+            val base = entry.base ?: return@mapNotNull null
+            val resolved = entry.resolved ?: return@mapNotNull null
+            if (entry.immediateOutcome != null) return@mapNotNull null
+            entry to WorldbookQueryKey(queryHash, resolved.modelId, resolved.providerId, base.dimensions)
+        }
+        val grouped = keyed.groupBy({ it.second }, { it.first })
+        val vectors = coroutineScope {
+            grouped.map { (key, entries) ->
+                async {
+                    semaphore.withPermit {
+                        val resolved = checkNotNull(entries.first().resolved)
+                        val startedAt = PerfTrace.nowNanos()
+                        try {
+                            val vector = resolver.requestEmbeddings(resolved, listOf(cleanQuery))
+                                .firstOrNull()?.toFloatArray()
+                            PerfTrace.record(
+                                name = "embedding.worldbook.query",
+                                startedAtNanos = startedAt,
+                                counters = mapOf(
+                                    "request_count" to 1L,
+                                    "query_cache_hit" to 0L,
+                                    "provider_rtt_ms" to ((System.nanoTime() - startedAt) / 1_000_000L),
+                                ),
+                                labels = mapOf(
+                                    "model_id" to key.modelId,
+                                    "provider_id" to key.providerId,
+                                    "dimensions" to key.dimensions.toString(),
+                                    "query_hash" to key.queryHash,
+                                ),
+                                outcome = if (vector == null || vector.isEmpty()) "empty" else "success",
+                            )
+                            key to Result.success(vector)
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            PerfTrace.record(
+                                "embedding.worldbook.query", startedAt,
+                                labels = mapOf("model_id" to key.modelId, "provider_id" to key.providerId),
+                                outcome = "cancelled",
+                            )
+                            throw error
+                        } catch (error: Exception) {
+                            PerfTrace.record(
+                                name = "embedding.worldbook.query",
+                                startedAtNanos = startedAt,
+                                counters = mapOf("request_count" to 1L, "query_cache_hit" to 0L),
+                                labels = mapOf(
+                                    "model_id" to key.modelId,
+                                    "provider_id" to key.providerId,
+                                    "query_hash" to key.queryHash,
+                                ),
+                                outcome = if (error is kotlinx.coroutines.TimeoutCancellationException) "timeout" else "error",
+                            )
+                            key to Result.failure(error)
+                        }
+                    }
+                }
+            }.awaitAll().toMap()
+        }
+        val vectorsByKey = keyed.associate { (entry, key) -> entry.request.book.id.toString() to key }
+        prepared.map { entry ->
+            entry.immediateOutcome?.let { return@map it }
+            val base = entry.base ?: return@map WorldbookKnowledgeRecallOutcome()
+            val resolved = entry.resolved ?: return@map WorldbookKnowledgeRecallOutcome()
+            val key = vectorsByKey[entry.request.book.id.toString()] ?:
+                return@map WorldbookKnowledgeRecallOutcome()
+            val vectorResult = vectors[key] ?: return@map WorldbookKnowledgeRecallOutcome()
+            val queryVector = try {
+                vectorResult.getOrThrow()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                return@map WorldbookKnowledgeRecallOutcome(error = error)
+            } ?: return@map WorldbookKnowledgeRecallOutcome()
+            if (queryVector.isEmpty() || queryVector.size != base.dimensions) {
+                return@map WorldbookKnowledgeRecallOutcome()
+            }
+            try {
+                val rows = embeddingDao.listByBase(
+                    entry.request.book.id.toString(),
+                    base.generation,
+                    resolved.modelId,
+                )
+                val scoreStartedAt = PerfTrace.nowNanos()
+                val scored = withContext(Dispatchers.Default) {
+                    val results = ArrayList<ScoredRow>(rows.size)
+                    for (row in rows) {
+                        currentCoroutineContext().ensureActive()
+                        val vector = decodeVector(row)
+                        if (vector.isEmpty() || vector.size != queryVector.size) continue
+                        val score = cosineSimilarity(queryVector, vector)
+                        if (!score.isFinite() || score < 0f) continue
+                        if (entry.request.threshold > 0f && score < entry.request.threshold) continue
+                        results += ScoredRow(row = row, score = score)
+                    }
+                    results.sortedWith(
+                        compareByDescending<ScoredRow> { it.score }
+                            .thenBy { it.row.itemId }
+                            .thenBy { it.row.ordinal }
+                    ).take(entry.request.topK)
+                }
+                val hits = scored.map { it.toRecallHit() }
+                PerfTrace.record(
+                    name = "embedding.worldbook.score",
+                    startedAtNanos = scoreStartedAt,
+                    counters = mapOf(
+                        "candidate_count" to rows.size.toLong(),
+                        "result_count" to hits.size.toLong(),
+                        "query_cache_hit" to if ((grouped[key]?.size ?: 0) > 1) 1L else 0L,
+                    ),
+                    labels = mapOf("model_id" to key.modelId, "provider_id" to key.providerId),
+                )
+                WorldbookKnowledgeRecallOutcome(hits = hits)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                WorldbookKnowledgeRecallOutcome(error = error)
             }
         }
-        scored.sortedWith(
-            compareByDescending<ScoredRow> { it.score }
-                .thenBy { it.row.itemId }
-                .thenBy { it.row.ordinal }
-        ).take(topK).map { it.toRecallHit() }
     }
+
+    private suspend fun prepareWorldbookRecall(
+        request: WorldbookKnowledgeRecallRequest,
+        assistant: Assistant?,
+        syncBinding: Boolean,
+        onModelChanged: suspend (Lorebook, ResolvedEmbeddingModel) -> Unit,
+    ): PreparedWorldbookRecall {
+        val book = request.book
+        val baseId = book.id.toString()
+        if (request.topK <= 0) return PreparedWorldbookRecall(request)
+        val base = repository.getBase(baseId) ?: return PreparedWorldbookRecall(request)
+        val resolution = resolver.resolveForWorldbook(book, assistant)
+        val resolved = resolution.resolved ?: return PreparedWorldbookRecall(request)
+        if (base.embeddingModelId != resolved.modelId) {
+            Logging.log(TAG, "世界书 " + baseId + " 需要重建索引：索引模型=" + base.embeddingModelId + "，当前=" + resolved.modelId)
+            if (syncBinding) {
+                runCatching {
+                    repository.syncWorldbookEmbeddingBinding(baseId, resolved.modelId, resolved.providerId)
+                }.onFailure { Logging.log(TAG, "同步世界书嵌入绑定失败：" + it.message) }
+                if (base.dimensions > 0 || base.generation > 0) {
+                    try {
+                        onModelChanged(book, resolved)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Logging.log(TAG, "安排世界书索引重建失败：" + error.message)
+                    }
+                }
+            }
+            return PreparedWorldbookRecall(request)
+        }
+        if (base.dimensions <= 0 || base.generation <= 0) return PreparedWorldbookRecall(request)
+        if (syncBinding && base.embeddingProviderId != resolved.providerId) {
+            runCatching {
+                repository.updateEmbeddingBinding(baseId, resolved.modelId, resolved.providerId, base.dimensions)
+            }
+        }
+        return PreparedWorldbookRecall(request, base, resolved)
+    }
+
+    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> "%02x".format(byte) }
 
     /**
      * 用 [query] 在 [baseId] 里做一次向量召回。
@@ -256,27 +475,25 @@ class KnowledgeRecallTester(
         val rows = embeddingDao.listByBase(baseId, base.generation, resolved.modelId)
         if (rows.isEmpty()) return@withContext emptyList()
 
-        val scored = ArrayList<ScoredRow>(rows.size)
-        rows.chunked(SCORE_BATCH_SIZE).forEach { batch ->
-            batch.forEach { row ->
+        val scored = withContext(Dispatchers.Default) {
+            val results = ArrayList<ScoredRow>(rows.size)
+            for (row in rows) {
+                currentCoroutineContext().ensureActive()
                 val vector = decodeVector(row)
-                if (vector.isEmpty() || vector.size != queryVector.size) return@forEach
+                if (vector.isEmpty() || vector.size != queryVector.size) continue
                 val score = cosineSimilarity(queryVector, vector)
                 // cosineSimilarity 在维度不符 / 零向量时返回 -1，那不是有效分数。
-                if (!score.isFinite() || score < 0f) return@forEach
-                if (threshold > 0f && score < threshold) return@forEach
-                scored += ScoredRow(row = row, score = score)
+                if (!score.isFinite() || score < 0f) continue
+                if (threshold > 0f && score < threshold) continue
+                results += ScoredRow(row = row, score = score)
             }
-        }
-
-        scored
-            .sortedWith(
+            results.sortedWith(
                 compareByDescending<ScoredRow> { it.score }
                     .thenBy { it.row.itemId }
                     .thenBy { it.row.ordinal }
-            )
-            .take(topK)
-            .map { hit -> hit.toRecallHit() }
+            ).take(topK)
+        }
+        scored.map { hit -> hit.toRecallHit() }
     }
 
     private data class ScoredRow(

@@ -115,6 +115,16 @@ class ClaudeRequestMessageTest {
     }
 
     @Test
+    fun `audio is represented by an explicit unsupported protocol text block`() {
+        val result = invokeBuildMessages(
+            listOf(UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Audio("file:///unused.wav"))))
+        )
+        val block = result.single().jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("text", block["type"]!!.jsonPrimitive.content)
+        assertTrue(block["text"]!!.jsonPrimitive.content.contains("does not support native audio"))
+    }
+
+    @Test
     fun `tool_use in assistant should be immediately followed by user message with tool_result`() {
         val assistantMessage = UIMessage(
             role = MessageRole.ASSISTANT,

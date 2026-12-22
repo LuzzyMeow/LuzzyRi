@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -24,6 +27,7 @@ import me.rerere.rikkahub.data.model.RP_MEMORY_EMBEDDING_TOOL_NAME
 import me.rerere.rikkahub.data.model.cosineSimilarity
 import me.rerere.rikkahub.data.model.quantizeEmbedding
 import me.rerere.rikkahub.data.repository.MemoryEmbeddingRepository
+import me.rerere.rikkahub.utils.PerfTrace
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 
@@ -197,35 +201,89 @@ class MemoryFileEmbeddingManager(
         if (query.isBlank() || files.isEmpty()) return null
         val model = settings.findModelById(modelId)
             ?.takeIf { it.type == ModelType.EMBEDDING } ?: return null
-        val startedAt = System.currentTimeMillis()
-        return runCatching {
-            refreshEmbeddings(memoryId, files, settings, modelId)
+        val startedAt = PerfTrace.nowNanos()
+        var providerStartedAt: Long? = null
+        return try {
+            withContext(Dispatchers.IO) { refreshEmbeddings(memoryId, files, settings, modelId) }
             val stored = repository.getForMemory(memoryId)
-                .filter { it.modelId == model.id.toString() }
-            val byPath = files.associateBy { it.path }
-            val candidates = stored.filter {
-                byPath[it.path]?.version == it.contentHash && dequantize(it).isNotEmpty()
+            val (byPath, candidates) = withContext(Dispatchers.Default) {
+                val byPath = files.associateBy { it.path }
+                val candidates = ArrayList<Pair<MemoryEmbeddingEntity, FloatArray>>()
+                for (embedding in stored) {
+                    currentCoroutineContext().ensureActive()
+                    if (embedding.modelId != model.id.toString()) continue
+                    if (byPath[embedding.path]?.version != embedding.contentHash) continue
+                    val vector = dequantize(embedding)
+                    if (vector.isNotEmpty()) candidates += embedding to vector
+                }
+                byPath to candidates
             }
             if (candidates.isEmpty()) {
-                return@runCatching MemoryFileRecallTrace(
+                PerfTrace.record(
+                    name = "embedding.memory_file.recall",
+                    startedAtNanos = startedAt,
+                    counters = mapOf("candidate_count" to 0L, "request_count" to 0L, "query_cache_hit" to 0L),
+                    labels = mapOf("model_id" to model.id.toString()),
+                    outcome = "empty",
+                )
+                return MemoryFileRecallTrace(
                     query = query,
                     modelId = model.id.toString(),
                     modelName = model.displayName,
                     candidateCount = 0,
                     recalls = emptyList(),
-                    durationMs = System.currentTimeMillis() - startedAt,
+                    durationMs = (System.nanoTime() - startedAt) / 1_000_000,
                 )
             }
-            val queryVector = requestEmbeddings(settings, modelId, listOf(query)).single().toFloatArray()
-            val scored = candidates.mapNotNull { embedding ->
-                val file = byPath[embedding.path] ?: return@mapNotNull null
-                MemoryFileRecall(file, cosineSimilarity(queryVector, dequantize(embedding)))
+            providerStartedAt = PerfTrace.nowNanos()
+            val queryVector = requestEmbeddings(settings, modelId, listOf(query)).single()
+            PerfTrace.record(
+                name = "embedding.memory_file.query",
+                startedAtNanos = checkNotNull(providerStartedAt),
+                counters = mapOf(
+                    "request_count" to 1L,
+                    "candidate_count" to candidates.size.toLong(),
+                    "query_cache_hit" to 0L,
+                    "provider_rtt_ms" to ((System.nanoTime() - checkNotNull(providerStartedAt)) / 1_000_000L),
+                ),
+                labels = mapOf(
+                    "model_id" to model.id.toString(),
+                    "provider_id" to (model.findProvider(settings.providers)?.id?.toString() ?: "unknown"),
+                ),
+            )
+            val scoreStartedAt = PerfTrace.nowNanos()
+            val scored = withContext(Dispatchers.Default) {
+                val queryVectorArray = queryVector.toFloatArray()
+                val results = ArrayList<MemoryFileRecall>(candidates.size)
+                for ((embedding, vector) in candidates) {
+                    currentCoroutineContext().ensureActive()
+                    val file = byPath[embedding.path] ?: continue
+                    results += MemoryFileRecall(file, cosineSimilarity(queryVectorArray, vector))
+                }
+                results
             }
-            val topScore = scored.maxOfOrNull { it.score }
-            val recalls = rankMemoryFileRecalls(
-                candidates = scored,
-                limit = RECALL_LIMIT,
-                minSimilarity = MEMORY_FILE_RECALL_MIN_SIMILARITY,
+            val (topScore, recalls) = withContext(Dispatchers.Default) {
+                currentCoroutineContext().ensureActive()
+                val topScore = scored.maxOfOrNull { it.score }
+                val recalls = rankMemoryFileRecalls(
+                    candidates = scored,
+                    limit = RECALL_LIMIT,
+                    minSimilarity = MEMORY_FILE_RECALL_MIN_SIMILARITY,
+                )
+                currentCoroutineContext().ensureActive()
+                topScore to recalls
+            }
+            PerfTrace.record(
+                name = "embedding.memory_file.score",
+                startedAtNanos = scoreStartedAt,
+                counters = mapOf("candidate_count" to candidates.size.toLong(), "result_count" to recalls.size.toLong()),
+                labels = mapOf("model_id" to model.id.toString()),
+            )
+            PerfTrace.record(
+                name = "embedding.memory_file.recall",
+                startedAtNanos = startedAt,
+                counters = mapOf("candidate_count" to candidates.size.toLong(), "request_count" to 1L),
+                labels = mapOf("model_id" to model.id.toString()),
             )
             MemoryFileRecallTrace(
                 query = query,
@@ -234,9 +292,26 @@ class MemoryFileEmbeddingManager(
                 candidateCount = candidates.size,
                 recalls = recalls,
                 topScore = topScore,
-                durationMs = System.currentTimeMillis() - startedAt,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
             )
-        }.getOrElse { error ->
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            providerStartedAt?.let { providerStarted ->
+                PerfTrace.record(
+                    name = "embedding.memory_file.query",
+                    startedAtNanos = providerStarted,
+                    counters = mapOf("request_count" to 1L),
+                    labels = mapOf("model_id" to model.id.toString()),
+                    outcome = if (error is kotlinx.coroutines.TimeoutCancellationException) "timeout" else "error",
+                )
+            }
+            PerfTrace.record(
+                name = "embedding.memory_file.recall",
+                startedAtNanos = startedAt,
+                labels = mapOf("model_id" to model.id.toString()),
+                outcome = if (error is kotlinx.coroutines.TimeoutCancellationException) "timeout" else "error",
+            )
             Logging.log(TAG, "memory file recall failed: $error")
             MemoryFileRecallTrace(
                 query = query,
@@ -245,7 +320,7 @@ class MemoryFileEmbeddingManager(
                 candidateCount = 0,
                 recalls = emptyList(),
                 error = error.message ?: error.javaClass.simpleName,
-                durationMs = System.currentTimeMillis() - startedAt,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
             )
         }
     }

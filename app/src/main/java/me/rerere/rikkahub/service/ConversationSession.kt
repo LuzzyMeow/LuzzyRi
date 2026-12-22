@@ -17,6 +17,7 @@ import me.rerere.ai.ui.finishReasoning
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+import me.rerere.rikkahub.utils.timedHistoryPerf
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
@@ -84,17 +85,56 @@ class ConversationSession(
     ) {
         initializationMutex.withLock {
             if (isInitialized) return
-            val loaded = load()
-            val conversation = loaded ?: create()
-            require(conversation.id == id)
-            writeMutex.withLock {
-                lastWritten = conversation
-                existsInDatabase = loaded != null
-            }
-            synchronized(this) {
-                _state.value = conversation
-                isInitialized = true
-                _initialized.value = true
+            var loadedFromDatabase = false
+            var nodeCount = 0L
+            var messageCount = 0L
+            timedHistoryPerf(
+                name = "history.session.initialize",
+                fields = {
+                    mapOf(
+                        "loaded_from_db" to if (loadedFromDatabase) 1L else 0L,
+                        "nodes" to nodeCount,
+                        "messages" to messageCount,
+                    )
+                },
+            ) {
+                val conversation = timedHistoryPerf(
+                    name = "history.session.initialize_load",
+                    fields = {
+                        mapOf(
+                            "loaded_from_db" to if (loadedFromDatabase) 1L else 0L,
+                            "nodes" to nodeCount,
+                            "messages" to messageCount,
+                        )
+                    },
+                ) {
+                    val loaded = load()
+                    loadedFromDatabase = loaded != null
+                    val result = loaded ?: create()
+                    require(result.id == id)
+                    nodeCount = result.messageNodes.size.toLong()
+                    messageCount = result.messageNodes.sumOf { it.messages.size.toLong() }
+                    result
+                }
+                writeMutex.withLock {
+                    lastWritten = conversation
+                    existsInDatabase = loadedFromDatabase
+                }
+                synchronized(this) {
+                    timedHistoryPerf(
+                        name = "history.session.publish_state",
+                        fields = {
+                            mapOf(
+                                "nodes" to nodeCount,
+                                "messages" to messageCount,
+                            )
+                        },
+                    ) {
+                        _state.value = conversation
+                        isInitialized = true
+                        _initialized.value = true
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="skills_page_loading_title">Loading skills…</string>
+    <string name="skills_page_loading_hint">Checking built-in and local skills</string>
+    <string name="skills_page_load_failed">Failed to load skills</string>
+    <string name="skills_page_load_retry">Retry</string>
+    <string name="skills_page_refresh_failed">Refresh failed: %s</string>
+    <string name="skill_detail_page_binding_hint_v250">Bound skills are enabled by default for that role. Enable or disable them on the role tool page; unbinding does not delete files.</string>
+    <string name="assistant_tools_agent_team_normal_memory_only">Subagent teamwork is available only when the role uses NORMAL memory mode.</string>
+</resources>

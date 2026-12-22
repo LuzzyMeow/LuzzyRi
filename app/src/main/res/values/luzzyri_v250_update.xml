@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_update_check">Check for updates</string>
+    <string name="luzzyri_v250_update_hint">Check GitHub releases for a newer version</string>
+    <string name="luzzyri_v250_update_checking">Checking for updates…</string>
+    <string name="luzzyri_v250_update_available">New version %1$s is available</string>
+    <string name="luzzyri_v250_update_up_to_date">You\'re on the latest version</string>
+    <string name="luzzyri_v250_update_ignored">This version was ignored</string>
+    <string name="luzzyri_v250_update_no_package">No installable package found</string>
+    <string name="luzzyri_v250_update_check_failed">Update check failed. Please try again.</string>
+    <string name="luzzyri_v250_update_play_store">Please update through Google Play</string>
+</resources>

@@ -100,7 +100,9 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.skills.SkillManager
-import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.skills.hasSkillBinding
+import me.rerere.rikkahub.data.skills.isSkillEnabled
+import me.rerere.rikkahub.data.skills.withNormalizedSkillEnabled
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
@@ -121,6 +123,28 @@ import kotlin.math.roundToInt
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
+
+internal fun isLocalToolAvailableForRole(assistant: Assistant, option: LocalToolOption): Boolean =
+    option != LocalToolOption.AgentTeam || assistant.memoryMode == AssistantMemoryMode.NORMAL
+
+internal fun isLocalToolLockedForRole(assistant: Assistant, option: LocalToolOption): Boolean =
+    assistant.id == me.rerere.rikkahub.data.model.DefaultAssistant.id &&
+        option in FIXED_SYSTEM_TOOLS &&
+        option != LocalToolOption.AgentTeam
+
+internal fun codeLocalToolOptions(): List<LocalToolOption> = listOf(
+    LocalToolOption.JavascriptEngine,
+    LocalToolOption.Worldbook,
+    LocalToolOption.TimeInfo,
+    LocalToolOption.Clipboard,
+    LocalToolOption.Tts,
+    LocalToolOption.AskUser,
+    LocalToolOption.ScreenTime,
+    LocalToolOption.Calendar,
+    LocalToolOption.ChartDisplay,
+    LocalToolOption.PhoneUse,
+    LocalToolOption.SemanticSearch,
+)
 
 @Composable
 fun AssistantLocalToolPage(id: String) {
@@ -171,9 +195,9 @@ private fun AssistantLocalToolContent(
     val settingsStore: SettingsStore = koinInject()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val skillManager: SkillManager = koinInject()
-    var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
+    var skills by remember { mutableStateOf(skillManager.cachedSkills().orEmpty()) }
     LaunchedEffect(Unit) {
-        skills = withContext(Dispatchers.IO) { skillManager.listSkills() }
+        skills = withContext(Dispatchers.IO) { skillManager.pruneOrphanedEnabledSkills() }
     }
     val scope = rememberCoroutineScope()
     val phoneUseManager: PhoneUseManager = koinInject()
@@ -294,6 +318,7 @@ private fun AssistantLocalToolContent(
     )
 
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
+        if (!isLocalToolAvailableForRole(assistant, option)) return
         if (assistant.id == DefaultAssistant.id && option == LocalToolOption.BilibiliVideo && !enabled) return
         if (option == LocalToolOption.TimeInfo) {
             onUpdate(assistant.withTimeInfoEnabled(enabled))
@@ -338,6 +363,7 @@ private fun AssistantLocalToolContent(
     }
 
     fun setLocalTool(option: LocalToolOption, enabled: Boolean) {
+        if (!isLocalToolAvailableForRole(assistant, option)) return
         if (assistant.id == DefaultAssistant.id && option == LocalToolOption.BilibiliVideo && !enabled) return
         if (option == LocalToolOption.TimeInfo) {
             onUpdate(assistant.withTimeInfoEnabled(enabled))
@@ -442,20 +468,7 @@ private fun AssistantLocalToolContent(
         }
     }
 
-    val codeOptions = listOf(
-        LocalToolOption.JavascriptEngine,
-        LocalToolOption.Worldbook,
-        LocalToolOption.AgentTeam,
-        LocalToolOption.TimeInfo,
-        LocalToolOption.Clipboard,
-        LocalToolOption.Tts,
-        LocalToolOption.AskUser,
-        LocalToolOption.ScreenTime,
-        LocalToolOption.Calendar,
-        LocalToolOption.ChartDisplay,
-        LocalToolOption.PhoneUse,
-        LocalToolOption.SemanticSearch,
-    )
+    val codeOptions = codeLocalToolOptions()
     val worldbookToolEnabled = assistant.id == DefaultAssistant.id ||
         LocalToolOption.Worldbook in assistant.localTools ||
         LocalToolOption.KnowledgeBase in assistant.localTools
@@ -547,7 +560,8 @@ private fun AssistantLocalToolContent(
         }
         val showPresets = groupAllowed("Extensions") && settings.modeInjections.any { it.id in assistant.modeInjectionIds && matches(it.name, null) }
         val showQuickMessages = groupAllowed("Extensions") && settings.quickMessages.any { it.id in assistant.quickMessageIds && matches(it.title.ifBlank { it.content }, it.content) }
-        val showSkills = groupAllowed("Extensions") && skills.any { it.name in assistant.enabledSkills && matches(it.name, it.description) }
+        val boundSkills = skills.filter { skill -> assistant.hasSkillBinding(skill.name) }
+        val showSkills = groupAllowed("Extensions") && boundSkills.any { matches(it.name, it.description) }
         val showStrategy = groupAllowed("Strategy") && matches(stringResource(R.string.assistant_page_tool_strategy_title), stringResource(R.string.assistant_page_tool_strategy_desc))
         val showSearch = groupAllowed("Search") && matches(stringResource(R.string.assistant_detail_web_search), stringResource(R.string.assistant_detail_search_desc, settings.searchServices.getOrNull(settings.searchServiceSelected)?.displayName ?: ""))
         val bilibiliSpec = LocalToolCatalog.spec(LocalToolOption.BilibiliVideo)
@@ -560,8 +574,14 @@ private fun AssistantLocalToolContent(
             val title = spec.titleRes ?: return@mapNotNull null
             val description = spec.descriptionRes ?: return@mapNotNull null
             Triple(option, title, description)
-        }.filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
+        }.filter { (option, _, _) -> isLocalToolAvailableForRole(assistant, option) }
+            .filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
         val showSystem = groupAllowed("System") && systemTools.isNotEmpty()
+        val showAgentTeamRpHint = assistant.memoryMode != AssistantMemoryMode.NORMAL &&
+            matches(
+                stringResource(R.string.assistant_page_local_tools_agent_team_title),
+                stringResource(R.string.assistant_page_local_tools_agent_team_desc),
+            )
         val showWorldbook = groupAllowed("Code") && LocalToolOption.Worldbook in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpDedupCapability = LocalToolCatalog.capability(RP_DEDUP_CAPABILITY_ID)
@@ -733,15 +753,6 @@ private fun AssistantLocalToolContent(
                 visible = showWorldbook,
             )
             ToolSwitchRow(
-                icon = HugeIcons.UserGroup,
-                title = stringResource(R.string.assistant_page_local_tools_agent_team_title),
-                checked = LocalToolOption.AgentTeam in assistant.localTools,
-                enabled = !assistant.isBuiltIn,
-                onCheckedChange = { toggleLocalTool(LocalToolOption.AgentTeam, it) },
-                description = { Text(stringResource(R.string.assistant_page_local_tools_agent_team_desc)) },
-                visible = LocalToolOption.AgentTeam in codeMatches,
-            )
-            ToolSwitchRow(
                 icon = HugeIcons.Clock01,
                 title = stringResource(R.string.assistant_page_local_tools_time_info_title),
                 checked = LocalToolOption.TimeInfo in assistant.localTools,
@@ -873,13 +884,21 @@ private fun AssistantLocalToolContent(
         ) {
             systemTools.forEachIndexed { index, (option, title, description) ->
                 ToolSwitchRow(
-                    icon = HugeIcons.AiMagic,
+                    icon = if (option == LocalToolOption.AgentTeam) HugeIcons.UserGroup else HugeIcons.AiMagic,
                     title = stringResource(title),
                     checked = option in assistant.effectiveLocalTools,
-                    enabled = !(assistant.id == me.rerere.rikkahub.data.model.DefaultAssistant.id && option in FIXED_SYSTEM_TOOLS),
+                    enabled = !isLocalToolLockedForRole(assistant, option),
                     onCheckedChange = { toggleLocalTool(option, it) },
                     dividerBefore = index != 0,
                     description = { Text(stringResource(description)) },
+                )
+            }
+            if (showAgentTeamRpHint) {
+                Text(
+                    text = stringResource(R.string.assistant_tools_agent_team_normal_memory_only),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
         }
@@ -1286,7 +1305,7 @@ private fun AssistantLocalToolContent(
                 R.string.assistant_page_tool_group_extensions_summary,
                 visiblePresetCount,
                 assistant.lorebookIds.size,
-                assistant.enabledSkills.size,
+                boundSkills.size,
             ),
         ) {
             ExtensionSubGroup(
@@ -1365,37 +1384,21 @@ private fun AssistantLocalToolContent(
             ExtensionSubGroup(
                 icon = HugeIcons.Puzzle,
                 title = stringResource(R.string.extensions_page_agent_skills),
-                count = assistant.enabledSkills.size,
+                count = boundSkills.size,
                 visible = showSkills,
             ) {
-                if (skills.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.assistant_extensions_page_empty_skills),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                boundSkills.forEach { skill ->
+                    ToolCheckRow(
+                        title = skill.name,
+                        checked = assistant.isSkillEnabled(skill.name),
+                        enabled = true,
+                        icon = HugeIcons.Puzzle,
+                        description = skill.description.takeIf { it.isNotBlank() },
+                        visible = matches(skill.name, skill.description),
+                        onCheckedChange = { checked ->
+                            onUpdate(assistant.withNormalizedSkillEnabled(skill.name, checked))
+                        },
                     )
-                } else {
-                    skills.forEach { skill ->
-                        ToolCheckRow(
-                            title = skill.name,
-                            checked = skill.name in assistant.enabledSkills,
-                            enabled = true,
-                            icon = HugeIcons.Puzzle,
-                            description = skill.description.takeIf { it.isNotBlank() },
-                            visible = matches(skill.name, skill.description),
-                            onCheckedChange = { checked ->
-                                onUpdate(
-                                    assistant.copy(
-                                        enabledSkills = if (checked) {
-                                            assistant.enabledSkills + skill.name
-                                        } else {
-                                            assistant.enabledSkills - skill.name
-                                        }
-                                    )
-                                )
-                            },
-                        )
-                    }
                 }
             }
         }

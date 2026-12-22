@@ -60,6 +60,7 @@ import me.rerere.hugeicons.stroke.Table01
 import me.rerere.hugeicons.stroke.WebDesign01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.WorkspaceFileWriteToolNames
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
@@ -104,9 +105,11 @@ private sealed interface UndoState {
  */
 internal fun buildFileEditEntries(tools: List<UIMessagePart.Tool>): List<FileEditEntry> {
     val grouped = LinkedHashMap<String, MutableList<UIMessagePart.Tool>>()
-    tools.filter { it.toolName in WorkspaceFileWriteToolNames && it.isExecuted }
-        .forEach { tool ->
-            val path = tool.inputAsJson().jsonObjectOrNull
+    tools.filter { resolveEffectiveToolCall(it).toolName in WorkspaceFileWriteToolNames && it.isExecuted }
+        .forEach { originalTool ->
+            val effectiveToolCall = resolveEffectiveToolCall(originalTool)
+            val tool = originalTool.copy(toolName = effectiveToolCall.toolName, input = effectiveToolCall.arguments.toString())
+            val path = effectiveToolCall.arguments.jsonObjectOrNull
                 ?.get("path")?.jsonPrimitiveOrNull?.contentOrNull
                 ?: return@forEach
             grouped.getOrPut(path) { mutableListOf() }.add(tool)
@@ -134,7 +137,7 @@ private fun fileEditEntryOf(path: String, calls: List<UIMessagePart.Tool>): File
         !firstHasMetadata -> false
         existedBefore -> true
         // 写入前文件不存在: beforeContent 为 null, 撤销即删除
-        firstCall.toolName == "workspace_write_file" -> true
+        resolveEffectiveToolCall(firstCall).toolName == "workspace_write_file" -> true
         // 旧数据里的 workspace_edit_file 只有 diff, 无法判断原文件是否存在
         else -> false
     }

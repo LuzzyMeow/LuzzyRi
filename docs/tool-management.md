@@ -1,6 +1,6 @@
 # 对话内工具管理协议
 
-状态：生效，对应 LuzzyRi 2.4.1 / 206。
+状态：生效，对应 LuzzyRi 2.5.0 / 207。
 
 本文是 `worldbook_*`（含合并后的世界书知识内容工具）、`skill_*`、`mcp_*`、`assistant_*`、`theme_*` 与 `bilibili_*` 工具的参数、更新语义、返回结构、权限边界和错误码说明。工具返回统一为 JSON 对象；成功返回包含 `ok: true`，失败返回 `ok: false`、`code`、`error`，并在可用时附带 `field`、`path`、`issues`、`details` 或 `warnings`。
 
@@ -131,7 +131,13 @@
 - `skill_update` / `skill_save` 支持 `expected_revision`（整包摘要）；`skill_revision` 为完整 Skill 包内容摘要；`skill_copy` 生成新名称并保留完整包与附件；`skill_import` 支持 `target_name`、`overwrite`、`bind`、`dry_run`，并拒绝重复路径与越界路径。
 - 大包通过 `skill_file_list`（分页）与 `skill_file_read`（路径/偏移/长度分片）访问，修改用 `skill_files_apply`（`dry_run`、`expected_revision`、历史快照与失败回滚）；磁盘包上限 5,000 文件 / 单文件 16 MiB / 128 MiB，内联包 200 文件 / 2 MiB 单文件 / 10 MiB。
 
-### 2.3 校验、历史与输出
+### 2.3 绑定与启用
+
+- `boundSkills` 是角色与 Skill 的绑定真值，`enabledSkills` 只记录已绑定 Skill 中当前允许作为角色工具使用的子集。新绑定默认启用。
+- 关闭 Skill 后，绑定保留且 Skill 继续显示在角色工具页「扩展」分组，可再次启用。解除绑定会同时移除该项的启用状态；工具页不保留孤儿开关。
+- NORMAL 动态工具目录从当前实际注册的已启用工具建立。RP 仍直接暴露其原有工具列表。发现与调用门控见 `docs/dynamic-tools.md`。
+
+### 2.4 校验、历史与输出
 
 - `skill_validate` 和 `skill_create` 的 `dry_run` 返回 frontmatter、必需字段、YAML 格式、名称规则及字段/行号问题；`profile` 支持 `default`、`agent-skills`、`luzzy-distill`，后者仅静态检查并明确 `python_scripts_run=false`。
 - 写入前 `dry_run` 返回统一 diff（`added_lines`、`removed_lines`、`unified_diff`）；`skill_update` / `skill_save` / `skill_import` 失败时回滚文件与绑定。

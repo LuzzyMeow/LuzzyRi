@@ -38,6 +38,9 @@ import me.rerere.rikkahub.data.model.withTimeInfoEnabled
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.skills.hasSkillBinding
+import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
+import me.rerere.rikkahub.data.skills.withNormalizedSkillBinding
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.uuid.Uuid
 
@@ -765,7 +768,7 @@ fun buildAssistantManagementTools(
                         "name" to target.name,
                         "conversation_count" to conversations,
                         "conversations_preserved" to (conversations > 0),
-                        "bound_skills" to target.enabledSkills.size,
+                        "bound_skills" to target.normalizedSkillBindingSets().first.size,
                         "bound_mcp_servers" to target.mcpServers.size,
                         "bound_lorebooks" to target.lorebookIds.size,
                         "recoverable" to keepRecovery,
@@ -1067,8 +1070,8 @@ private fun removeAssistantBinding(
             if (option == LocalToolOption.TimeInfo) next.withTimeInfoEnabled(false) else next
         }
         "skill" -> {
-            if (resourceId !in target.enabledSkills) toolFailure("not_found", "角色未绑定该 Skill")
-            target.copy(enabledSkills = target.enabledSkills - resourceId)
+            if (!target.hasSkillBinding(resourceId)) toolFailure("not_found", "角色未绑定该 Skill")
+            target.withNormalizedSkillBinding(resourceId, bound = false)
         }
         "mcp" -> {
             val id = parseUuid(resourceId) ?: toolFailure("invalid_argument", "MCP id 不是有效 UUID")
@@ -1148,7 +1151,9 @@ fun buildSelfBindingTools(
                         put("entry_count", book.entries.size)
                     }
                 }))
-                put("skills", JsonArray(target.enabledSkills.sorted().map(::JsonPrimitive)))
+                val (boundSkills, enabledSkills) = target.normalizedSkillBindingSets()
+                put("skills", JsonArray(boundSkills.sorted().map(::JsonPrimitive)))
+                put("enabled_skills", JsonArray(enabledSkills.sorted().map(::JsonPrimitive)))
                 put("mcp_servers", JsonArray(settings.mcpServers.filter { it.id in target.mcpServers }.map { server ->
                     buildJsonObject {
                         put("id", server.id.toString())
@@ -1176,7 +1181,13 @@ private fun removeBindingTool(scope: RoleToolScope): Tool {
     ) { args ->
         val target = scope.update(args) { _, role ->
             when (args.string("kind")) {
-                "skill" -> role.copy(enabledSkills = role.enabledSkills.removeBound(args.string("id")))
+                "skill" -> {
+                    val name = args.string("id")
+                    if (name == null || !role.hasSkillBinding(name)) {
+                        invalid("The resource is not bound to this role.")
+                    }
+                    role.withNormalizedSkillBinding(name, bound = false)
+                }
                 "mcp" -> role.copy(mcpServers = role.mcpServers.removeBound(args.uuid("id")))
                 "lorebook" -> role.copy(lorebookIds = role.lorebookIds.removeBound(args.uuid("id")))
                 "preset" -> {

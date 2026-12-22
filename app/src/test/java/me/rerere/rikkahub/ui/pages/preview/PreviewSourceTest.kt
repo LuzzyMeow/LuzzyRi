@@ -55,6 +55,7 @@ class PreviewSourceTest {
         assertEquals(4L * 1024 * 1024, PreviewLimits.maxBytes(WorkspaceFileType.TEXT))
         assertEquals(500L * 1024 * 1024, PreviewLimits.maxBytes(WorkspaceFileType.AUDIO))
         assertEquals(500L * 1024 * 1024, PreviewLimits.maxBytes(WorkspaceFileType.VIDEO))
+        assertEquals(256L * 1024 * 1024, PreviewLimits.maxBytes(WorkspaceFileType.ARCHIVE))
     }
 
     @Test
@@ -96,5 +97,31 @@ class PreviewSourceTest {
     fun csvAndTsvRouteToSpreadsheet() {
         assertEquals(WorkspaceFileType.SPREADSHEET, "data.csv".previewFileType())
         assertEquals(WorkspaceFileType.SPREADSHEET, "DATA.TSV".previewFileType())
+    }
+
+    @Test
+    fun archiveNamesPathsExtensionsAndCleanupStayBounded() {
+        assertEquals(WorkspaceFileType.ARCHIVE, "release.zip".previewFileType())
+        assertEquals(WorkspaceFileType.ARCHIVE, "bundle.tar.gz".previewFileType())
+        assertEquals(WorkspaceFileType.ARCHIVE, "PACK.7Z".previewFileType())
+        assertEquals("evil.7z", PreviewPaths.safeName("../../evil.7z"))
+        assertEquals("unsafe.rar", PreviewPaths.safeName("C:\\temp\\unsafe.rar"))
+
+        assertEquals("bundle.zip", "bundle".withMimeExtension("application/zip", WorkspaceFileType.ARCHIVE))
+        assertEquals("bundle.jar", "bundle".withMimeExtension("application/java-archive", WorkspaceFileType.ARCHIVE))
+        assertEquals("bundle.tar", "bundle".withMimeExtension("application/x-tar", WorkspaceFileType.ARCHIVE))
+        assertEquals("bundle.gz", "bundle".withMimeExtension("application/gzip", WorkspaceFileType.ARCHIVE))
+        assertEquals("bundle.7z", "bundle".withMimeExtension("application/x-7z-compressed", WorkspaceFileType.ARCHIVE))
+        assertEquals("bundle.rar", "bundle".withMimeExtension("application/vnd.rar", WorkspaceFileType.ARCHIVE))
+
+        val cache = folder.newFolder("archive-cache")
+        val expired = File(cache, "preview/expired-archive").apply { mkdirs() }
+        File(expired, "a.zip").writeText("zip")
+        expired.setLastModified(1)
+        val recent = File(cache, "preview/recent-archive").apply { mkdirs() }
+        File(recent, "b.tar").writeText("tar")
+        cleanupPreviewCaches(cache, now = 10L * 24 * 60 * 60 * 1000)
+        assertFalse(expired.exists())
+        assertTrue(recent.isDirectory)
     }
 }

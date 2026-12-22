@@ -57,8 +57,12 @@ import dev.chrisbanes.haze.hazeSource
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
@@ -70,12 +74,34 @@ import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
+import me.rerere.rikkahub.utils.HistoryPerfTrace
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.ListSelectableItem
 
 private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
 private const val ScrollBottomKey = "ScrollBottomKey"
+
+/**
+ * LazyColumn 的稳定内容类型：只有渲染结构相同的消息才复用同一个 composition。
+ * 纯函数，便于在 JVM 单测中校验分类规则。
+ */
+internal fun chatNodeContentType(node: MessageNode): String {
+    val message = node.messages.getOrNull(node.selectIndex)
+        ?: node.messages.firstOrNull()
+        ?: return "empty"
+    val role = if (message.role == MessageRole.USER) "user" else "assistant"
+    return when {
+        message.isContextCheckpoint -> "checkpoint"
+        message.role == MessageRole.USER && message.isNoticeOnly -> "notice"
+        message.parts.any { it is UIMessagePart.Tool || it is UIMessagePart.ServerTool } -> "$role-tool"
+        message.parts.any { it is UIMessagePart.Image } -> "$role-image"
+        message.parts.any {
+            it is UIMessagePart.Document || it is UIMessagePart.Video || it is UIMessagePart.Audio
+        } -> "$role-media"
+        else -> "$role-text"
+    }
+}
 
 @Composable
 fun ChatList(
@@ -341,6 +367,32 @@ private fun ChatListNormal(
             .flatMap { it.models }
             .associateBy { it.id }
     }
+    // 首项真正进入布局后记录一次首屏渲染耗时（只带计数，不含消息内容）。
+    val firstVisibleMark = remember(conversation.id) { System.nanoTime() }
+    var firstVisibleItemLogged by remember(conversation.id) { mutableStateOf(false) }
+    LaunchedEffect(state, conversation.id) {
+        if (firstVisibleItemLogged) return@LaunchedEffect
+        snapshotFlow {
+            val visible = state.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) null else visible.first() to visible.size
+        }
+            .filterNotNull()
+            .first()
+            .let { (firstItem, visibleCount) ->
+                firstVisibleItemLogged = true
+                if (HistoryPerfTrace.isEnabled) {
+                    HistoryPerfTrace.record(
+                        name = "chat.first_visible_item",
+                        durationNanos = System.nanoTime() - firstVisibleMark,
+                        fields = mapOf(
+                            "total_items" to conversationUpdated.messageNodes.size.toLong(),
+                            "visible_items" to visibleCount.toLong(),
+                            "first_index" to firstItem.index.toLong(),
+                        ),
+                    )
+                }
+            }
+    }
     val lastMessageIndex = conversation.messageNodes.lastIndex
     var previousLastNodeId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(conversation.messageNodes.lastOrNull()?.id) {
@@ -410,6 +462,7 @@ private fun ChatListNormal(
             itemsIndexed(
                 items = conversation.messageNodes,
                 key = { index, item -> item.id },
+                contentType = { _, item -> chatNodeContentType(item) },
             ) { index, node ->
                 Column(
                     modifier = Modifier

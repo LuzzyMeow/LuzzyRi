@@ -39,6 +39,10 @@ import me.rerere.rikkahub.data.skills.SkillRevisionRecord
 import me.rerere.rikkahub.data.skills.SkillValidationIssue
 import me.rerere.rikkahub.data.skills.SkillValidationSeverity
 import me.rerere.rikkahub.data.skills.SkillValidator
+import me.rerere.rikkahub.data.skills.hasSkillBinding
+import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
+import me.rerere.rikkahub.data.skills.withNormalizedSkillBinding
+import me.rerere.rikkahub.data.skills.withNormalizedSkillEnabled
 import me.rerere.rikkahub.data.skills.InlineSkillPackageLimits
 import me.rerere.rikkahub.data.skills.SKILL_INLINE_PACKAGE_MAX_FILES
 import me.rerere.rikkahub.data.skills.SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES
@@ -273,12 +277,14 @@ internal fun skillTools(
         val owner = scope.owner(settings)
         val all = backend.listInstalled()
         val installedNames = all.mapTo(mutableSetOf()) { it.name }
-        val bound = all.filter { it.name in owner.enabledSkills }
-        val orphaned = owner.enabledSkills.filter { it !in installedNames }.sorted()
+        val (boundNames, enabledNames) = owner.normalizedSkillBindingSets()
+        val bound = all.filter { it.name in boundNames }
+        val orphaned = (boundNames + owner.enabledSkills).filter { it !in installedNames }.sorted()
         obj(
             "skills" to bound.map {
                 it.inventoryJson(
                     bound = true,
+                    enabled = it.name in enabledNames,
                     backend = backend,
                     references = otherSkillReferences(settings, owner.id, it.name),
                 )
@@ -309,6 +315,7 @@ internal fun skillTools(
             "skill" to context.skill.detailJson(
                 backend = backend,
                 enabled = true,
+                activeEnabled = context.skill.name in context.owner.normalizedSkillBindingSets().second,
                 content = if (includeContent) content else null,
                 validation = validation,
                 includeFileList = includeFiles,
@@ -437,20 +444,15 @@ internal fun skillTools(
         val dryRun = args.boolFieldValue("dry_run") ?: false
         val settings = scope.readSettings()
         val owner = scope.owner(settings)
-        val beforeBound = name in owner.enabledSkills
-        val willChange = beforeBound != enabled
+        val beforeBound = owner.hasSkillBinding(name)
+        val beforeEnabled = name in owner.normalizedSkillBindingSets().second
+        val willChange = if (enabled) !beforeBound || !beforeEnabled else beforeBound
         if (!dryRun && willChange) {
             scope.update { current, currentOwner ->
                 current.copy(
                     assistants = current.assistants.map {
                         if (it.id == currentOwner.id) {
-                            it.copy(
-                                enabledSkills = if (enabled) {
-                                    it.enabledSkills + name
-                                } else {
-                                    it.enabledSkills - name
-                                },
-                            )
+                            it.withNormalizedSkillBinding(name, bound = enabled)
                         } else {
                             it
                         }
@@ -460,8 +462,10 @@ internal fun skillTools(
         }
         val finalSettings = if (dryRun) settings else scope.readSettings()
         val finalOwner = scope.owner(finalSettings)
-        val finalBound = name in finalOwner.enabledSkills
+        val finalBound = finalOwner.hasSkillBinding(name)
+        val finalEnabled = name in finalOwner.normalizedSkillBindingSets().second
         val displayedBound = if (dryRun) enabled else finalBound
+        val displayedEnabled = if (dryRun) enabled else finalEnabled
         val affected = if (!enabled || dryRun) {
             otherSkillReferences(finalSettings, finalOwner.id, name)
         } else {
@@ -470,15 +474,20 @@ internal fun skillTools(
         obj(
             "dry_run" to dryRun,
             "name" to name,
-            "before_enabled" to beforeBound,
+            "before_enabled" to beforeEnabled,
             "before_bound" to beforeBound,
-            "enabled" to displayedBound,
+            "enabled" to displayedEnabled,
             "bound" to displayedBound,
             "changed" to (willChange && !dryRun),
             "would_change" to willChange,
             "files_kept" to true,
             "still_bound_to" to affected,
-            "skill" to skill.inventoryJson(bound = displayedBound, backend = backend, references = affected),
+            "skill" to skill.inventoryJson(
+                bound = displayedBound,
+                enabled = displayedEnabled,
+                backend = backend,
+                references = affected,
+            ),
             "note" to "绑定即启用；停用只解绑并保留文件。",
         )
     },
@@ -498,12 +507,16 @@ internal fun skillTools(
         val dryRun = args.boolFieldValue("dry_run") ?: false
         val settings = scope.readSettings()
         val owner = scope.owner(settings)
-        val wasBound = name in owner.enabledSkills
+        val wasBound = owner.hasSkillBinding(name)
         if (!dryRun && wasBound) {
             scope.update { current, currentOwner ->
                 current.copy(
                     assistants = current.assistants.map {
-                        if (it.id == currentOwner.id) it.copy(enabledSkills = it.enabledSkills - name) else it
+                        if (it.id == currentOwner.id) {
+                            it.withNormalizedSkillBinding(name, bound = false)
+                        } else {
+                            it
+                        }
                     },
                 )
             }
@@ -520,7 +533,7 @@ internal fun skillTools(
             "changed" to (wasBound && !dryRun),
             "files_kept" to true,
             "still_bound_to" to stillBound,
-            "skill" to skill.inventoryJson(bound = false, backend = backend, references = stillBound),
+            "skill" to skill.inventoryJson(bound = false, enabled = false, backend = backend, references = stillBound),
         )
     },
     jsonTool(
@@ -578,7 +591,7 @@ internal fun skillTools(
                 skill.skillDir.canonicalFile
             try {
                 scope.update { current, owner ->
-                    requireSkillBound(owner, skill.name)
+                    requireSkillBinding(owner, skill.name)
                     val currentRefs = otherSkillReferences(current, owner.id, skill.name)
                     if (currentRefs.isNotEmpty()) {
                         toolFailure(
@@ -592,7 +605,7 @@ internal fun skillTools(
                     current.copy(
                         assistants = current.assistants.map {
                             if (it.id == owner.id) {
-                                it.copy(enabledSkills = it.enabledSkills - skill.name)
+                                it.withNormalizedSkillBinding(skill.name, bound = false)
                             } else {
                                 it
                             }
@@ -621,13 +634,13 @@ internal fun skillTools(
                 if (!removed) {
                     runCatching {
                         scope.update { current, owner ->
-                            if (skill.name in owner.enabledSkills) {
+                            if (owner.hasSkillBinding(skill.name)) {
                                 current
                             } else {
                                 current.copy(
                                     assistants = current.assistants.map {
                                         if (it.id == owner.id) {
-                                            it.copy(enabledSkills = it.enabledSkills + skill.name)
+                                            it.withNormalizedSkillBinding(skill.name, bound = true)
                                         } else {
                                             it
                                         }
@@ -684,7 +697,7 @@ internal fun skillTools(
         withSkillMutation {
             val settings = scope.readSettings()
             val owner = scope.owner(settings)
-            requireSkillBound(owner, sourceName)
+            requireSkillBinding(owner, sourceName)
             val source = backend.findSkill(sourceName)
                 ?: toolFailure("not_found", "未找到源 Skill", "name" to sourceName)
             rejectExistingTarget(backend, targetName)
@@ -741,7 +754,7 @@ internal fun skillTools(
                     current.copy(
                         assistants = current.assistants.map {
                             if (it.id == currentOwner.id) {
-                                it.copy(enabledSkills = it.enabledSkills + targetName)
+                                it.withNormalizedSkillBinding(targetName, bound = true)
                             } else {
                                 it
                             }
@@ -754,12 +767,14 @@ internal fun skillTools(
             }
             val finalSettings = scope.readSettings()
             val finalOwner = scope.owner(finalSettings)
-            val finalEnabled = targetName in finalOwner.enabledSkills
+            val finalBound = targetName in finalOwner.normalizedSkillBindingSets().first
+            val finalEnabled = targetName in finalOwner.normalizedSkillBindingSets().second
             val references = otherSkillReferences(finalSettings, finalOwner.id, targetName)
             JsonObject(
                 baseResult +
                     ("saved" to JsonPrimitive(true)) +
-                    ("bound" to JsonPrimitive(finalEnabled)) +
+                    ("bound" to JsonPrimitive(finalBound)) +
+                    ("enabled" to JsonPrimitive(finalEnabled)) +
                     (
                         "changed_fields" to JsonArray(
                             validation.let { after ->
@@ -782,7 +797,8 @@ internal fun skillTools(
                     (
                         "after" to saved.skill.detailJson(
                             backend = backend,
-                            enabled = finalEnabled,
+                            enabled = finalBound,
+                            activeEnabled = finalEnabled,
                             content = targetContent,
                             validation = validation,
                             includeFileList = true,
@@ -792,7 +808,8 @@ internal fun skillTools(
                     (
                         "skill" to saved.skill.detailJson(
                             backend = backend,
-                            enabled = finalEnabled,
+                            enabled = finalBound,
+                            activeEnabled = finalEnabled,
                             content = targetContent,
                             validation = validation,
                             includeFileList = true,
@@ -889,6 +906,7 @@ internal fun skillTools(
             val before = context.skill.detailJson(
                 backend = backend,
                 enabled = true,
+                activeEnabled = context.skill.name in context.owner.normalizedSkillBindingSets().second,
                 content = currentContent,
                 validation = beforeValidation,
                 files = beforeFiles,
@@ -935,6 +953,7 @@ internal fun skillTools(
                     "after" to context.skill.detailJson(
                         backend = backend,
                         enabled = true,
+                        activeEnabled = context.skill.name in context.owner.normalizedSkillBindingSets().second,
                         content = restoredContent,
                         validation = validation,
                         files = restoredFiles,
@@ -958,6 +977,7 @@ internal fun skillTools(
             val after = saved.skill.detailJson(
                 backend = backend,
                 enabled = true,
+                activeEnabled = context.skill.name in context.owner.normalizedSkillBindingSets().second,
                 content = actualContent,
                 validation = actualValidation,
                 files = actualFiles,
@@ -1104,7 +1124,7 @@ internal fun skillTools(
                 skill.skillDir.canonicalFile
             try {
                 scope.update { current, owner ->
-                    requireSkillBound(owner, skill.name)
+                    requireSkillBinding(owner, skill.name)
                     val currentRefs = otherSkillReferences(current, owner.id, skill.name)
                     if (currentRefs.isNotEmpty()) {
                         toolFailure(
@@ -1118,7 +1138,7 @@ internal fun skillTools(
                     current.copy(
                         assistants = current.assistants.map {
                             if (it.id == owner.id) {
-                                it.copy(enabledSkills = it.enabledSkills - skill.name)
+                                it.withNormalizedSkillBinding(skill.name, bound = false)
                             } else {
                                 it
                             }
@@ -1147,13 +1167,13 @@ internal fun skillTools(
                 if (!removed) {
                     runCatching {
                         scope.update { current, owner ->
-                            if (skill.name in owner.enabledSkills) {
+                            if (owner.hasSkillBinding(skill.name)) {
                                 current
                             } else {
                                 current.copy(
                                     assistants = current.assistants.map {
                                         if (it.id == owner.id) {
-                                            it.copy(enabledSkills = it.enabledSkills + skill.name)
+                                            it.withNormalizedSkillBinding(skill.name, bound = true)
                                         } else {
                                             it
                                         }
@@ -1268,7 +1288,11 @@ internal fun skillTools(
                     scope.update { settings, owner ->
                         settings.copy(
                             assistants = settings.assistants.map {
-                                if (it.id == owner.id) it.copy(enabledSkills = it.enabledSkills + targetName) else it
+                                if (it.id == owner.id) {
+                                    it.withNormalizedSkillBinding(targetName, bound = true)
+                                } else {
+                                    it
+                                }
                             },
                         )
                     }
@@ -1279,11 +1303,13 @@ internal fun skillTools(
             }
             val finalSettings = scope.readSettings()
             val finalOwner = scope.owner(finalSettings)
-            val finalBound = targetName in finalOwner.enabledSkills
+            val finalBound = targetName in finalOwner.normalizedSkillBindingSets().first
+            val finalEnabled = targetName in finalOwner.normalizedSkillBindingSets().second
             val references = otherSkillReferences(finalSettings, finalOwner.id, targetName)
             val after = saved.skill.detailJson(
                 backend = backend,
                 enabled = finalBound,
+                activeEnabled = finalEnabled,
                 content = restoredMd,
                 validation = validation,
                 files = restoredFiles,
@@ -1293,6 +1319,7 @@ internal fun skillTools(
                 "restored" to true,
                 "archive_id" to archiveId,
                 "bound" to finalBound,
+                "enabled" to finalEnabled,
                 "validation" to validation.toJson(),
                 "changed_fields" to skillChangedFields(
                     beforeFiles = null,
@@ -1544,6 +1571,7 @@ internal fun skillTools(
             val after = result.skill.detailJson(
                 backend = backend,
                 enabled = true,
+                activeEnabled = context.skill.name in context.owner.normalizedSkillBindingSets().second,
                 content = finalContent,
                 validation = finalValidation,
                 includeFileList = true,
@@ -1571,6 +1599,7 @@ internal fun skillTools(
                 },
                 "before" to context.skill.inventoryJson(
                     bound = true,
+                    enabled = context.skill.name in context.owner.normalizedSkillBindingSets().second,
                     backend = backend,
                 ),
                 "after" to after,
@@ -1594,10 +1623,14 @@ private suspend fun requireBoundSkillContext(
     val name = args.requireSkillName("name")
     val settings = scope.readSettings()
     val owner = scope.owner(settings)
-    requireSkillBound(owner, name)
+    requireSkillBinding(owner, name)
     val skill = backend.findSkill(name)
         ?: toolFailure("not_found", "未找到 Skill 文件", "name" to name)
     return SkillContext(skill, settings, owner)
+}
+
+private fun requireSkillBinding(owner: Assistant, name: String) {
+    if (!owner.hasSkillBinding(name)) toolFailure("permission_denied", "Skill 未绑定到当前角色")
 }
 
 private fun JsonObject.requireSkillName(key: String): String {
@@ -1749,7 +1782,11 @@ private suspend fun createSkillLocked(
             scope.update { settings, owner ->
                 settings.copy(
                     assistants = settings.assistants.map {
-                        if (it.id == owner.id) it.copy(enabledSkills = it.enabledSkills + name) else it
+                        if (it.id == owner.id) {
+                            it.withNormalizedSkillBinding(name, bound = true)
+                        } else {
+                            it
+                        }
                     },
                 )
             }
@@ -1764,11 +1801,13 @@ private suspend fun createSkillLocked(
     val savedResult = checkNotNull(saved)
     val finalSettings = scope.readSettings()
     val finalOwner = scope.owner(finalSettings)
-    val finalEnabled = name in finalOwner.enabledSkills
+    val finalBound = finalOwner.hasSkillBinding(name)
+    val finalEnabled = name in finalOwner.normalizedSkillBindingSets().second
     val references = otherSkillReferences(finalSettings, finalOwner.id, name)
     val after = savedResult.skill.detailJson(
         backend = backend,
-        enabled = finalEnabled,
+        enabled = finalBound,
+        activeEnabled = finalEnabled,
         content = content,
         validation = validation,
         files = files,
@@ -1780,7 +1819,7 @@ private suspend fun createSkillLocked(
         beforeValidation = null,
         afterValidation = validation,
         beforeEnabled = false,
-        afterEnabled = finalEnabled,
+        afterEnabled = finalBound,
     )
     return obj(
         "dry_run" to false,
@@ -1788,7 +1827,8 @@ private suspend fun createSkillLocked(
         "would_create" to false,
         "changed" to true,
         "saved" to true,
-        "bound" to finalEnabled,
+        "bound" to finalBound,
+        "enabled" to finalEnabled,
         "name" to name,
         "before" to null,
         "after" to after,
@@ -1797,7 +1837,7 @@ private suspend fun createSkillLocked(
         "modified_fields" to changedFields,
         "validation" to validation.toJson(),
         "diff" to diff.toJson(),
-        "warnings" to if (finalEnabled) emptyList<String>() else listOf("enabled=false：文件已创建，但未绑定到当前角色"),
+        "warnings" to if (finalBound) emptyList<String>() else listOf("enabled=false：文件已创建，但未绑定到当前角色"),
     )
 }
 
@@ -1912,7 +1952,8 @@ private suspend fun updateSkillLocked(
     }
     val contentChanged = afterContent != beforeContent
     val diff = SkillContentDiffCalculator.diff(beforeContent, afterContent)
-    val bindingWillChange = enabledPatch == false || effectiveName != existing.name
+    val beforeEnabled = existing.name in context.owner.normalizedSkillBindingSets().second
+    val bindingWillChange = (enabledPatch != null && enabledPatch != beforeEnabled) || effectiveName != existing.name
     val modifiedFields = buildList {
         if (effectiveName != existing.name) add("name")
         if (validation.description != beforeValidation.description) add("description")
@@ -1933,13 +1974,19 @@ private suspend fun updateSkillLocked(
     val before = existing.detailJson(
         backend = backend,
         enabled = true,
+        activeEnabled = beforeEnabled,
         content = beforeContent,
         validation = beforeValidation,
         files = beforeFiles,
         references = beforeReferences,
     )
     if (dryRun) {
-        val previewEnabled = enabledPatch != false
+        val previewBound = enabledPatch != false
+        val previewEnabled = when (enabledPatch) {
+            true -> true
+            false -> false
+            null -> beforeEnabled
+        }
         val previewSkill = existing.copy(
             name = effectiveName,
             description = validation.description ?: existing.description,
@@ -1953,7 +2000,8 @@ private suspend fun updateSkillLocked(
         )
         val afterPreview = previewSkill.detailJson(
             backend = backend,
-            enabled = previewEnabled,
+            enabled = previewBound,
+            activeEnabled = previewEnabled,
             content = afterContent,
             validation = validation,
             files = afterFiles,
@@ -1995,6 +2043,7 @@ private suspend fun updateSkillLocked(
     var settingsApplied = false
     var renameApplied = false
     var unbindApplied = false
+    var enableApplied = false
     try {
         if (contentChanged) {
             saved = backend.savePackage(
@@ -2005,23 +2054,36 @@ private suspend fun updateSkillLocked(
                 recordHistory = saveRevision,
             ) ?: toolFailure("operation_failed", "Skill 保存失败")
         }
-        if (renamed || enabledPatch == false) {
+        if (renamed || enabledPatch != null) {
             settings = scope.update { current, owner ->
                 var assistants = current.assistants
                 if (renamed) {
                     assistants = assistants.map { assistant ->
-                        if (existing.name in assistant.enabledSkills) {
+                        val (bound, enabled) = assistant.normalizedSkillBindingSets()
+                        if (existing.name in bound || existing.name in enabled) {
                             affected += assistantReference(assistant)
-                            val next = (assistant.enabledSkills - existing.name) + effectiveName
-                            assistant.copy(enabledSkills = next)
+                            val nextBound = if (existing.name in bound) {
+                                (bound - existing.name) + effectiveName
+                            } else {
+                                bound
+                            }
+                            val nextEnabled = if (existing.name in enabled) {
+                                (enabled - existing.name) + effectiveName
+                            } else {
+                                enabled
+                            }
+                            assistant.copy(boundSkills = nextBound, enabledSkills = nextEnabled)
                         } else {
                             assistant
                         }
                     }
                 }
-                if (enabledPatch == false) {
-                    assistants = assistants.map {
-                        if (it.id == owner.id) it.copy(enabledSkills = it.enabledSkills - effectiveName) else it
+                assistants = assistants.map {
+                    if (it.id != owner.id) return@map it
+                    when (enabledPatch) {
+                        true -> it.withNormalizedSkillEnabled(effectiveName, true)
+                        false -> it.withNormalizedSkillBinding(effectiveName, bound = false)
+                        null -> it
                     }
                 }
                 current.copy(assistants = assistants)
@@ -2029,6 +2091,7 @@ private suspend fun updateSkillLocked(
             settingsApplied = true
             renameApplied = renamed
             unbindApplied = enabledPatch == false
+            enableApplied = enabledPatch == true && !beforeEnabled
         }
         if (renamed) {
             scope.syncSkillRename(
@@ -2049,10 +2112,19 @@ private suspend fun updateSkillLocked(
                     var assistants = current.assistants
                     if (renameApplied) {
                         assistants = assistants.map { assistant ->
-                            if (effectiveName in assistant.enabledSkills) {
-                                assistant.copy(
-                                    enabledSkills = (assistant.enabledSkills - effectiveName) + existing.name,
-                                )
+                            val (bound, enabled) = assistant.normalizedSkillBindingSets()
+                            if (effectiveName in bound || effectiveName in enabled) {
+                                val nextBound = if (effectiveName in bound) {
+                                    (bound - effectiveName) + existing.name
+                                } else {
+                                    bound
+                                }
+                                val nextEnabled = if (effectiveName in enabled) {
+                                    (enabled - effectiveName) + existing.name
+                                } else {
+                                    enabled
+                                }
+                                assistant.copy(boundSkills = nextBound, enabledSkills = nextEnabled)
                             } else {
                                 assistant
                             }
@@ -2061,7 +2133,17 @@ private suspend fun updateSkillLocked(
                     if (unbindApplied) {
                         assistants = assistants.map {
                             if (it.id == owner.id) {
-                                it.copy(enabledSkills = it.enabledSkills + existing.name)
+                                it.withNormalizedSkillBinding(existing.name, bound = true)
+                                    .withNormalizedSkillEnabled(existing.name, beforeEnabled)
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                    if (enableApplied) {
+                        assistants = assistants.map {
+                            if (it.id == owner.id) {
+                                it.withNormalizedSkillEnabled(existing.name, false)
                             } else {
                                 it
                             }
@@ -2088,11 +2170,13 @@ private suspend fun updateSkillLocked(
         ?: existing.copy(name = effectiveName, description = validation.description.orEmpty())
     if (!settingsApplied) settings = scope.readSettings()
     val finalOwner = scope.owner(settings)
-    val finalEnabled = effectiveName in finalOwner.enabledSkills
+    val finalBound = finalOwner.hasSkillBinding(effectiveName)
+    val finalEnabled = effectiveName in finalOwner.normalizedSkillBindingSets().second
     val references = otherSkillReferences(settings, finalOwner.id, effectiveName)
     val after = updatedSkill.detailJson(
         backend = backend,
-        enabled = finalEnabled,
+        enabled = finalBound,
+        activeEnabled = finalEnabled,
         content = afterContent,
         validation = validation,
         files = afterFiles,
@@ -2116,6 +2200,7 @@ private suspend fun updateSkillLocked(
         "saved_revision" to saved?.beforeRevision?.revision,
         "changed_files" to saved?.changedFiles.orEmpty(),
         "affected_assistants" to affected,
+        "bound" to finalBound,
         "enabled" to finalEnabled,
         "files_kept" to true,
     )
@@ -2256,7 +2341,7 @@ private suspend fun importSkillLocked(
             toolFailure("already_exists", "同名 Skill 已存在；如需覆盖请传 overwrite=true", "name" to targetName)
         }
         if (!existing.builtin) {
-            if (targetName !in owner.enabledSkills) {
+            if (!owner.hasSkillBinding(targetName)) {
                 toolFailure("permission_denied", "同名未绑定 Skill 不在本工具作用域内")
             }
         }
@@ -2266,11 +2351,13 @@ private suspend fun importSkillLocked(
     }.orEmpty()
     val currentContent = previousFiles["SKILL.md"]?.toString(Charsets.UTF_8).orEmpty()
     val beforeValidation = currentContent.takeIf { it.isNotEmpty() }?.let(SkillDocumentValidator::inspect)
-    val beforeEnabled = targetName in owner.enabledSkills
+    val beforeBound = owner.hasSkillBinding(targetName)
+    val beforeEnabled = targetName in owner.normalizedSkillBindingSets().second
     val beforeReferences = otherSkillReferences(settings, owner.id, targetName)
     val before = existing?.detailJson(
         backend = backend,
-        enabled = beforeEnabled,
+        enabled = beforeBound,
+        activeEnabled = beforeEnabled,
         content = currentContent.takeIf { it.isNotEmpty() },
         validation = beforeValidation,
         files = previousFiles,
@@ -2278,7 +2365,8 @@ private suspend fun importSkillLocked(
     )
     val diff = SkillContentDiffCalculator.diff(currentContent, contentWithName)
     if (dryRun) {
-        val previewEnabled = if (bind) true else beforeEnabled
+        val previewBound = if (bind) true else beforeBound
+        val previewEnabled = if (bind && !beforeBound) true else beforeEnabled
         val previewChanged = skillChangedFields(
             beforeFiles = existing?.let { previousFiles },
             afterFiles = filesWithName,
@@ -2305,7 +2393,7 @@ private suspend fun importSkillLocked(
             "target_name" to targetName,
             "would_overwrite" to (existing != null),
             "requested_bind" to bind,
-            "bound_preview" to previewEnabled,
+            "bound_preview" to previewBound,
             "changed_fields" to previewChanged,
             "modified_fields" to previewChanged,
             "validation" to validation.toJson(),
@@ -2314,7 +2402,8 @@ private suspend fun importSkillLocked(
             "before" to before,
             "after_preview" to previewSkill?.detailJson(
                 backend = backend,
-                enabled = previewEnabled,
+                enabled = previewBound,
+                activeEnabled = previewEnabled,
                 content = contentWithName,
                 validation = validation,
                 files = filesWithName,
@@ -2337,13 +2426,13 @@ private suspend fun importSkillLocked(
         // bind=false 不新增绑定，也不擅自解绑已有绑定；返回体报告最终实际状态。
         if (bind) {
             scope.update { current, currentOwner ->
-                if (targetName in currentOwner.enabledSkills) {
+                if (currentOwner.hasSkillBinding(targetName)) {
                     current
                 } else {
                     current.copy(
                         assistants = current.assistants.map {
                             if (it.id == currentOwner.id) {
-                                it.copy(enabledSkills = it.enabledSkills + targetName)
+                                it.withNormalizedSkillBinding(targetName, bound = true)
                             } else {
                                 it
                             }
@@ -2375,7 +2464,8 @@ private suspend fun importSkillLocked(
     val savedResult = checkNotNull(saved)
     val finalSettings = if (settingsChanged) scope.readSettings() else settings
     val finalOwner = scope.owner(finalSettings)
-    val finalBound = targetName in finalOwner.enabledSkills
+    val finalBound = finalOwner.hasSkillBinding(targetName)
+    val finalEnabled = targetName in finalOwner.normalizedSkillBindingSets().second
     val actualFiles = runCatching { backend.readFiles(savedResult.skill) }.getOrNull()
         ?.takeIf { it.isNotEmpty() }
         ?: filesWithName
@@ -2385,6 +2475,7 @@ private suspend fun importSkillLocked(
     val after = savedResult.skill.detailJson(
         backend = backend,
         enabled = finalBound,
+        activeEnabled = finalEnabled,
         content = actualContent,
         validation = actualValidation,
         files = actualFiles,
@@ -2396,7 +2487,7 @@ private suspend fun importSkillLocked(
         beforeValidation = beforeValidation,
         afterValidation = actualValidation,
         beforeEnabled = if (existing != null) beforeEnabled else false,
-        afterEnabled = finalBound,
+        afterEnabled = finalEnabled,
     )
     return obj(
         "dry_run" to false,
@@ -2406,6 +2497,7 @@ private suspend fun importSkillLocked(
         "name" to targetName,
         "requested_bind" to bind,
         "bound" to finalBound,
+        "enabled" to finalEnabled,
         "changed_fields" to changedFields,
         "modified_fields" to changedFields,
         "validation" to actualValidation.toJson(),
@@ -2441,11 +2533,12 @@ private fun otherSkillReferences(
     ownerId: Uuid,
     skillName: String,
 ): List<JsonObject> = settings.assistants
-    .filter { it.id != ownerId && skillName in it.enabledSkills }
+    .filter { it.id != ownerId && it.hasSkillBinding(skillName) }
     .map(::assistantReference)
 
 private fun SkillMetadata.inventoryJson(
     bound: Boolean,
+    enabled: Boolean = bound,
     backend: SkillToolBackend,
     references: List<JsonObject> = emptyList(),
 ): JsonObject {
@@ -2455,7 +2548,7 @@ private fun SkillMetadata.inventoryJson(
     return buildJsonObject {
         put("name", name)
         put("description", description)
-        put("enabled", bound)
+        put("enabled", enabled)
         put("bound", bound)
         put("source", if (builtin) "builtin" else "user")
         put("builtin", builtin)
@@ -2490,6 +2583,7 @@ private fun SkillMetadata.inventoryJson(
 private fun SkillMetadata.detailJson(
     backend: SkillToolBackend,
     enabled: Boolean,
+    activeEnabled: Boolean = enabled,
     content: String? = null,
     validation: SkillDocumentValidation? = null,
     files: Map<String, ByteArray>? = null,
@@ -2501,7 +2595,12 @@ private fun SkillMetadata.detailJson(
     val actualValidation = validation ?: actualContent?.let(SkillDocumentValidator::inspect)
     val history = runCatching { backend.listHistory(name, 20) }.getOrDefault(emptyList())
     return buildJsonObject {
-        inventoryJson(bound = enabled, backend = backend, references = references).forEach { (key, value) -> put(key, value) }
+        inventoryJson(
+            bound = enabled,
+            enabled = activeEnabled,
+            backend = backend,
+            references = references,
+        ).forEach { (key, value) -> put(key, value) }
         put("history_count", history.size)
         if (actualContent != null) {
             put("content", actualContent)

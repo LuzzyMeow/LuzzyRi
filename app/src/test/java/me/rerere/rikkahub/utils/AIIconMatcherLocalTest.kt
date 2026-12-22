@@ -9,4 +9,10 @@ class AIIconMatcherLocalTest {
         assertEquals(LOCAL_MODEL_APP_ICON, computeAIIconByName("本地模型"))
         assertEquals(LOCAL_MODEL_APP_ICON, computeAIIconByName("Local Model"))
     }
+
+    @Test
+    fun appBrandProviderUsesCurrentIconAsset() {
+        assertEquals("rikkahub.png", computeAIIconByName("RikkaHub"))
+        assertEquals("rikkahub.png", computeAIIconByName("Auto"))
+    }
 }

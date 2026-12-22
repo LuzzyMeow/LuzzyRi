@@ -67,9 +67,11 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.ProviderPerfTrace
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
+import me.rerere.ai.util.providerHttpFailure
 import me.rerere.ai.util.stringSafe
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonPrimitiveOrNull
@@ -296,18 +298,23 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): TextGenerationResult {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildMessageRequest(providerSetting, messages, params)
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "claude-messages", params.model.modelId)
+        }
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .configureReferHeaders(providerSetting.baseUrl)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "generateText", requestJson)
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
@@ -346,11 +353,16 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
+        val encodeStartedAt = if (ProviderPerfTrace.isEnabled) ProviderPerfTrace.nowNanos() else null
         val requestBody = buildMessageRequest(providerSetting, messages, params, stream = true)
+        val requestJson = json.encodeToString(requestBody)
+        encodeStartedAt?.let {
+            ProviderPerfTrace.recordRequestEncoding(it, requestJson, "claude-messages", params.model.modelId)
+        }
         val request = Request.Builder()
             .url("${providerSetting.baseUrl}/messages")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
-            .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
+            .post(requestJson.toRequestBody("application/json".toMediaType()))
             .addHeader("x-api-key", keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString()))
             .addHeader("anthropic-version", ANTHROPIC_VERSION)
             .addHeader("Content-Type", "application/json")
@@ -358,7 +370,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        logRequestBody(TAG, "streamText", requestJson)
 
         // 整个请求体那一行会被 logcat 截断，再逐条打印一遍消息
         requestBody["messages"]!!.jsonArray.forEach { message ->
@@ -403,12 +415,16 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
                         Log.i(TAG, "Error response: $bodyElement")
-                        exception = bodyElement.parseErrorDetail()
+                        exception = bodyElement.parseErrorDetail(response?.code)
                     }
                 } catch (e: Throwable) {
                     Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
                     e.printStackTrace()
+                    if (response != null) exception = providerHttpFailure(response.code, bodyRaw, t)
                 } finally {
+                    if (exception == null && response != null) {
+                        exception = providerHttpFailure(response.code, bodyRaw, t)
+                    }
                     close(exception)
                 }
             }
@@ -762,6 +778,11 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             }
         }
 
+        is UIMessagePart.Audio -> buildJsonObject {
+            put("type", "text")
+            put("text", "[Audio unavailable: Anthropic Messages does not support native audio input]")
+        }
+
         is UIMessagePart.Reasoning -> buildJsonObject {
             val claudeMetadata = metadataAs<ClaudeReasoningMetadata>()
             val redactedData = claudeMetadata?.redactedData
@@ -941,6 +962,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
             cacheWriteTokens = cachedCreationTokens,
+            cacheWriteTtlTokens = usageJson.cacheWriteTtlTokens(),
         )
     }
 }

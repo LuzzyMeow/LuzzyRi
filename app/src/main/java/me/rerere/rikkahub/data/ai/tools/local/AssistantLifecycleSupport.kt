@@ -35,6 +35,7 @@ import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.model.RP_DEDUP_CAPABILITY_ID
 import me.rerere.rikkahub.data.model.effectiveLocalTools
 import me.rerere.rikkahub.data.model.withTimeInfoEnabled
+import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
 import me.rerere.rikkahub.data.skills.sha256Hex
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.uuid.Uuid
@@ -177,7 +178,8 @@ internal fun Assistant.applyAssistantPatch(
     } else {
         null
     }
-    val enabledSkills = if (args.containsKey("skills")) {
+    val (currentBoundSkills, currentEnabledSkills) = normalizedSkillBindingSets()
+    val (boundSkills, enabledSkills) = if (args.containsKey("skills")) {
         val names = assistantStringList(args, "skills").map { it.trim() }.filter { it.isNotEmpty() }
         val unknown = names.filterNot { it in installedSkills }
         if (unknown.isNotEmpty()) {
@@ -189,9 +191,12 @@ internal fun Assistant.applyAssistantPatch(
                 "allowed" to installedSkills.sorted(),
             )
         }
-        names.toSet()
+        val requestedBound = names.toSet()
+        val nextEnabled = (currentEnabledSkills intersect requestedBound) +
+            (requestedBound - currentBoundSkills)
+        requestedBound to nextEnabled
     } else {
-        enabledSkills
+        currentBoundSkills to currentEnabledSkills
     }
     val mcpServers = if (args.containsKey("mcp_servers")) {
         assistantUuidSet(args, "mcp_servers", settings.mcpServers.map { it.id })
@@ -328,6 +333,7 @@ internal fun Assistant.applyAssistantPatch(
         toolCallStrategy = assistantOptionalEnum(args, "tool_call_strategy", ToolChoiceMode.entries)
             ?: toolCallStrategy,
         localTools = downloadedTools ?: localTools,
+        boundSkills = boundSkills,
         enabledSkills = enabledSkills,
         mcpServers = mcpServers,
         modeInjectionIds = presets,
@@ -399,7 +405,7 @@ internal fun assistantChangedFields(before: Assistant, after: Assistant): List<S
     if (before.enableWebSearch != after.enableWebSearch) add("enable_web_search")
     if (before.toolCallStrategy != after.toolCallStrategy) add("tool_call_strategy")
     if (before.effectiveLocalTools.toSet() != after.effectiveLocalTools.toSet()) add("local_tools")
-    if (before.enabledSkills != after.enabledSkills) add("skills")
+    if (before.boundSkills != after.boundSkills || before.enabledSkills != after.enabledSkills) add("skills")
     if (before.mcpServers != after.mcpServers) add("mcp_servers")
     if (before.modeInjectionIds != after.modeInjectionIds) add("presets")
     if (before.lorebookIds != after.lorebookIds) add("lorebooks")
@@ -436,6 +442,7 @@ internal fun Assistant.toFullJson(
     val globalModel = settings.findModelById(settings.chatModelId)
     val resolvedModel = model ?: globalModel
     val enabledToolOptions = effectiveLocalTools.distinct()
+    val (boundSkillNames, enabledSkillNames) = normalizedSkillBindingSets()
     val resolveToolDisplay: (LocalToolOption) -> LocalToolDisplayInfo? = localToolDisplay ?: { option ->
         LocalToolCatalog.displayInfo(option)
     }
@@ -490,7 +497,8 @@ internal fun Assistant.toFullJson(
                 resolveToolDisplay(option)?.toJson(enabled = option in enabledToolOptions)
             }),
         )
-        put("skills", JsonArray(enabledSkills.sorted().map(::JsonPrimitive)))
+        put("skills", JsonArray(boundSkillNames.sorted().map(::JsonPrimitive)))
+        put("enabled_skills", JsonArray(enabledSkillNames.sorted().map(::JsonPrimitive)))
         put("mcp_servers", JsonArray(mcpServers.map { JsonPrimitive(it.toString()) }))
         put("presets", JsonArray(modeInjectionIds.map { JsonPrimitive(it.toString()) }))
         put("lorebooks", JsonArray(lorebookIds.map { JsonPrimitive(it.toString()) }))
@@ -577,9 +585,11 @@ internal fun Assistant.toFullJson(
         put(
             "bindings_resolved",
             obj(
-                "skills" to enabledSkills.sorted().map { skillName ->
+                "skills" to boundSkillNames.sorted().map { skillName ->
                     obj(
                         "name" to skillName,
+                        "bound" to true,
+                        "enabled" to (skillName in enabledSkillNames),
                         "installed" to (skillName in installedSkills),
                         "description" to installedSkills[skillName],
                     )
@@ -1065,11 +1075,18 @@ internal fun planAssistantRestore(
         next = next.copy(tags = next.tags.filter { it in validTags })
     }
 
-    val missingSkills = next.enabledSkills.filterNot { it in installedSkills }
+    val (candidateBound, candidateEnabled) = next.normalizedSkillBindingSets()
+    val missingSkills = (candidateBound + candidateEnabled)
+        .filterNot { it in installedSkills }
+        .toSet()
     if (missingSkills.isNotEmpty()) {
-        removed += missingSkills.map { "skill:$it" }
-        warnings += "已移除不存在的 Skill 绑定：${missingSkills.joinToString()}"
-        next = next.copy(enabledSkills = next.enabledSkills - missingSkills.toSet())
+        removed += missingSkills.sorted().map { "skill:$it" }
+        warnings += "已移除不存在的 Skill 绑定：${missingSkills.sorted().joinToString()}"
+    }
+    val keptBound = candidateBound - missingSkills
+    val keptEnabled = candidateEnabled - missingSkills
+    if (next.boundSkills != keptBound || next.enabledSkills != keptEnabled) {
+        next = next.copy(boundSkills = keptBound, enabledSkills = keptEnabled)
     }
 
     val validMcp = settings.mcpServers.mapTo(mutableSetOf()) { it.id }

@@ -304,9 +304,9 @@
   <string name="provider_key_protocol">接口协议</string>
   <string name="provider_key_concurrency">并发上限</string>
   <string name="provider_key_concurrency_hint">0 = 不限制</string>
-  <string name="provider_key_spend_limit">消费上限（美元）</string>
-  <string name="provider_key_spend_hint">0 = 不限制。消费金额按站点公开的模型价格在本机估算。</string>
-  <string name="provider_key_spent">已消费 $%1$s</string>
+  <string name="provider_key_spend_limit">消费上限（元）</string>
+  <string name="provider_key_spend_hint">0 = 不限制。按模型计价在本机估算累计。</string>
+  <string name="provider_key_spent">已消费 %1$s</string>
   <string name="provider_key_usage">%1$d 次请求 · %2$d tokens</string>
   <string name="provider_key_reset_usage">重置用量</string>
   <string name="provider_key_enabled">启用</string>

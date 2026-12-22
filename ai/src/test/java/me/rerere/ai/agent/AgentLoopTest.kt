@@ -58,6 +58,8 @@ class AgentLoopTest {
         maxToolOutputNonTextBytes: Long = DEFAULT_MAX_TOOL_OUTPUT_NON_TEXT_BYTES,
         maxToolCallsPerStep: Int = DEFAULT_MAX_TOOL_CALLS_PER_STEP,
         maxToolCallsPerTurn: Int = DEFAULT_MAX_TOOL_CALLS_PER_TURN,
+        exposedTools: List<Tool>? = null,
+        resolveToolCall: (suspend (String, JsonElement) -> AgentToolCallResolution?)? = null,
     ) = AgentRequest(
         provider = provider,
         providerSetting = ProviderSetting.OpenAI(),
@@ -72,6 +74,8 @@ class AgentLoopTest {
         maxToolOutputNonTextBytes = maxToolOutputNonTextBytes,
         maxToolCallsPerStep = maxToolCallsPerStep,
         maxToolCallsPerTurn = maxToolCallsPerTurn,
+        exposedTools = exposedTools,
+        resolveToolCall = resolveToolCall,
     )
 
     private suspend fun runToEnd(
@@ -138,6 +142,79 @@ class AgentLoopTest {
         assertEquals(listOf("search"), second.params.tools.map { it.name })
         // 第二步新生成的 part 从工具调用之后开始
         assertEquals(listOf(0, 1), hooks.newPartsFrom)
+    }
+
+    @Test
+    fun model_sees_exposed_tools_while_complete_registry_executes_wrapped_calls() = runTest {
+        var executed = 0
+        val real = tool("real_tool") {
+            executed++
+            listOf(UIMessagePart.Text("real result"))
+        }
+        val wrapper = tool("invoke_tool") { arguments -> real.execute(arguments) }
+        provider.stream {
+            toolCall("wrapped-call", "invoke_tool", "{}"); finish()
+        }
+        provider.stream {
+            text("done"); finish()
+        }
+
+        val finished = runToEnd(
+            request(
+                tools = listOf(real, wrapper),
+                exposedTools = listOf(wrapper),
+            )
+        ).finished()
+
+        assertEquals(1, executed)
+        assertEquals("real result", finished.message.tool("wrapped-call").outputText())
+        assertEquals(listOf("invoke_tool"), provider.requests.first().params.tools.map { it.name })
+        assertEquals(listOf("invoke_tool"), provider.requests.last().params.tools.map { it.name })
+    }
+
+    @Test
+    fun wrapped_approval_uses_real_tool_and_resumes_the_same_call() = runTest {
+        var executed = 0
+        val real = tool("sensitive_tool", needsApproval = true) {
+            executed++
+            ok()
+        }
+        val wrapper = tool("invoke_tool") { arguments -> real.execute(arguments) }
+        val resolver: suspend (String, JsonElement) -> AgentToolCallResolution? = { name, arguments ->
+            if (name == "invoke_tool") AgentToolCallResolution(real, arguments) else null
+        }
+        provider.stream {
+            toolCall("wrapped-call", "invoke_tool", "{}"); finish()
+        }
+
+        val first = runToEnd(
+            request(
+                tools = listOf(real, wrapper),
+                exposedTools = listOf(wrapper),
+                resolveToolCall = resolver,
+            )
+        ).finished()
+
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("wrapped-call")), first.reason)
+        assertEquals(ToolApprovalState.Pending, first.message.tool("wrapped-call").approvalState)
+        assertEquals(0, executed)
+
+        provider.stream { text("done"); finish() }
+        val resumed = runToEnd(
+            request(
+                messages = listOf(
+                    UIMessage.user("hi"),
+                    first.message.withApproval("wrapped-call", ToolApprovalState.Approved),
+                ),
+                tools = listOf(real, wrapper),
+                exposedTools = listOf(wrapper),
+                resolveToolCall = resolver,
+            )
+        ).finished()
+
+        assertEquals(AgentFinishReason.Completed, resumed.reason)
+        assertEquals(1, executed)
+        assertEquals("ok", resumed.message.tool("wrapped-call").outputText())
     }
 
     @Test

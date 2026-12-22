@@ -70,6 +70,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.isUiOnlyMemoryEmbedding
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.utils.plus
@@ -534,7 +535,7 @@ private fun PreviewAttachmentSummary(parts: List<UIMessagePart>) {
     val tools = remember(parts) {
         parts.filterIsInstance<UIMessagePart.Tool>()
             .filterNot { it.isUiOnlyMemoryEmbedding() }
-            .map { it.toolName }
+            .map { resolveEffectiveToolCall(it).toolName }
             .distinct()
     }
     if (images == 0 && files == 0 && tools.isEmpty()) return

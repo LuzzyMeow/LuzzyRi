@@ -23,7 +23,7 @@ import me.rerere.rikkahub.utils.computeAIIconByName
 import me.rerere.rikkahub.utils.LOCAL_MODEL_APP_ICON
 import me.rerere.rikkahub.utils.toCssHex
 
-private val BARE_BRAND_ICONS = setOf("anysearch.svg")
+private val BARE_BRAND_ICONS = setOf("anysearch.svg", "rikkahub.png")
 
 @Composable
 private fun AIIcon(

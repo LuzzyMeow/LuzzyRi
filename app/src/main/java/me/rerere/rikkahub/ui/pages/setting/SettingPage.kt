@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +49,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -80,9 +80,7 @@ import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SearchRemove
-import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Settings03
-import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.UserCircle
 import me.rerere.hugeicons.stroke.WavingHand01
 import me.rerere.hugeicons.stroke.Zap
@@ -98,9 +96,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.StudioHeading
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.pages.chat.UserSettingsDialog
-import me.rerere.rikkahub.ui.components.ui.permission.LocalNetworkPermissionCard
 import me.rerere.rikkahub.ui.components.ui.permission.NotificationPermissionCard
-import me.rerere.rikkahub.ui.components.ui.permission.rememberLocalNetworkPermissionState
 import me.rerere.rikkahub.ui.components.ui.permission.rememberNotificationPermissionState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.presets.LUZZY_THEME_ID
@@ -163,7 +159,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         hasAllFilesAccess = LocalImportScanner.canScanAllFiles()
         onPauseOrDispose {}
     }
-    val localNetworkPermission = rememberLocalNetworkPermissionState()
     val notificationPermission = rememberNotificationPermissionState()
     var showUserSettings by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -182,10 +177,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             storageState.second / 1024 / 1024.0
         )
     }
-    val shareText = stringResource(R.string.setting_page_share_text)
-    val share = stringResource(R.string.setting_page_share)
-    val noShareApp = stringResource(R.string.setting_page_no_share_app)
-
     val entries = listOf(
         // 通用设置
         SettingEntry(
@@ -321,14 +312,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             description = stringResource(R.string.setting_craft_intro),
             onClick = { navController.navigate(Screen.SettingCraft) },
         ),
-        SettingEntry(
-            group = SettingGroup.MODEL,
-            icon = HugeIcons.ServerStack01,
-            title = stringResource(R.string.setting_page_web_server),
-            description = stringResource(R.string.setting_page_web_server_desc),
-            onClick = { navController.navigate(Screen.SettingWeb) },
-        ),
-
         // 数据设置
         SettingEntry(
             group = SettingGroup.DATA,
@@ -360,22 +343,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             title = stringResource(R.string.setting_page_request_logs),
             description = stringResource(R.string.setting_page_request_logs_desc),
             onClick = { navController.navigate(Screen.Log) },
-        ),
-        SettingEntry(
-            group = SettingGroup.ABOUT,
-            icon = HugeIcons.Share04,
-            title = stringResource(R.string.setting_page_share),
-            description = stringResource(R.string.setting_page_share_desc),
-            onClick = {
-                val intent = Intent(Intent.ACTION_SEND)
-                intent.type = "text/plain"
-                intent.putExtra(Intent.EXTRA_TEXT, shareText)
-                try {
-                    context.startActivity(Intent.createChooser(intent, share))
-                } catch (e: ActivityNotFoundException) {
-                    Toast.makeText(context, noShareApp, Toast.LENGTH_SHORT).show()
-                }
-            },
         ),
     )
 
@@ -440,7 +407,13 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                         )
                                     },
                                     overlineContent = { Text(groupTitles[entry.group].orEmpty()) },
-                                    supportingContent = { Text(entry.description) },
+                                    supportingContent = {
+                                        Text(
+                                            text = entry.description,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                     headlineContent = { Text(entry.title) },
                                 )
                             }
@@ -471,12 +444,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     }
                 }
 
-                if (localNetworkPermission?.allRequiredPermissionsGranted == false) {
-                    item("localNetworkPermission") {
-                        LocalNetworkPermissionCard(permissionState = localNetworkPermission)
-                    }
-                }
-
                 if (notificationPermission?.allRequiredPermissionsGranted == false) {
                     item("notificationPermission") {
                         NotificationPermissionCard(permissionState = notificationPermission)
@@ -501,7 +468,13 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                                 modifier = Modifier.size(40.dp),
                                             )
                                         },
-                                        supportingContent = { Text(stringResource(R.string.luzzy_user_settings_entry_desc)) },
+                                        supportingContent = {
+                                            Text(
+                                                text = stringResource(R.string.luzzy_user_settings_entry_desc),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         headlineContent = { Text(userName) },
                                     )
                                 }
@@ -516,7 +489,13 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                                 contentColor = contentColor,
                                             )
                                         },
-                                        supportingContent = { Text(stringResource(R.string.setting_page_about_desc)) },
+                                        supportingContent = {
+                                            Text(
+                                                text = stringResource(R.string.setting_page_about_desc),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                                     )
                                 }
@@ -534,7 +513,13 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                                 contentColor = contentColor,
                                             )
                                         },
-                                        supportingContent = { Text(entry.description) },
+                                        supportingContent = {
+                                            Text(
+                                                text = entry.description,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
                                         headlineContent = { Text(entry.title) },
                                     )
                                 }

@@ -3,13 +3,85 @@ package me.rerere.rikkahub.data.skills
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.files.FileFolders
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+
+/**
+ * 兼容旧内存对象：若 boundSkills 为空但 enabledSkills 非空，将 enabledSkills 视为绑定。
+ * 归一化后的持久化设置始终以 boundSkills 为绑定真值，enabledSkills 只保存启用子集。
+ */
+internal fun Assistant.normalizedSkillBindingSets(): Pair<Set<String>, Set<String>> {
+    val bound = if (boundSkills.isEmpty() && enabledSkills.isNotEmpty()) enabledSkills else boundSkills
+    val enabled = enabledSkills.filterTo(LinkedHashSet()) { it in bound }
+    return bound to enabled
+}
+
+internal fun Assistant.hasSkillBinding(skillName: String): Boolean =
+    skillName in normalizedSkillBindingSets().first
+
+internal fun Assistant.isSkillEnabled(skillName: String): Boolean =
+    skillName in normalizedSkillBindingSets().second
+
+/** 仅移除已不存在的 Skill 绑定；已绑定但被工具页关闭的 Skill 继续保留。 */
+internal fun Assistant.pruneMissingSkillBindings(existing: Set<String>): Assistant {
+    val (bound, enabled) = normalizedSkillBindingSets()
+    val prunedBound = bound.filterTo(LinkedHashSet()) { it in existing }
+    val prunedEnabled = enabled.filterTo(LinkedHashSet()) { it in prunedBound }
+    return if (prunedBound == boundSkills && prunedEnabled == enabledSkills) {
+        this
+    } else {
+        copy(boundSkills = prunedBound, enabledSkills = prunedEnabled)
+    }
+}
+
+/** 绑定默认启用；解绑同时从 boundSkills 与 enabledSkills 移除，不影响其他角色。 */
+internal fun Assistant.withNormalizedSkillBinding(skillName: String, bound: Boolean): Assistant {
+    val (currentBound, currentEnabled) = normalizedSkillBindingSets()
+    return if (bound) {
+        val nextBound = currentBound + skillName
+        val nextEnabled = currentEnabled + skillName
+        if (nextBound == boundSkills && nextEnabled == enabledSkills) {
+            this
+        } else {
+            copy(boundSkills = nextBound, enabledSkills = nextEnabled)
+        }
+    } else {
+        val nextBound = currentBound - skillName
+        val nextEnabled = currentEnabled - skillName
+        if (nextBound == boundSkills && nextEnabled == enabledSkills) {
+            this
+        } else {
+            copy(boundSkills = nextBound, enabledSkills = nextEnabled)
+        }
+    }
+}
+
+/** 仅切换已绑定 Skill 的启用状态；未绑定时保持原样。 */
+internal fun Assistant.withNormalizedSkillEnabled(skillName: String, enabled: Boolean): Assistant {
+    val (currentBound, currentEnabled) = normalizedSkillBindingSets()
+    if (skillName !in currentBound) {
+        return if (currentBound == boundSkills && currentEnabled == enabledSkills) {
+            this
+        } else {
+            copy(boundSkills = currentBound, enabledSkills = currentEnabled)
+        }
+    }
+    val nextEnabled = if (enabled) currentEnabled + skillName else currentEnabled - skillName
+    return if (currentBound == boundSkills && nextEnabled == enabledSkills) {
+        this
+    } else {
+        copy(boundSkills = currentBound, enabledSkills = nextEnabled)
+    }
+}
 
 enum class SkillImportConflictPolicy {
     REJECT,
@@ -38,9 +110,17 @@ class SkillManager(
     }
 
     private val builtinLock = Any()
+    private val scanLock = Any()
 
     @Volatile
     private var builtinExtracted = false
+
+    private val cachedSkillsState = MutableStateFlow<List<SkillMetadata>?>(null)
+
+    /** 已完整扫描过的技能列表缓存；页面先读它立即渲染，再后台刷新。 */
+    val cachedSkillsFlow: StateFlow<List<SkillMetadata>?> = cachedSkillsState.asStateFlow()
+
+    fun cachedSkills(): List<SkillMetadata>? = cachedSkillsState.value
 
     private val blobStore by lazy {
         SkillBlobStore(context.filesDir.resolve("skill_blobs"))
@@ -76,6 +156,7 @@ class SkillManager(
      */
     fun ensureBuiltinSkillsExtracted() {
         if (builtinExtracted) return
+        var extractedNow = false
         synchronized(builtinLock) {
             if (builtinExtracted) return
             val result = runCatching {
@@ -83,9 +164,14 @@ class SkillManager(
             }
             if (result.isSuccess) {
                 builtinExtracted = true
+                extractedNow = true
             } else {
                 Log.w(TAG, "ensureBuiltinSkillsExtracted: Failed to extract builtin skills", result.exceptionOrNull())
             }
+        }
+        if (extractedNow && cachedSkillsState.value == null) {
+            runCatching { listSkills() }
+                .onFailure { Log.w(TAG, "ensureBuiltinSkillsExtracted: Failed to prewarm skill cache", it) }
         }
     }
 
@@ -101,7 +187,8 @@ class SkillManager(
     /**
      * 列出所有可用技能：用户技能 + 内置技能，同名时用户技能覆盖内置技能。
      */
-    fun listSkills(): List<SkillMetadata> {
+    fun listSkills(): List<SkillMetadata> = synchronized(scanLock) {
+        ensureBuiltinSkillsExtracted()
         val catalog = catalogStore.load()
         val records = mutableListOf<SkillCatalogRecord>()
 
@@ -112,7 +199,6 @@ class SkillManager(
                 ?.first
         }
 
-        ensureBuiltinSkillsExtracted()
         val manifest = if (builtinExtracted) readBuiltinManifest() else null
         val manifestByName = manifest?.skills?.associateBy { it.name }.orEmpty()
         val builtin = if (manifest == null) {
@@ -133,7 +219,9 @@ class SkillManager(
         if (!catalog.valid || mergedRecords != normalizedExisting) {
             catalogStore.save(mergedRecords)
         }
-        return mergeWithBuiltinSkills(local = local, builtin = builtin)
+        val result = mergeWithBuiltinSkills(local = local, builtin = builtin)
+        cachedSkillsState.value = result
+        return result
     }
 
     fun findSkill(name: String): SkillMetadata? = listSkills().firstOrNull { it.name == name }
@@ -255,6 +343,7 @@ class SkillManager(
         }
         historyStore.clear(skill.name)
         removeUserCatalogEntry(skill.skillDir.name)
+        cachedSkillsState.value = null
         return record
     }
 
@@ -382,8 +471,8 @@ class SkillManager(
             settingsStore.update { settings ->
                 settings.copy(
                     assistants = settings.assistants.map { assistant ->
-                        if (assistant.enabledSkills.contains(name)) {
-                            assistant.copy(enabledSkills = assistant.enabledSkills - name)
+                        if (name in assistant.boundSkills || name in assistant.enabledSkills) {
+                            assistant.withNormalizedSkillBinding(name, bound = false)
                         } else {
                             assistant
                         }
@@ -403,6 +492,7 @@ class SkillManager(
         if (deleted) {
             historyStore.clear(skill.name)
             removeUserCatalogEntry(skillDir.name)
+            runCatching { listSkills() }
         }
         deleted
     }
@@ -413,10 +503,10 @@ class SkillManager(
         settingsStore.update { settings ->
             var changed = false
             val newAssistants = settings.assistants.map { assistant ->
-                val pruned = assistant.enabledSkills.filterTo(LinkedHashSet()) { it in existing }
-                if (pruned.size != assistant.enabledSkills.size) {
+                val pruned = assistant.pruneMissingSkillBindings(existing)
+                if (pruned !== assistant) {
                     changed = true
-                    assistant.copy(enabledSkills = pruned)
+                    pruned
                 } else {
                     assistant
                 }

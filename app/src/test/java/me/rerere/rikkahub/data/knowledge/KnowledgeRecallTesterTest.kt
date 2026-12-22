@@ -499,6 +499,114 @@ class KnowledgeRecallTesterTest {
     }
 
     @Test
+    fun worldbookBatchSharesQueryVectorsPerModelSpaceAndPreservesOrderAndThresholds() = runTest {
+        val baseIds = listOf(
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "33333333-3333-4333-8333-333333333333",
+        )
+        val alternateModel = ResolvedEmbeddingModel(
+            providerSetting = ProviderSetting.OpenAI(name = "alternate-provider"),
+            model = Model(modelId = "alternate-embedding-model", displayName = "alternate", type = ModelType.EMBEDDING),
+        )
+        val models = listOf(resolved, resolved, alternateModel)
+        val books = baseIds.mapIndexed { index, id -> Lorebook(id = Uuid.parse(id), name = "book-$index") }
+        baseDao.rows.value = baseIds.mapIndexed { index, id ->
+            KnowledgeBaseEntity(
+                id = id,
+                name = "base-$index",
+                embeddingModelId = models[index].modelId,
+                embeddingProviderId = models[index].providerId,
+                dimensions = DIMENSIONS,
+                generation = GENERATION,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        }
+        itemDao.rows.value = itemDao.rows.value + baseIds.mapIndexed { index, id ->
+            KnowledgeItemEntity(
+                id = "item-$index",
+                baseId = id,
+                type = KnowledgeItemEntity.TYPE_NOTE,
+                title = "item-$index",
+                status = KnowledgeItemEntity.STATUS_COMPLETED,
+                createdAt = 1L,
+                updatedAt = 1L,
+            )
+        }
+        val vectors = listOf(
+            listOf(1f, 0f, 0f, 0f),
+            listOf(1f, 1f, 0f, 0f),
+            listOf(1f, 0f, 0f, 0f),
+        )
+        baseIds.forEachIndexed { index, baseId ->
+            val chunkId = "batch-chunk-$index"
+            val chunkText = "batch text $index"
+            val chunkHash = "batch-hash-$index"
+            store.chunks.value = store.chunks.value + KnowledgeChunkEntity(
+                id = chunkId,
+                itemId = "item-$index",
+                baseId = baseId,
+                ordinal = index,
+                text = chunkText,
+                tokenEstimate = 4,
+                contentHash = chunkHash,
+                generation = GENERATION,
+                createdAt = 1L,
+            )
+            val packed = quantizeEmbedding(vectors[index]) ?: error("vector must be quantizable")
+            store.embeddings.value = store.embeddings.value + KnowledgeEmbeddingEntity(
+                chunkId = chunkId,
+                modelId = models[index].modelId,
+                dimensions = packed.third,
+                vectorQ = packed.first,
+                scale = packed.second,
+                contentHash = chunkHash,
+                updatedAt = 1L,
+            )
+        }
+        val requestsByModel = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val modelsByBook = books.indices.associate { books[it].id.toString() to models[it] }
+        val batchGateway = object : KnowledgeEmbeddingGateway {
+            override suspend fun resolveForBase(base: KnowledgeBaseEntity) = modelsByBook[base.id]
+
+            override suspend fun resolveForWorldbook(
+                book: Lorebook,
+                assistant: me.rerere.rikkahub.data.model.Assistant?,
+            ): EmbeddingModelResolution {
+                val model = checkNotNull(modelsByBook[book.id.toString()])
+                return EmbeddingModelResolution(
+                    resolved = model,
+                    configuredModelId = model.modelId,
+                    configuredModelValid = true,
+                    usedFallback = false,
+                    message = null,
+                    available = emptyList(),
+                )
+            }
+
+            override suspend fun requestEmbeddings(
+                resolved: ResolvedEmbeddingModel,
+                inputs: List<String>,
+            ): List<List<Float>> {
+                requestsByModel += resolved.modelId
+                return inputs.map { queryVector }
+            }
+        }
+
+        val outcomes = tester(batchGateway).testForWorldbooks(
+            requests = books.map { book -> WorldbookKnowledgeRecallRequest(book, topK = 1, threshold = 0.8f) },
+            assistant = null,
+            query = "query",
+        )
+
+        assertEquals(listOf(1, 0, 1), outcomes.map { it.hits.size })
+        assertEquals(listOf(resolved.modelId, alternateModel.modelId).sorted(), requestsByModel.sorted())
+        assertEquals(2, requestsByModel.size)
+        assertEquals(listOf("batch-chunk-0", "batch-chunk-2"), outcomes.flatMap { it.hits }.map { it.chunkId })
+    }
+
+    @Test
     fun `base without embeddings yields empty`() = runTest {
         seedBase()
         seedItem("item-1", "条目")

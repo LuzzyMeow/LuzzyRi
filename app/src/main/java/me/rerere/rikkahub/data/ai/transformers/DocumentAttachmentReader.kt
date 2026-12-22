@@ -39,6 +39,9 @@ private const val MAX_ARCHIVE_PREVIEW_ENTRIES = 8
 private const val MAX_ARCHIVE_PREVIEW_BYTES_PER_ENTRY = 8 * 1024
 private const val MAX_ARCHIVE_PREVIEW_TOTAL_BYTES = 32 * 1024
 private const val MAX_ARCHIVE_PREVIEW_CHARS = 4_000
+private const val MAX_ARCHIVE_IMAGE_PREVIEW_ENTRIES = 3
+private const val MAX_ARCHIVE_IMAGE_PREVIEW_BYTES_PER_ENTRY = 1024L * 1024L
+private const val MAX_ARCHIVE_IMAGE_PREVIEW_TOTAL_BYTES = 3L * 1024L * 1024L
 private const val MAX_ARCHIVE_NAME_CHARS = 180
 private const val MAX_TAR_SCAN_BYTES = 8L * 1024 * 1024
 private const val MAX_TAR_ENTRIES = 4096
@@ -48,6 +51,45 @@ private const val MAX_GZIP_TEXT_PREVIEW_BYTES = 8 * 1024
 internal data class AttachmentPromptContent(
     val text: String,
     val truncated: Boolean = false,
+)
+
+internal data class ArchiveEntryInfo(
+    val name: String,
+    val kind: String,
+    val sizeBytes: Long?,
+    val modifiedMillis: Long? = null,
+    val unsafePath: Boolean = false,
+    val nestedArchive: Boolean = false,
+    val oversized: Boolean = false,
+    val suspiciousRatio: Boolean = false,
+)
+
+internal data class ArchiveEntryPreview(
+    val name: String,
+    val kind: String,
+    val text: String? = null,
+    val imageBytes: ByteArray? = null,
+    val truncated: Boolean = false,
+)
+
+internal enum class ArchiveGzipVariant {
+    TEXT, BINARY, EMPTY
+}
+
+internal data class ArchiveInspection(
+    val format: String,
+    val fileName: String,
+    val sizeBytes: Long,
+    val entries: List<ArchiveEntryInfo>,
+    val totalEntries: Int,
+    val listingOmitted: Int,
+    val uncompressedTotal: Long,
+    val warnings: List<String>,
+    val previews: List<ArchiveEntryPreview>,
+    val scanLimitReached: Boolean = false,
+    val metadataOnly: Boolean = false,
+    val gzipVariant: ArchiveGzipVariant? = null,
+    val error: String? = null,
 )
 
 internal object DocumentAttachmentReader {
@@ -155,12 +197,17 @@ internal object DocumentAttachmentReader {
             DocumentKind.PDF -> readPdfDocument(file, fileName, displayPath, maxChars, checkActive)
             DocumentKind.DOCX, DocumentKind.PPTX, DocumentKind.XLSX, DocumentKind.EPUB ->
                 readOfficeDocument(kind, file, fileName, displayPath, maxChars, checkActive)
-            DocumentKind.ARCHIVE_ZIP -> describeZip(file, fileName, displayPath, maxChars, checkActive)
-            DocumentKind.ARCHIVE_GZIP -> describeGzip(file, fileName, displayPath, maxChars, checkActive)
-            DocumentKind.ARCHIVE_TAR -> describeTarFile(file, fileName, displayPath, maxChars, checkActive)
+            DocumentKind.ARCHIVE_ZIP, DocumentKind.ARCHIVE_GZIP, DocumentKind.ARCHIVE_TAR,
             DocumentKind.ARCHIVE_7Z, DocumentKind.ARCHIVE_RAR, DocumentKind.ARCHIVE_BZIP2,
             DocumentKind.ARCHIVE_XZ, DocumentKind.ARCHIVE_ZSTD, DocumentKind.ARCHIVE_LZ4,
-            DocumentKind.ARCHIVE_OTHER -> describeUnsupportedArchive(kind, file, fileName, displayPath, prefix, maxChars)
+            DocumentKind.ARCHIVE_OTHER -> describeArchive(
+                file = file,
+                fileName = fileName,
+                mime = mime,
+                displayPath = displayPath,
+                maxChars = maxChars,
+                checkActive = checkActive,
+            )
             DocumentKind.LEGACY_OFFICE -> describeBinary(
                 file = file,
                 fileName = fileName,
@@ -311,6 +358,731 @@ internal object DocumentAttachmentReader {
                 appendLine()
             }
         }.trim()
+    }
+
+    /**
+     * Reusable bounded archive inspection shared by document prompt expansion and the in-app
+     * ArchivePreview UI. It never extracts an archive to disk and stops reading at fixed limits.
+     */
+    fun inspectArchive(
+        file: File,
+        fileName: String,
+        mime: String,
+        displayPath: String? = null,
+        checkActive: () -> Unit = {},
+        includeImagePreviews: Boolean = false,
+    ): ArchiveInspection {
+        val pathLabel = displayPath ?: "(app-private storage)"
+        if (!file.exists() || !file.isFile) {
+            return archiveError(
+                "archive", fileName, 0L,
+                "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} was not found. Path: $pathLabel]",
+            )
+        }
+        if (!file.canRead()) {
+            return archiveError(
+                "archive", fileName, file.length(),
+                "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} is not readable. Path: $pathLabel]",
+            )
+        }
+        if (file.length() > MAX_ARCHIVE_FILE_BYTES) {
+            return archiveError(
+                "archive", fileName, file.length(),
+                "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} is too large to inspect locally " +
+                    "(${file.length()} bytes, limit $MAX_ARCHIVE_FILE_BYTES). Raw bytes were not sent to the model. Path: $pathLabel]",
+            )
+        }
+        val prefix = readPrefix(file, MAX_SNIFF_BYTES, checkActive)
+        return when (val kind = classify(file, fileName, mime, prefix)) {
+            DocumentKind.ARCHIVE_ZIP -> inspectZipArchive(
+                file, fileName, pathLabel, checkActive, includeImagePreviews,
+            )
+            DocumentKind.ARCHIVE_GZIP -> inspectGzipArchive(
+                file, fileName, pathLabel, checkActive, includeImagePreviews,
+            )
+            DocumentKind.ARCHIVE_TAR -> inspectTarArchive(
+                FileInputStream(file).buffered(),
+                fileName = fileName,
+                archiveSize = file.length(),
+                format = "tar",
+                pathLabel = pathLabel,
+                checkActive = checkActive,
+                includeImagePreviews = includeImagePreviews,
+            )
+            DocumentKind.ARCHIVE_7Z, DocumentKind.ARCHIVE_RAR, DocumentKind.ARCHIVE_BZIP2,
+            DocumentKind.ARCHIVE_XZ, DocumentKind.ARCHIVE_ZSTD, DocumentKind.ARCHIVE_LZ4,
+            DocumentKind.ARCHIVE_OTHER -> inspectUnsupportedArchive(kind, file, fileName, prefix)
+            else -> archiveError(
+                kind.displayName(), fileName, file.length(),
+                "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} is not a supported archive format. Path: $pathLabel]",
+            )
+        }
+    }
+
+    private fun archiveError(
+        format: String,
+        fileName: String,
+        sizeBytes: Long,
+        message: String,
+    ) = ArchiveInspection(
+        format = format,
+        fileName = fileName,
+        sizeBytes = sizeBytes,
+        entries = emptyList(),
+        totalEntries = 0,
+        listingOmitted = 0,
+        uncompressedTotal = 0L,
+        warnings = emptyList(),
+        previews = emptyList(),
+        error = message,
+    )
+
+    private fun inspectZipArchive(
+        file: File,
+        fileName: String,
+        pathLabel: String,
+        checkActive: () -> Unit,
+        includeImagePreviews: Boolean,
+    ): ArchiveInspection {
+        if (file.length() > MAX_ARCHIVE_FILE_BYTES) {
+            return archiveError(
+                "zip", fileName, file.length(),
+                "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} is too large to inspect locally " +
+                    "(${file.length()} bytes, limit $MAX_ARCHIVE_FILE_BYTES). Raw bytes were not sent to the model. Path: $pathLabel]",
+            )
+        }
+        val zip = openZipFile(file)
+            ?: return archiveError(
+                "zip", fileName, file.length(),
+                "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} is not a readable ZIP file. Raw bytes were not sent to the model. Path: $pathLabel]",
+            )
+        zip.use { archive ->
+            val entries = ArrayList<ArchiveEntryInfo>()
+            val textCandidates = ArrayList<ZipEntry>()
+            val imageCandidates = ArrayList<ZipEntry>()
+            val warnings = ArrayList<String>()
+            var scanned = 0
+            var listed = 0
+            var listedOmitted = 0
+            var totalUncompressed = 0L
+            var unsafePaths = 0
+            var nestedArchives = 0
+            var oversizedEntries = 0
+            var suspiciousRatios = 0
+            var entryLimitReached = false
+            var totalLimitExceeded = false
+
+            for (entry in archive.entries().asSequence()) {
+                checkActive()
+                if (scanned >= MAX_ARCHIVE_ENTRIES_SCANNED) {
+                    entryLimitReached = true
+                    break
+                }
+                scanned++
+                val name = entry.name.orEmpty()
+                val unsafePath = isUnsafeArchivePath(name)
+                if (unsafePath) unsafePaths++
+                val sizeKnown = entry.size.takeIf { it >= 0L }
+                val size = sizeKnown ?: 0L
+                val compressed = entry.compressedSize.takeIf { it >= 0L } ?: 0L
+                totalUncompressed = saturatingAdd(totalUncompressed, size)
+                val oversized = size > MAX_ARCHIVE_ENTRY_BYTES
+                if (oversized) oversizedEntries++
+                val suspicious = isSuspiciousZipEntry(size, compressed)
+                if (suspicious) suspiciousRatios++
+                val nested = !entry.isDirectory && isNestedArchiveName(name)
+                if (nested) nestedArchives++
+                val type = classifyArchiveEntry(name, entry.isDirectory)
+                val modified = entry.time.takeIf { it > 0L }
+
+                if (listed < MAX_ARCHIVE_ENTRIES_LISTED) {
+                    listed++
+                    entries += ArchiveEntryInfo(
+                        name = name,
+                        kind = type,
+                        sizeBytes = sizeKnown,
+                        modifiedMillis = modified,
+                        unsafePath = unsafePath,
+                        nestedArchive = nested,
+                        oversized = oversized,
+                        suspiciousRatio = suspicious,
+                    )
+                } else {
+                    listedOmitted++
+                }
+
+                if (!entry.isDirectory && !unsafePath && !nested && !suspicious && !oversized &&
+                    type == "text" && textCandidates.size < MAX_ARCHIVE_PREVIEW_ENTRIES &&
+                    size <= MAX_ARCHIVE_PREVIEW_BYTES_PER_ENTRY * 4L
+                ) {
+                    textCandidates += entry
+                }
+                if (includeImagePreviews && !entry.isDirectory && !unsafePath && !nested && !suspicious &&
+                    !oversized && type == "image" &&
+                    size in 1L..MAX_ARCHIVE_IMAGE_PREVIEW_BYTES_PER_ENTRY &&
+                    imageCandidates.size < MAX_ARCHIVE_IMAGE_PREVIEW_ENTRIES
+                ) {
+                    imageCandidates += entry
+                }
+            }
+            if (totalUncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES) {
+                totalLimitExceeded = true
+                textCandidates.clear()
+                imageCandidates.clear()
+            }
+
+            val previews = ArrayList<ArchiveEntryPreview>()
+            var previewCharsLeft = MAX_ARCHIVE_PREVIEW_CHARS
+            var previewBytesLeft = MAX_ARCHIVE_PREVIEW_TOTAL_BYTES
+            var previewFailed = 0
+            var previewTruncated = false
+            var textPreviewsShown = 0
+            for (entry in textCandidates) {
+                checkActive()
+                if (previewCharsLeft <= 0 || previewBytesLeft <= 0 ||
+                    textPreviewsShown >= MAX_ARCHIVE_PREVIEW_ENTRIES
+                ) break
+                val previewLimit = minOf(MAX_ARCHIVE_PREVIEW_BYTES_PER_ENTRY, previewBytesLeft)
+                val bytes = runCatching {
+                    archive.getInputStream(entry).use { input -> readUpTo(input, previewLimit, checkActive) }
+                }.getOrNull()
+                if (bytes == null) {
+                    previewFailed++
+                    continue
+                }
+                if (bytes.isEmpty()) continue
+                if (!isProbablyText(bytes)) continue
+                val decoded = decodeTextBestEffort(bytes)
+                val shown = decoded.take(previewCharsLeft)
+                if (shown.isEmpty()) continue
+                val truncated = entry.size > bytes.size || shown.length < decoded.length
+                if (truncated) previewTruncated = true
+                previews += ArchiveEntryPreview(
+                    name = entry.name.orEmpty(),
+                    kind = "text",
+                    text = shown,
+                    truncated = truncated,
+                )
+                textPreviewsShown++
+                previewCharsLeft -= shown.length
+                previewBytesLeft -= bytes.size
+            }
+
+            var imagePreviewsShown = 0
+            var imagePreviewFailed = 0
+            var imageBytesLeft = MAX_ARCHIVE_IMAGE_PREVIEW_TOTAL_BYTES
+            for (entry in imageCandidates) {
+                checkActive()
+                if (imagePreviewsShown >= MAX_ARCHIVE_IMAGE_PREVIEW_ENTRIES || imageBytesLeft <= 0) break
+                val declaredSize = entry.size.takeIf { it in 1L..MAX_ARCHIVE_IMAGE_PREVIEW_BYTES_PER_ENTRY }
+                if (declaredSize == null) continue
+                val previewLimit = minOf(MAX_ARCHIVE_IMAGE_PREVIEW_BYTES_PER_ENTRY.toLong(), imageBytesLeft)
+                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val bytes = runCatching {
+                    archive.getInputStream(entry).use { input -> readUpTo(input, previewLimit, checkActive) }
+                }.getOrNull()
+                if (bytes == null) {
+                    imagePreviewFailed++
+                    continue
+                }
+                if (bytes.isEmpty() || !looksLikeRasterImage(bytes)) continue
+                previews += ArchiveEntryPreview(
+                    name = entry.name.orEmpty(),
+                    kind = "image",
+                    imageBytes = bytes,
+                    truncated = entry.size > bytes.size,
+                )
+                imagePreviewsShown++
+                imageBytesLeft -= bytes.size
+            }
+
+            if (entryLimitReached) warnings += "entry scan stopped at $MAX_ARCHIVE_ENTRIES_SCANNED entries; more entries may exist"
+            if (listedOmitted > 0) warnings += "$listedOmitted entries omitted from the listing (limit $MAX_ARCHIVE_ENTRIES_LISTED)"
+            if (unsafePaths > 0) warnings += "$unsafePaths unsafe paths (absolute/traversal) were listed but never read"
+            if (nestedArchives > 0) warnings += "$nestedArchives nested archives were not expanded"
+            if (oversizedEntries > 0) warnings += "$oversizedEntries entries exceed the $MAX_ARCHIVE_ENTRY_BYTES byte entry limit"
+            if (totalLimitExceeded) warnings += "declared uncompressed size exceeds $MAX_ARCHIVE_UNCOMPRESSED_BYTES bytes; the archive was not extracted"
+            if (suspiciousRatios > 0) warnings += "$suspiciousRatios entries have a suspicious compression ratio and were not previewed"
+            if (previewFailed > 0) warnings += "$previewFailed preview entries could not be read (encrypted or corrupt)"
+            if (imagePreviewFailed > 0) warnings += "$imagePreviewFailed image preview entries could not be read (encrypted or corrupt)"
+            if (previewTruncated) warnings += "text previews are truncated; the full entries remain in the archive"
+
+            return ArchiveInspection(
+                format = "zip",
+                fileName = fileName,
+                sizeBytes = file.length(),
+                entries = entries,
+                totalEntries = scanned,
+                listingOmitted = listedOmitted,
+                uncompressedTotal = totalUncompressed,
+                warnings = warnings,
+                previews = previews,
+                scanLimitReached = entryLimitReached,
+                metadataOnly = false,
+            )
+        }
+    }
+
+    private fun inspectGzipArchive(
+        file: File,
+        fileName: String,
+        pathLabel: String,
+        checkActive: () -> Unit,
+        includeImagePreviews: Boolean,
+    ): ArchiveInspection {
+        val raw = runCatching { GZIPInputStream(FileInputStream(file).buffered()) }
+            .getOrElse {
+                return archiveError(
+                    "gzip", fileName, file.length(),
+                    "[ERROR, archive ${sanitizeDisplayText(fileName, 240)} is not a readable gzip stream: " +
+                        "${sanitizeDisplayText(it.message ?: it.javaClass.simpleName, 160)}. Path: $pathLabel]",
+                )
+            }
+        raw.use { gzip ->
+            val prefix = readUpTo(gzip, MAX_SNIFF_BYTES, checkActive)
+            val payloadName = gzipPayloadName(fileName)
+            if (prefix.isEmpty()) {
+                return ArchiveInspection(
+                    format = "gzip",
+                    fileName = fileName,
+                    sizeBytes = file.length(),
+                    entries = emptyList(),
+                    totalEntries = 0,
+                    listingOmitted = 0,
+                    uncompressedTotal = 0L,
+                    warnings = emptyList(),
+                    previews = emptyList(),
+                    metadataOnly = true,
+                    gzipVariant = ArchiveGzipVariant.EMPTY,
+                )
+            }
+            if (looksLikeTar(prefix)) {
+                val rest = SequenceInputStream(ByteArrayInputStream(prefix), gzip)
+                return inspectTarArchive(
+                    input = rest,
+                    fileName = fileName,
+                    archiveSize = file.length(),
+                    format = "tar.gz",
+                    pathLabel = pathLabel,
+                    checkActive = checkActive,
+                    includeImagePreviews = includeImagePreviews,
+                )
+            }
+            val extraBudget = (MAX_GZIP_TEXT_PREVIEW_BYTES - prefix.size).coerceAtLeast(0)
+            val rest = if (extraBudget > 0) readUpTo(gzip, extraBudget, checkActive) else ByteArray(0)
+            val bytes = prefix + rest
+            if (!isProbablyText(bytes)) {
+                return ArchiveInspection(
+                    format = "gzip",
+                    fileName = fileName,
+                    sizeBytes = file.length(),
+                    entries = listOf(ArchiveEntryInfo(payloadName, "binary", null)),
+                    totalEntries = 1,
+                    listingOmitted = 0,
+                    uncompressedTotal = 0L,
+                    warnings = emptyList(),
+                    previews = emptyList(),
+                    metadataOnly = true,
+                    gzipVariant = ArchiveGzipVariant.BINARY,
+                )
+            }
+            val decoded = decodeTextBestEffort(bytes)
+            val shown = decoded.take(MAX_ARCHIVE_PREVIEW_CHARS)
+            val truncated = bytes.size >= MAX_GZIP_TEXT_PREVIEW_BYTES || shown.length < decoded.length
+            return ArchiveInspection(
+                format = "gzip",
+                fileName = fileName,
+                sizeBytes = file.length(),
+                entries = listOf(ArchiveEntryInfo(payloadName, "text", null)),
+                totalEntries = 1,
+                listingOmitted = 0,
+                uncompressedTotal = bytes.size.toLong(),
+                warnings = emptyList(),
+                previews = listOf(
+                    ArchiveEntryPreview(
+                        name = payloadName,
+                        kind = "text",
+                        text = shown,
+                        truncated = truncated,
+                    )
+                ),
+                metadataOnly = false,
+                gzipVariant = ArchiveGzipVariant.TEXT,
+            )
+        }
+    }
+
+    private fun inspectTarArchive(
+        input: InputStream,
+        fileName: String,
+        archiveSize: Long,
+        format: String,
+        pathLabel: String,
+        checkActive: () -> Unit,
+        includeImagePreviews: Boolean,
+    ): ArchiveInspection {
+        input.use { stream ->
+            val entries = ArrayList<ArchiveEntryInfo>()
+            val previews = ArrayList<ArchiveEntryPreview>()
+            val warnings = ArrayList<String>()
+            val budget = ScanBudget(MAX_TAR_SCAN_BYTES)
+            var scanned = 0
+            var listed = 0
+            var listedOmitted = 0
+            var totalUncompressed = 0L
+            var unsafePaths = 0
+            var nestedArchives = 0
+            var oversizedEntries = 0
+            var textPreviewsShown = 0
+            var previewCharsLeft = MAX_ARCHIVE_PREVIEW_CHARS
+            var previewBytesLeft = MAX_ARCHIVE_PREVIEW_TOTAL_BYTES
+            var imagePreviewsShown = 0
+            var imageBytesLeft = MAX_ARCHIVE_IMAGE_PREVIEW_TOTAL_BYTES
+            var stoppedForScanLimit = false
+            var invalid = false
+            var pendingLongName: String? = null
+            val block = ByteArray(512)
+
+            while (true) {
+                checkActive()
+                val headerRead = readFullyUpTo(stream, block, 0, block.size, budget)
+                if (headerRead <= 0) break
+                if (headerRead < block.size) {
+                    if (budget.remaining <= 0) stoppedForScanLimit = true
+                    else invalid = true
+                    break
+                }
+                if (block.all { it == 0.toByte() }) break
+                val rawName = parseTarString(block, 0, 100)
+                val prefix = parseTarString(block, 345, 155)
+                val name = pendingLongName ?: if (prefix.isNotEmpty()) "$prefix/$rawName" else rawName
+                pendingLongName = null
+                val size = parseTarNumber(block, 124, 12)
+                if (size == null || size < 0 || rawName.isBlank()) {
+                    invalid = true
+                    break
+                }
+                val type = (block[156].toInt() and 0xFF).toChar()
+                val paddedSize = ((size + 511L) / 512L) * 512L
+                if (type == 'x' || type == 'g' || type == 'L' || type == 'K') {
+                    if (type == 'L' && size in 1L..4096L) {
+                        val data = readBytesUpTo(stream, size.toInt(), budget)
+                        pendingLongName = data.toString(StandardCharsets.UTF_8).trimEnd('\u0000', '\n')
+                        val remaining = (paddedSize - data.size).coerceAtLeast(0L)
+                        skipUpTo(stream, remaining, budget)
+                    } else {
+                        skipUpTo(stream, paddedSize, budget)
+                    }
+                    if (budget.remaining <= 0) {
+                        stoppedForScanLimit = true
+                        break
+                    }
+                    continue
+                }
+                if (scanned >= MAX_TAR_ENTRIES) {
+                    stoppedForScanLimit = true
+                    break
+                }
+                scanned++
+                val isDir = type == '5' || name.endsWith("/")
+                val unsafePath = isUnsafeArchivePath(name)
+                if (unsafePath) unsafePaths++
+                val nested = !isDir && isNestedArchiveName(name)
+                if (nested) nestedArchives++
+                val oversized = !isDir && size > MAX_ARCHIVE_ENTRY_BYTES
+                if (oversized) oversizedEntries++
+                totalUncompressed = saturatingAdd(totalUncompressed, size)
+                val entryType = classifyArchiveEntry(name, isDir)
+                val mtime = parseTarNumber(block, 136, 12)?.takeIf { it > 0L }?.let { it * 1000L }
+                if (listed < MAX_ARCHIVE_ENTRIES_LISTED) {
+                    listed++
+                    entries += ArchiveEntryInfo(
+                        name = name,
+                        kind = entryType,
+                        sizeBytes = size,
+                        modifiedMillis = mtime,
+                        unsafePath = unsafePath,
+                        nestedArchive = nested,
+                        oversized = oversized,
+                    )
+                } else {
+                    listedOmitted++
+                }
+
+                val wantText = !isDir && !unsafePath && !nested && !oversized && entryType == "text" &&
+                    textPreviewsShown < MAX_ARCHIVE_PREVIEW_ENTRIES && previewCharsLeft > 0 &&
+                    previewBytesLeft > 0 && size in 1L..(MAX_ARCHIVE_PREVIEW_BYTES_PER_ENTRY * 4L)
+                val wantImage = includeImagePreviews && !isDir && !unsafePath && !nested && !oversized &&
+                    entryType == "image" && size in 1L..MAX_ARCHIVE_IMAGE_PREVIEW_BYTES_PER_ENTRY &&
+                    imagePreviewsShown < MAX_ARCHIVE_IMAGE_PREVIEW_ENTRIES && imageBytesLeft > 0
+                if (wantText || wantImage) {
+                    val perEntryLimit = if (wantImage) {
+                        MAX_ARCHIVE_IMAGE_PREVIEW_BYTES_PER_ENTRY
+                    } else {
+                        MAX_ARCHIVE_PREVIEW_BYTES_PER_ENTRY
+                    }
+                    val bytesLeft = if (wantImage) imageBytesLeft else previewBytesLeft.toLong()
+                    val readLimit = minOf(
+                        size,
+                        perEntryLimit.toLong(),
+                        bytesLeft,
+                        budget.remaining.coerceAtMost(Int.MAX_VALUE.toLong()),
+                    ).coerceAtLeast(0L).toInt()
+                    val data = readBytesUpTo(stream, readLimit, budget)
+                    val remaining = (paddedSize - data.size).coerceAtLeast(0L)
+                    skipUpTo(stream, remaining, budget)
+                    if (wantImage) {
+                        if (data.isNotEmpty() && looksLikeRasterImage(data)) {
+                            previews += ArchiveEntryPreview(
+                                name = name,
+                                kind = "image",
+                                imageBytes = data,
+                                truncated = size > data.size,
+                            )
+                            imagePreviewsShown++
+                            imageBytesLeft -= data.size
+                        }
+                    } else if (data.isNotEmpty() && isProbablyText(data)) {
+                        val decoded = decodeTextBestEffort(data)
+                        val shown = decoded.take(previewCharsLeft)
+                        if (shown.isNotEmpty()) {
+                            previews += ArchiveEntryPreview(
+                                name = name,
+                                kind = "text",
+                                text = shown,
+                                truncated = size > data.size || shown.length < decoded.length,
+                            )
+                            textPreviewsShown++
+                            previewCharsLeft -= shown.length
+                            previewBytesLeft -= data.size
+                        }
+                    }
+                    if (budget.remaining <= 0) {
+                        stoppedForScanLimit = true
+                        break
+                    }
+                } else {
+                    skipUpTo(stream, paddedSize, budget)
+                    if (budget.remaining <= 0) {
+                        stoppedForScanLimit = true
+                        break
+                    }
+                }
+            }
+
+            val totalLimitExceeded = totalUncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES
+            if (totalLimitExceeded) previews.clear()
+            if (invalid) warnings += "tar structure could not be fully parsed; the remaining entries were not inspected"
+            if (stoppedForScanLimit) warnings += "scan stopped at the bounded limit (${MAX_TAR_SCAN_BYTES} bytes / $MAX_TAR_ENTRIES entries); remaining entries were not inspected"
+            if (listedOmitted > 0) warnings += "$listedOmitted entries omitted from the listing (limit $MAX_ARCHIVE_ENTRIES_LISTED)"
+            if (unsafePaths > 0) warnings += "$unsafePaths unsafe paths were listed but never read"
+            if (nestedArchives > 0) warnings += "$nestedArchives nested archives were not expanded"
+            if (oversizedEntries > 0) warnings += "$oversizedEntries entries exceed the $MAX_ARCHIVE_ENTRY_BYTES byte entry limit"
+            if (totalLimitExceeded) warnings += "declared uncompressed size exceeds $MAX_ARCHIVE_UNCOMPRESSED_BYTES bytes; the archive was not extracted"
+
+            return ArchiveInspection(
+                format = format,
+                fileName = fileName,
+                sizeBytes = archiveSize,
+                entries = entries,
+                totalEntries = scanned,
+                listingOmitted = listedOmitted,
+                uncompressedTotal = totalUncompressed,
+                warnings = warnings,
+                previews = previews,
+                scanLimitReached = stoppedForScanLimit,
+                metadataOnly = false,
+            )
+        }
+    }
+
+    private fun inspectUnsupportedArchive(
+        kind: DocumentKind,
+        file: File,
+        fileName: String,
+        prefix: ByteArray,
+    ): ArchiveInspection {
+        val expected = kind.displayName()
+        val magicMatches = when (kind) {
+            DocumentKind.ARCHIVE_7Z -> startsWith(prefix, 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C)
+            DocumentKind.ARCHIVE_RAR -> startsWith(prefix, 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07)
+            DocumentKind.ARCHIVE_BZIP2 -> startsWith(prefix, 0x42, 0x5A, 0x68)
+            DocumentKind.ARCHIVE_XZ -> startsWith(prefix, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00)
+            DocumentKind.ARCHIVE_ZSTD -> startsWith(prefix, 0x28, 0xB5, 0x2F, 0xFD)
+            DocumentKind.ARCHIVE_LZ4 -> startsWith(prefix, 0x04, 0x22, 0x4D, 0x18)
+            else -> true
+        }
+        val warnings = if (!magicMatches) {
+            listOf("the file signature does not match the expected $expected format; the file may be corrupt, renamed, or encrypted")
+        } else {
+            emptyList()
+        }
+        return ArchiveInspection(
+            format = expected,
+            fileName = fileName,
+            sizeBytes = file.length(),
+            entries = emptyList(),
+            totalEntries = 0,
+            listingOmitted = 0,
+            uncompressedTotal = 0L,
+            warnings = warnings,
+            previews = emptyList(),
+            metadataOnly = true,
+        )
+    }
+
+    private fun renderArchivePrompt(
+        inspection: ArchiveInspection,
+        displayPath: String,
+        maxChars: Int,
+    ): AttachmentPromptContent {
+        inspection.error?.let { return errorContent(it) }
+        val gzipVariant = inspection.gzipVariant
+        if (gzipVariant != null) {
+            val summary = when (gzipVariant) {
+                ArchiveGzipVariant.EMPTY -> buildString {
+                    appendLine("[Archive attachment]")
+                    appendLine("format: gzip")
+                    appendLine("file_size: ${inspection.sizeBytes} bytes")
+                    appendLine("workspace_path: $displayPath")
+                    append("Empty gzip stream.")
+                }
+                ArchiveGzipVariant.BINARY -> buildString {
+                    appendLine("[Archive attachment (metadata only)]")
+                    appendLine("format: gzip")
+                    appendLine("file_name: ${sanitizeDisplayText(inspection.fileName, 240)}")
+                    appendLine("file_size: ${inspection.sizeBytes} bytes")
+                    appendLine("workspace_path: $displayPath")
+                    appendLine("note: The gzip payload is binary and was NOT sent to the model or fully decompressed. Use workspace tools (for example gzip -dc | head, or tar if it contains a tarball) on the path above if needed.")
+                }
+                ArchiveGzipVariant.TEXT -> buildString {
+                    appendLine("[Gzip-compressed text attachment]")
+                    appendLine("format: gzip")
+                    appendLine("file_name: ${sanitizeDisplayText(inspection.fileName, 240)}")
+                    appendLine("file_size: ${inspection.sizeBytes} bytes")
+                    appendLine("workspace_path: $displayPath")
+                    appendLine("note: Raw compressed bytes were NOT sent to the model. Only a bounded decompressed text preview is shown; use workspace tools for the full file.")
+                    appendLine("preview:")
+                    append(inspection.previews.firstOrNull { it.text != null }?.text.orEmpty())
+                }
+            }
+            return capContent(summary, maxChars, displayPath)
+        }
+        if (inspection.metadataOnly) {
+            val summary = buildString {
+                appendLine("[Archive attachment (metadata only)]")
+                appendLine("format: ${inspection.format}")
+                appendLine("file_name: ${sanitizeDisplayText(inspection.fileName, 240)}")
+                appendLine("file_size: ${inspection.sizeBytes} bytes")
+                appendLine("workspace_path: $displayPath")
+                inspection.warnings.forEach { appendLine("warning: $it") }
+                appendLine("note: This archive format cannot be safely listed with the built-in ZIP reader. Raw bytes were NOT sent to the model and nothing was extracted. Use workspace shell tools on the path above if available (for example 7z l / unrar l / tar -tjf) or report the limitation.")
+            }
+            return capContent(summary, maxChars, displayPath)
+        }
+        val isZip = inspection.format == "zip"
+        val summary = buildString {
+            appendLine("[Archive attachment]")
+            appendLine("format: ${inspection.format}")
+            appendLine("file_name: ${sanitizeDisplayText(inspection.fileName, 240)}")
+            appendLine("file_size: ${inspection.sizeBytes} bytes")
+            append("entries: ")
+            if (inspection.scanLimitReached) {
+                if (isZip) {
+                    append("at least ${inspection.totalEntries} (scan limit reached)")
+                } else {
+                    append(inspection.totalEntries).append(" (scan limit reached)")
+                }
+            } else {
+                append(inspection.totalEntries)
+            }
+            appendLine()
+            append("uncompressed_total: ")
+            if (isZip && inspection.scanLimitReached) append("≥")
+            append(inspection.uncompressedTotal).appendLine(" bytes")
+            appendLine("workspace_path: $displayPath")
+            inspection.warnings.forEach { appendLine("warning: $it") }
+            if (isZip) {
+                appendLine("note: Raw archive bytes and decompressed contents were NOT sent to the model. Only bounded metadata/previews are shown. Use workspace shell/file tools on the path above (for example unzip -l / unzip -p) to read or extract specific entries on demand.")
+            } else {
+                appendLine("note: Raw archive bytes and decompressed contents were NOT sent to the model. Only bounded metadata/previews are shown. Use workspace tools (for example tar -tf / tar -xOf) on the path above to inspect entries on demand.")
+            }
+            if (inspection.entries.isNotEmpty()) {
+                appendLine("entries:")
+                inspection.entries.forEach { entry ->
+                    append("- \"").append(quoteArchiveName(entry.name)).append("\" — ").append(entry.kind)
+                    append(", ")
+                    if (entry.sizeBytes != null) {
+                        append(entry.sizeBytes).append(" bytes")
+                    } else {
+                        append("size unknown")
+                    }
+                    entry.modifiedMillis?.let { millis ->
+                        formatTimestamp(millis)?.let { append(", modified=").append(it) }
+                    }
+                    if (entry.unsafePath) append(" [unsafe path]")
+                    if (entry.nestedArchive) append(" [nested archive, not expanded]")
+                    if (entry.oversized) append(" [exceeds entry size limit]")
+                    if (entry.suspiciousRatio) append(" [suspicious compression ratio]")
+                    append('\n')
+                }
+            }
+            val textPreviews = inspection.previews.filter { it.kind == "text" && it.text != null }
+            if (textPreviews.isNotEmpty()) {
+                appendLine("previews:")
+                textPreviews.forEach { preview ->
+                    append("--- \"").append(quoteArchiveName(preview.name)).append("\" ---\n")
+                    append(preview.text.orEmpty())
+                    if (!preview.text.orEmpty().endsWith("\n")) append('\n')
+                }
+            }
+        }
+        return capContent(summary, maxChars, displayPath)
+    }
+
+    private fun looksLikeRasterImage(bytes: ByteArray): Boolean =
+        startsWith(bytes, 0x89, 0x50, 0x4E, 0x47) ||
+            startsWith(bytes, 0xFF, 0xD8, 0xFF) ||
+            ascii(bytes, 0, 4) == "GIF8" ||
+            (ascii(bytes, 0, 4) == "RIFF" && ascii(bytes, 8, 4) == "WEBP") ||
+            startsWith(bytes, 0x42, 0x4D)
+
+    private fun gzipPayloadName(fileName: String): String {
+        val lower = fileName.lowercase(Locale.ROOT)
+        val stripped = when {
+            lower.endsWith(".tar.gz") || lower.endsWith(".tar.bz2") || lower.endsWith(".tar.xz") -> {
+                val suffix = when {
+                    lower.endsWith(".tar.gz") -> ".gz"
+                    lower.endsWith(".tar.bz2") -> ".bz2"
+                    else -> ".xz"
+                }
+                fileName.dropLast(suffix.length)
+            }
+            lower.endsWith(".gz") || lower.endsWith(".gzip") -> fileName.substring(0, fileName.lastIndexOf('.'))
+            lower.endsWith(".tgz") || lower.endsWith(".txz") || lower.endsWith(".tbz2") ->
+                fileName.substring(0, fileName.lastIndexOf('.')) + ".tar"
+            else -> fileName
+        }
+        return stripped.ifBlank { "payload" }
+    }
+
+    private fun describeArchive(
+        file: File,
+        fileName: String,
+        mime: String,
+        displayPath: String,
+        maxChars: Int,
+        checkActive: () -> Unit,
+    ): AttachmentPromptContent {
+        val inspection = inspectArchive(
+            file = file,
+            fileName = fileName,
+            mime = mime,
+            displayPath = displayPath,
+            checkActive = checkActive,
+            includeImagePreviews = false,
+        )
+        return renderArchivePrompt(inspection, displayPath, maxChars)
     }
 
     private fun describeZip(

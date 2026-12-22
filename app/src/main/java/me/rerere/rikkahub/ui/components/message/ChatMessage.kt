@@ -105,6 +105,8 @@ import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.ai.translation.buildTranslationSourceText
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.asDynamicToolDisplayPart
+import me.rerere.rikkahub.data.ai.tools.findWebSearchCitationUrl
 import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_TOOL
 import me.rerere.rikkahub.data.ai.tools.local.DRAW_IMAGE_SHOW_TOOL
 import me.rerere.rikkahub.data.ai.RP_ANALYSIS_TITLE
@@ -670,22 +672,7 @@ private fun MessagePartsBlock(
 
     val handleClickCitation: (String) -> Unit = remember {
         handler@{ citationId ->
-            partsState.forEach { part ->
-                if (part is UIMessagePart.Tool && part.toolName == "search_web" && part.isExecuted) {
-                    val outputText = part.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-                    val items =
-                        runCatching { JsonInstant.parseToJsonElement(outputText).jsonObject["items"]?.jsonArray }.getOrNull()
-                            ?: return@forEach
-                    items.forEach { item ->
-                        val id = item.jsonObject["id"]?.jsonPrimitive?.content ?: return@forEach
-                        val url = item.jsonObject["url"]?.jsonPrimitive?.content ?: return@forEach
-                        if (citationId == id) {
-                            context.openUrl(url)
-                            return@handler
-                        }
-                    }
-                }
-            }
+            findWebSearchCitationUrl(partsState, citationId)?.let(context::openUrl)
         }
     }
     LaunchedEffect(settings.displaySetting) {
@@ -700,7 +687,9 @@ private fun MessagePartsBlock(
 
     // Legacy RP-Hub imports kept <cot> inside the text and appended reasoning after it.
     val normalizedParts = remember(parts, cardImageAssets, cardImageFallback) {
-        normalizeCotMessageParts(parts).flatMap { part ->
+        normalizeCotMessageParts(parts).map { part ->
+            if (part is UIMessagePart.Tool) part.asDynamicToolDisplayPart() else part
+        }.flatMap { part ->
             val expanded = if (part is UIMessagePart.Text) {
                 splitCardImagePartsAcrossHtml(part.text, cardImageAssets, cardImageFallback)
                     ?.map { split ->

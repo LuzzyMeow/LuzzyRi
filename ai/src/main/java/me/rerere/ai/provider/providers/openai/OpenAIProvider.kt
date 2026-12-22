@@ -29,8 +29,10 @@ import me.rerere.ai.provider.ImageGenerationParams
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.supportsBuiltInTool
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelPriceConfig
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderKeyEntry
+import me.rerere.ai.provider.ProviderKeyFailureClassifier
 import me.rerere.ai.provider.ProviderKeyModelGroup
 import me.rerere.ai.provider.ProviderKeyRuntime
 import me.rerere.ai.provider.ProviderProtocol
@@ -67,6 +69,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.uuid.Uuid
 
 private const val TAG = "OpenAIProvider"
 
@@ -197,29 +200,80 @@ class OpenAIProvider(
             "Multi-key provider requires ProviderKeyRuntime"
         }
         return flow {
-            val lease = runtime.acquire(providerSetting.id, entries)
-            var usage: TokenUsage? = null
-            try {
-                dispatchStreamText(providerSetting, lease.entry, messages, params).collect { chunk ->
-                    if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
-                    emit(chunk)
+            val attemptedKeyIds = mutableSetOf<Uuid>()
+            var lastRetryableFailure: Exception? = null
+            while (true) {
+                val candidates = runtime.candidatesForModel(
+                    providerId = providerSetting.id,
+                    modelId = params.model.modelId,
+                    entries = entries,
+                    excludedKeyIds = attemptedKeyIds,
+                )
+                if (candidates.isEmpty()) break
+
+                val lease = try {
+                    runtime.acquire(providerSetting.id, candidates)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (lastRetryableFailure != null) {
+                        throw retryExhausted(
+                            modelId = params.model.modelId,
+                            attempts = attemptedKeyIds.size,
+                            lastFailure = lastRetryableFailure,
+                            nextKeyFailure = sanitizeProviderError(e, entries),
+                        )
+                    }
+                    throw sanitizeProviderError(e, entries)
                 }
-            } finally {
-                lease.close()
-                usage?.let {
-                    withContext(NonCancellable) {
-                        runCatching {
-                            runtime.record(
-                                providerId = providerSetting.id,
-                                entry = lease.entry,
-                                baseUrl = providerSetting.baseUrl,
-                                modelId = params.model.modelId,
-                                usage = it,
-                            )
+                attemptedKeyIds += lease.entry.id
+
+                var usage: TokenUsage? = null
+                var emittedOutput = false
+                var attemptFailure: Exception? = null
+                try {
+                    dispatchStreamText(providerSetting, lease.entry, messages, params).collect { chunk ->
+                        if (chunk is StreamChunk.Usage) {
+                            usage = usage.merge(chunk.usage)
+                        } else {
+                            emittedOutput = true
+                            emit(chunk)
                         }
                     }
+                } catch (e: CancellationException) {
+                    usage?.let { recordUsage(runtime, providerSetting.id, lease.entry.id, params.model.priceConfig, it) }
+                    throw e
+                } catch (e: Exception) {
+                    attemptFailure = e
+                } finally {
+                    lease.close()
                 }
+
+                if (attemptFailure == null) {
+                    runtime.clearModelFailure(providerSetting.id, params.model.modelId, lease.entry)
+                    usage?.let { recordUsage(runtime, providerSetting.id, lease.entry.id, params.model.priceConfig, it) }
+                    usage?.let { emit(StreamChunk.Usage(it)) }
+                    return@flow
+                }
+
+                val failure = attemptFailure
+                usage?.let { recordUsage(runtime, providerSetting.id, lease.entry.id, params.model.priceConfig, it) }
+                val safeFailure = sanitizeProviderError(failure, entries)
+                if (emittedOutput || !ProviderKeyFailureClassifier.shouldRetry(failure)) {
+                    throw safeFailure
+                }
+
+                runtime.recordModelFailure(providerSetting.id, params.model.modelId, lease.entry)
+                lastRetryableFailure = safeFailure
             }
+
+            throw retryExhausted(
+                modelId = params.model.modelId,
+                attempts = attemptedKeyIds.size,
+                lastFailure = lastRetryableFailure
+                    ?: IllegalStateException("No available API key could be acquired"),
+                nextKeyFailure = null,
+            )
         }
     }
 
@@ -239,26 +293,102 @@ class OpenAIProvider(
         val runtime = requireNotNull(keyRuntime) {
             "Multi-key provider requires ProviderKeyRuntime"
         }
-        val lease = runtime.acquire(providerSetting.id, entries)
-        val result = try {
-            dispatchGenerateText(providerSetting, lease.entry, messages, params)
-        } finally {
-            lease.close()
-        }
-        result.usage?.let {
-            withContext(NonCancellable) {
-                runCatching {
-                    runtime.record(
-                        providerId = providerSetting.id,
-                        entry = lease.entry,
-                        baseUrl = providerSetting.baseUrl,
+        val attemptedKeyIds = mutableSetOf<Uuid>()
+        var lastRetryableFailure: Exception? = null
+        while (true) {
+            val candidates = runtime.candidatesForModel(
+                providerId = providerSetting.id,
+                modelId = params.model.modelId,
+                entries = entries,
+                excludedKeyIds = attemptedKeyIds,
+            )
+            if (candidates.isEmpty()) break
+
+            val lease = try {
+                runtime.acquire(providerSetting.id, candidates)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (lastRetryableFailure != null) {
+                    throw retryExhausted(
                         modelId = params.model.modelId,
-                        usage = it,
+                        attempts = attemptedKeyIds.size,
+                        lastFailure = lastRetryableFailure,
+                        nextKeyFailure = sanitizeProviderError(e, entries),
                     )
                 }
+                throw sanitizeProviderError(e, entries)
+            }
+            attemptedKeyIds += lease.entry.id
+
+            val result = try {
+                dispatchGenerateText(providerSetting, lease.entry, messages, params)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val safeFailure = sanitizeProviderError(e, entries)
+                if (!ProviderKeyFailureClassifier.shouldRetry(e)) throw safeFailure
+                runtime.recordModelFailure(providerSetting.id, params.model.modelId, lease.entry)
+                lastRetryableFailure = safeFailure
+                continue
+            } finally {
+                lease.close()
+            }
+
+            runtime.clearModelFailure(providerSetting.id, params.model.modelId, lease.entry)
+            result.usage?.let {
+                recordUsage(runtime, providerSetting.id, lease.entry.id, params.model.priceConfig, it)
+            }
+            return result
+        }
+
+        throw retryExhausted(
+            modelId = params.model.modelId,
+            attempts = attemptedKeyIds.size,
+            lastFailure = lastRetryableFailure ?: IllegalStateException("No available API key could be acquired"),
+            nextKeyFailure = null,
+        )
+    }
+
+    private suspend fun recordUsage(
+        runtime: ProviderKeyRuntime,
+        providerId: Uuid,
+        keyId: Uuid,
+        priceConfig: ModelPriceConfig?,
+        usage: TokenUsage,
+    ) {
+        withContext(NonCancellable) {
+            runCatching {
+                runtime.record(
+                    providerId = providerId,
+                    keyId = keyId,
+                    usage = usage,
+                    priceConfig = priceConfig,
+                )
             }
         }
-        return result
+    }
+
+    private fun sanitizeProviderError(error: Throwable, entries: List<ProviderKeyEntry>): Exception {
+        val message = error.message ?: error::class.simpleName ?: "Provider request failed"
+        val sanitized = entries.fold(message) { current, entry ->
+            if (entry.key.isBlank()) current else current.replace(entry.key, "[redacted]")
+        }
+        return IllegalStateException(sanitized)
+    }
+
+    private fun retryExhausted(
+        modelId: String,
+        attempts: Int,
+        lastFailure: Exception,
+        nextKeyFailure: Exception?,
+    ): Exception {
+        if (attempts <= 1 && nextKeyFailure == null) return lastFailure
+        val nextFailureText = nextKeyFailure?.message?.let { "; next key unavailable: $it" }.orEmpty()
+        return IllegalStateException(
+            "Provider request for model '" + modelId + "' failed after " + attempts + " API key attempt(s). " +
+                "Last provider error: " + (lastFailure.message ?: "unknown error") + nextFailureText
+        )
     }
 
     private fun ProviderSetting.OpenAI.activeKeyEntries(): List<ProviderKeyEntry> =

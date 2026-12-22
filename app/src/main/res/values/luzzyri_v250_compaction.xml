@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_compaction_auto_compress_desc">After a reply, automatically compress history into a summary when context usage reaches the compaction threshold (normal memory mode only)</string>
+    <string name="luzzyri_v250_compaction_threshold_title">Compaction Threshold</string>
+    <string name="luzzyri_v250_compaction_threshold_desc">Compress when context reaches this token count. Leave empty to follow the default (computed from the model context window with headroom reserved). A per-model threshold takes precedence over this global value.</string>
+    <string name="luzzyri_v250_compaction_threshold_follow_default">Follow default</string>
+    <string name="luzzyri_v250_compaction_threshold_custom">Custom</string>
+    <string name="luzzyri_v250_compaction_threshold_custom_hint">Enter a positive token count; K/M suffixes are supported, e.g. 272000, 272K, 1M. Leave empty to follow the default.</string>
+    <string name="luzzyri_v250_compaction_threshold_custom_invalid">Enter a token count greater than 0</string>
+    <string name="luzzyri_v250_compaction_threshold_custom_empty">Empty follows the default threshold</string>
+</resources>

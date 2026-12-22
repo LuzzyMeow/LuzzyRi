@@ -3,6 +3,9 @@ package me.rerere.rikkahub.data.sync.provider
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.ModelCacheWritePrice
+import me.rerere.ai.provider.ModelPriceConfig
+import me.rerere.ai.provider.ModelPriceTier
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.assertEquals
@@ -97,12 +100,27 @@ class ProviderSyncCodecTest {
 
     @Test
     fun patchPreservesExistingModelMetadata() {
+        val priceConfig = ModelPriceConfig(
+            multiplier = 0.15,
+            tiers = listOf(
+                ModelPriceTier(
+                    maxInputTokens = 200_000,
+                    inputPerMillion = 1.2,
+                    outputPerMillion = 6.0,
+                    cacheReadPerMillion = 0.06,
+                    cacheWritePrices = listOf(ModelCacheWritePrice(30, 1.5)),
+                ),
+                ModelPriceTier(maxInputTokens = null, inputPerMillion = 0.0),
+            ),
+        )
         val existing = Model(
             modelId = "model-a",
             displayName = "Model A",
             contextLength = 32768,
-            inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+            inputModalities = listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO),
             abilities = listOf(ModelAbility.TOOL),
+            compactionThresholdTokens = 123456,
+            priceConfig = priceConfig,
         )
         val current = ProviderSetting.OpenAI(
             id = Uuid.random(),
@@ -118,9 +136,12 @@ class ProviderSyncCodecTest {
 
         val preserved = updated.models.single { it.modelId == "model-a" }
         assertEquals(32768, preserved.contextLength)
-        assertEquals(listOf(Modality.TEXT, Modality.IMAGE), preserved.inputModalities)
+        assertEquals(listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO), preserved.inputModalities)
         assertEquals(listOf(ModelAbility.TOOL), preserved.abilities)
+        assertEquals(123456, preserved.compactionThresholdTokens)
+        assertEquals(priceConfig, preserved.priceConfig)
         assertTrue(updated.models.any { it.modelId == "model-b" })
+        assertTrue(updated.models.single { it.modelId == "model-b" }.priceConfig == null)
     }
 
     @Test

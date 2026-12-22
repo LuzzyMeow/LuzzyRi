@@ -16,7 +16,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.provider.Modality
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FilesManager
@@ -25,7 +25,7 @@ import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.ChatInputState
-import me.rerere.rikkahub.utils.isAllowedFileType
+import me.rerere.rikkahub.utils.chatAttachmentPart
 import me.rerere.ui.sketch.SketchDialog
 import me.rerere.ui.sketch.SketchResult
 import me.rerere.ui.toast.ToastType
@@ -47,13 +47,19 @@ internal fun rememberChatAttachmentPickerActions(
     inputState: ChatInputState,
     setting: Settings,
     onAttachmentAdded: () -> Unit,
+    inputModalities: List<Modality>? = null,
+    supportsNativeVideo: Boolean = false,
 ): ChatAttachmentPickerActions {
     val context = LocalContext.current
     val resources = LocalResources.current
     val toaster = LocalToaster.current
     val filesManager: FilesManager = koinInject()
+    val scope = rememberCoroutineScope()
     val cameraPermission = rememberPermissionState(PermissionCamera)
     PermissionManager(permissionState = cameraPermission)
+    val supportsNativeImage = inputModalities == null || Modality.IMAGE in inputModalities
+    val supportsNativeAudio = inputModalities == null || Modality.AUDIO in inputModalities
+    val supportsVideo = inputModalities == null || supportsNativeVideo
 
     var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
     var cameraOutputFile by remember { mutableStateOf<File?>(null) }
@@ -139,35 +145,39 @@ internal fun rememberChatAttachmentPickerActions(
     val filePickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) {
-                val documents = uris.mapNotNull { uri ->
-                    val fileName = filesManager.getFileNameFromUri(uri) ?: "file"
-                    val mime = filesManager.getFileMimeType(uri) ?: "text/plain"
-                    if (isAllowedFileType(fileName, mime)) {
-                        val localUri = filesManager.createChatFilesByContents(listOf(uri)).firstOrNull()
-                            ?: run {
-                                toaster.show(
-                                    resources.getString(R.string.chat_input_file_read_failed, fileName),
-                                    type = ToastType.Error
-                                )
+                scope.launch {
+                    val failures = mutableListOf<String>()
+                    val parts = withContext(Dispatchers.IO) {
+                        uris.mapNotNull { uri ->
+                            val copy = filesManager.createChatFileCopy(uri)
+                            if (copy == null) {
+                                failures += filesManager.getFileNameFromUri(uri) ?: "file"
                                 return@mapNotNull null
                             }
-                        UIMessagePart.Document(url = localUri.toString(), fileName = fileName, mime = mime)
-                    } else {
+                            chatAttachmentPart(
+                                url = copy.uri.toString(),
+                                fileName = copy.fileName,
+                                mimeType = copy.mimeType,
+                                nativeImage = supportsNativeImage,
+                                nativeAudio = supportsNativeAudio,
+                                nativeVideo = supportsVideo,
+                            )
+                        }
+                    }
+                    if (parts.isNotEmpty()) {
+                        inputState.messageContent = inputState.messageContent + parts
+                        onAttachmentAdded()
+                    }
+                    failures.forEach { fileName ->
                         toaster.show(
-                            resources.getString(R.string.chat_input_unsupported_file_type, fileName),
+                            resources.getString(R.string.chat_input_file_read_failed, fileName),
                             type = ToastType.Error
                         )
-                        null
                     }
-                }
-                if (documents.isNotEmpty()) {
-                    inputState.addFiles(documents)
-                    onAttachmentAdded()
                 }
             }
         }
 
-    val scope = rememberCoroutineScope()
     var showSketch by remember { mutableStateOf(false) }
     if (showSketch) {
         SketchDialog(

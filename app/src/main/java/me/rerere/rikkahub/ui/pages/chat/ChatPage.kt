@@ -78,6 +78,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -135,10 +136,19 @@ import me.rerere.rikkahub.data.subagents.TaskUpdateRequest
 import me.rerere.rikkahub.ui.components.subagent.SubAgentTeamPanel
 import me.rerere.rikkahub.ui.components.subagent.SubAgentTeamSummaryBar
 import me.rerere.rikkahub.ui.pages.group.GroupChatSummaryBar
+import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
+import me.rerere.rikkahub.ui.pages.group.GroupModelPickerSheet
+import me.rerere.rikkahub.ui.pages.group.NewChatDestination
 import me.rerere.rikkahub.ui.pages.group.buildGroupSummary
+import me.rerere.rikkahub.ui.pages.group.newChatDestinationFor
 import me.rerere.rikkahub.data.groups.GroupChatLiveState
 import me.rerere.rikkahub.data.groups.GroupRunStatus
 import me.rerere.rikkahub.data.groups.groupEffectiveUiScripts
+import me.rerere.rikkahub.data.groups.groupMembersHaveChatModels
+import me.rerere.rikkahub.data.groups.GroupMemberRoute
+import me.rerere.rikkahub.data.groups.groupMemberModel
+import me.rerere.rikkahub.data.groups.groupMembers
+import me.rerere.rikkahub.data.groups.groupMemberRoutes
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.tools.AgentWorkState
 import me.rerere.rikkahub.data.ai.tools.AgentWorkStore
@@ -176,9 +186,21 @@ fun ChatPage(
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
     val assistant by vm.assistant.collectAsStateWithLifecycle()
+    val groupMembersHaveModels = !assistant.isGroup || setting.groupMembersHaveChatModels(assistant)
+    val missingGroupModelsMessage = stringResource(R.string.luzzyri_v250_group_models_missing)
     val errors by vm.errors.collectAsStateWithLifecycle()
     val memoryEntries by vm.memoryEntries.collectAsStateWithLifecycle()
     var showFirstUserSetup by rememberSaveable { mutableStateOf(false) }
+    var showGroupModelPicker by rememberSaveable { mutableStateOf(false) }
+
+    if (showGroupModelPicker && assistant.isGroup) {
+        GroupModelPickerSheet(
+            group = assistant,
+            settings = setting,
+            onRouteUpdate = { route -> vm.setGroupMemberRoute(assistant.id, route) },
+            onDismiss = { showGroupModelPicker = false },
+        )
+    }
 
     LaunchedEffect(setting.init, conversationLoaded) {
         if (setting.init || !conversationLoaded) {
@@ -343,17 +365,13 @@ fun ChatPage(
     val visibleMessageStartValue = visibleMessageStart
         ?.coerceIn(0, conversation.messageNodes.size.coerceAtLeast(0))
         ?: defaultVisibleStart
-    val visibleMessageNodes = remember(conversation.messageNodes, visibleMessageStartValue) {
-        conversation.messageNodes.drop(visibleMessageStartValue)
+    val historyProjectionCache = remember { HistoryProjectionCache() }
+    val historyProjection = remember(conversation, visibleMessageStartValue) {
+        historyProjectionCache.update(conversation, visibleMessageStartValue)
     }
-    val visibleConversation = remember(conversation, visibleMessageNodes) {
-        conversation.copy(messageNodes = visibleMessageNodes)
-    }
-    val memoryMessages = remember(conversation.messageNodes) {
-        conversation.messageNodes
-            .flatMap { it.messages }
-            .associateBy { it.id.toString() }
-    }
+    val visibleMessageNodes = historyProjection.visibleNodes
+    val visibleConversation = historyProjection.visibleConversation
+    val memoryMessages = historyProjection.memoryMessages
 
     fun loadOlderMessages() {
         val currentStart = visibleMessageStartValue
@@ -434,6 +452,9 @@ fun ChatPage(
                     chatListState = chatListState,
                     assistant = assistant,
                     currentChatModel = currentChatModel,
+                    groupMembersHaveModels = groupMembersHaveModels,
+                    missingGroupModelsMessage = missingGroupModelsMessage,
+                    onOpenGroupModels = { showGroupModelPicker = true },
                     bigScreen = true,
                     memoryEntries = memoryEntries,
                     errors = errors,
@@ -473,6 +494,9 @@ fun ChatPage(
                     chatListState = chatListState,
                     assistant = assistant,
                     currentChatModel = currentChatModel,
+                    groupMembersHaveModels = groupMembersHaveModels,
+                    missingGroupModelsMessage = missingGroupModelsMessage,
+                    onOpenGroupModels = { showGroupModelPicker = true },
                     bigScreen = false,
                     memoryEntries = memoryEntries,
                     errors = errors,
@@ -490,6 +514,11 @@ fun ChatPage(
         UserSettingsDialog(
             settings = setting.displaySetting,
             firstSetup = true,
+            imageInputSupported = if (assistant.isGroup) {
+                null
+            } else {
+                currentChatModel?.inputModalities?.contains(Modality.IMAGE)
+            },
             onDismiss = { showFirstUserSetup = false },
             onSave = { displaySetting ->
                 vm.updateSettings {
@@ -546,6 +575,9 @@ private fun ChatPageContent(
     chatListState: LazyListState,
     assistant: Assistant,
     currentChatModel: Model?,
+    groupMembersHaveModels: Boolean,
+    missingGroupModelsMessage: String,
+    onOpenGroupModels: () -> Unit,
     memoryEntries: List<me.rerere.rikkahub.data.model.RpMemoryEntry>,
     errors: List<ChatError>,
     onDismissError: (Uuid) -> Unit,
@@ -553,6 +585,24 @@ private fun ChatPageContent(
 ) {
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
+    val attachmentModels = remember(setting, assistant, currentChatModel) {
+        if (assistant.isGroup) {
+            setting.groupMembers(assistant).mapNotNull { member ->
+                val route = assistant.groupMemberRoutes().firstOrNull { it.memberId == member.id }
+                    ?: GroupMemberRoute(member.id)
+                setting.groupMemberModel(route)
+            }
+        } else {
+            listOfNotNull(currentChatModel)
+        }
+    }
+    val attachmentInputModalities = attachmentModels
+        .takeIf { it.isNotEmpty() }
+        ?.flatMap { it.inputModalities }
+        ?.distinct()
+    val supportsNativeVideo = attachmentModels.any {
+        it.findProvider(setting.providers) is ProviderSetting.Google
+    }
     val workspaceRepository: WorkspaceRepository = koinInject()
     val subAgentCoordinator: SubAgentCoordinator = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
@@ -566,6 +616,8 @@ private fun ChatPageContent(
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val selectionState = rememberChatSelectionState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var groupConversationTarget by remember { mutableStateOf<Assistant?>(null) }
+    var groupConversationAfterDelete by remember { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
     val subAgentTeam by remember(conversation.id) {
@@ -590,9 +642,9 @@ private fun ChatPageContent(
         inputState = inputState,
         setting = setting,
         onAttachmentAdded = { showFilesSheet = false },
+        inputModalities = attachmentInputModalities,
+        supportsNativeVideo = supportsNativeVideo,
     )
-    val allowAudioVideoAttachments =
-        currentChatModel?.findProvider(setting.providers) is ProviderSetting.Google
 
     val completionProviders = remember(assistant.workspaceId, conversation.workspaceCwd, workspaceRepository) {
         assistant.workspaceId?.let { workspaceId ->
@@ -668,7 +720,13 @@ private fun ChatPageContent(
                     showTeamEntry = false,
                     onOpenTeam = {},
                     onNewChat = {
-                        navigateToChatPage(navController)
+                        when (val destination = newChatDestinationFor(assistant)) {
+                            is NewChatDestination.LaunchGroup -> {
+                                groupConversationAfterDelete = false
+                                groupConversationTarget = destination.group
+                            }
+                            NewChatDestination.OpenPlainNewChat -> navigateToChatPage(navController)
+                        }
                     },
                     onShowOverview = {
                         selectionState.selecting = false
@@ -743,7 +801,11 @@ private fun ChatPageContent(
                         vm.stopGeneration()
                     },
                     onSendClick = {
-                        if (currentChatModel == null) {
+                        if (assistant.isGroup && !groupMembersHaveModels) {
+                            toaster.show(missingGroupModelsMessage, type = ToastType.Error)
+                            return@ChatInput
+                        }
+                        if (!assistant.isGroup && currentChatModel == null) {
                             toaster.show("请先选择模型", type = ToastType.Error)
                             return@ChatInput
                         }
@@ -761,6 +823,10 @@ private fun ChatPageContent(
                         if (!wasEditing) vm.clearDraftAfterSend()
                     },
                     onLongSendClick = {
+                        if (assistant.isGroup && !groupMembersHaveModels) {
+                            toaster.show(missingGroupModelsMessage, type = ToastType.Error)
+                            return@ChatInput
+                        }
                         val wasEditing = inputState.isEditing()
                         if (wasEditing) {
                             vm.handleMessageEdit(
@@ -775,6 +841,7 @@ private fun ChatPageContent(
                         if (!wasEditing) vm.clearDraftAfterSend()
                     },
                     onUpdateChatModel = vm::setChatModel,
+                    onOpenGroupModels = onOpenGroupModels,
                     onUpdateAssistant = vm::updateAssistant,
                     onMoreClick = {
                         showFilesSheet = true
@@ -791,7 +858,7 @@ private fun ChatPageContent(
                     navController = navController,
                     assistant = assistant,
                     workspaceRepository = workspaceRepository,
-                    needsModelSetup = currentChatModel == null,
+                    needsModelSetup = if (assistant.isGroup) !groupMembersHaveModels else currentChatModel == null,
                     modifier = Modifier.padding(innerPadding),
                 ) {
                     if (assistant.allowConversationSystemPrompt) {
@@ -892,9 +959,16 @@ private fun ChatPageContent(
             dismissText = stringResource(R.string.cancel),
             onConfirm = {
                 showDeleteConfirm = false
+                val deletedAssistant = assistant
                 scope.launch {
                     vm.deleteConversation(conversation).join()
-                    navigateToChatPage(navController)
+                    when (val destination = newChatDestinationFor(deletedAssistant)) {
+                        is NewChatDestination.LaunchGroup -> {
+                            groupConversationAfterDelete = true
+                            groupConversationTarget = destination.group
+                        }
+                        NewChatDestination.OpenPlainNewChat -> navigateToChatPage(navController)
+                    }
                 }
             },
             onDismiss = { showDeleteConfirm = false },
@@ -908,6 +982,8 @@ private fun ChatPageContent(
                 conversation = conversation,
                 assistant = assistant,
                 chatModel = currentChatModel,
+                inputModalities = attachmentInputModalities,
+                supportsNativeVideo = supportsNativeVideo,
                 vm = vm,
                 attachmentPickerActions = attachmentPickerActions,
                 onStartVoiceMode = onStartVoiceMode,
@@ -1028,6 +1104,25 @@ private fun ChatPageContent(
             )
         }
 
+        GroupChatConversationLauncher(
+            group = groupConversationTarget,
+            settings = setting,
+            visible = groupConversationTarget != null,
+            onDismiss = {
+                val afterDelete = groupConversationAfterDelete
+                groupConversationTarget = null
+                groupConversationAfterDelete = false
+                if (afterDelete) {
+                    navController.clearAndNavigate(Screen.Assistant)
+                }
+            },
+            onCreated = { conversationId ->
+                groupConversationTarget = null
+                groupConversationAfterDelete = false
+                navigateToChatPage(navController, chatId = conversationId)
+            },
+        )
+
         }
     }
     }
@@ -1040,6 +1135,8 @@ private fun ChatFilesPickerSheet(
     conversation: Conversation,
     assistant: Assistant,
     chatModel: Model?,
+    inputModalities: List<Modality>?,
+    supportsNativeVideo: Boolean,
     vm: ChatVM,
     attachmentPickerActions: ChatAttachmentPickerActions,
     onStartVoiceMode: () -> Unit,
@@ -1068,6 +1165,8 @@ private fun ChatFilesPickerSheet(
             state = inputState,
             assistant = assistant,
             chatModel = chatModel,
+            inputModalities = inputModalities,
+            supportsNativeVideo = supportsNativeVideo,
             mcpManager = vm.mcpManager,
             onCompressContext = vm::handleCompressContext,
             onUpdateAssistant = vm::updateAssistant,

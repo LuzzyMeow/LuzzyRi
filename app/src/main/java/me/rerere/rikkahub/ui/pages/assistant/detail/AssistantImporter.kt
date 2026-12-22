@@ -6,8 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,11 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -40,7 +38,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptImporter
 import me.rerere.rikkahub.ui.components.message.cardImageNameMetadata
-import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
@@ -49,8 +47,8 @@ import me.rerere.rikkahub.data.model.InjectionPosition
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.UiScript
+import me.rerere.rikkahub.data.model.withLockedMemoryMode
 import me.rerere.rikkahub.data.model.withRpCardDefaults
-import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.PngCharacterCardReader
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
@@ -62,132 +60,155 @@ import kotlin.uuid.Uuid
 @Composable
 fun AssistantImporter(
     modifier: Modifier = Modifier,
-    onUpdate: (Assistant) -> Unit,
+    onImport: (AssistantImportBatch, (Result<Unit>) -> Unit) -> Unit,
+    onImported: () -> Unit,
 ) {
-    var pendingImport by remember { mutableStateOf<((AssistantMemoryMode) -> Unit)?>(null) }
-    var pendingChoice by remember { mutableStateOf<AssistantMemoryMode?>(null) }
-
-    MemoryChoiceDialog(
-        show = pendingImport != null,
-        selected = pendingChoice,
-        onSelect = { pendingChoice = it },
-        onConfirm = {
-            pendingImport?.invoke(pendingChoice ?: return@MemoryChoiceDialog)
-            pendingImport = null
-            pendingChoice = null
-        },
-        onDismiss = {
-            pendingImport = null
-            pendingChoice = null
-        },
-    )
-
-    fun chooseMemoryThenImport(
-        onResult: (Assistant, AssistantMemoryMode, Boolean) -> Unit,
-    ): (Assistant, Boolean) -> Unit = { assistant, importedRoleCard ->
-        pendingChoice = null
-        pendingImport = { mode ->
-            onResult(assistant.copy(memoryMode = mode, memoryModeChosen = true), mode, importedRoleCard)
-        }
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier,
-    ) {
-        SillyTavernImporter(
-            onImport = chooseMemoryThenImport { assistant, mode, importedRoleCard ->
-                val configured = if (importedRoleCard && mode == AssistantMemoryMode.RP) {
-                    assistant.withRpCardDefaults()
-                } else {
-                    assistant.copy(useGlobalMemory = false)
-                }
-                onUpdate(configured)
-            },
-        )
-    }
-}
-
-@Composable
-private fun SillyTavernImporter(
-    onImport: (Assistant, Boolean) -> Unit
-) {
+    var pendingItems by remember { mutableStateOf<List<PendingAssistantImport>>(emptyList()) }
+    var pendingFailures by remember { mutableStateOf<List<AssistantImportFailure>>(emptyList()) }
+    var isParsing by remember { mutableStateOf(false) }
+    var isImporting by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val filesManager: FilesManager = koinInject()
-    val settingsStore: SettingsStore = koinInject()
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
-    var isLoading by remember { mutableStateOf(false) }
 
-    fun handleUri(uri: Uri) {
-        isLoading = true
-        scope.launch {
-            try {
-                runCatching {
-                    importAssistantFromUri(
-                        context = context,
-                        uri = uri,
-                        onImport = onImport,
-                        filesManager = filesManager,
-                        settingsStore = settingsStore,
-                    )
-                }.onFailure { exception ->
-                    exception.printStackTrace()
+    BatchMemoryChoiceDialog(
+        show = pendingItems.isNotEmpty(),
+        items = pendingItems,
+        failures = pendingFailures,
+        importing = isImporting,
+        onSelectMode = { itemId, mode ->
+            if (!isImporting) {
+                pendingItems = pendingItems.map { item ->
+                    if (item.id == itemId) item.copy(memoryMode = mode) else item
+                }
+            }
+        },
+        onConfirm = {
+            if (isImporting) return@BatchMemoryChoiceDialog
+            val batch = pendingItems.toConfirmedImportBatch() ?: return@BatchMemoryChoiceDialog
+            isImporting = true
+            onImport(batch) { result ->
+                isImporting = false
+                if (result.isSuccess) {
+                    pendingItems = emptyList()
+                    pendingFailures = emptyList()
+                    onImported()
+                } else {
+                    val reason = result.exceptionOrNull()?.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?: context.getString(R.string.assistant_importer_import_failed)
                     toaster.show(
-                        message = exception.message ?: context.getString(R.string.assistant_importer_import_failed),
+                        message = context.getString(R.string.luzzyri_v250_import_save_failed, reason),
                         type = ToastType.Error,
                     )
                 }
+            }
+        },
+        onDismiss = {
+            if (!isImporting) {
+                pendingItems = emptyList()
+                pendingFailures = emptyList()
+            }
+        },
+    )
+
+    val isBusy = isParsing || isImporting
+    fun handleUris(uris: List<Uri>) {
+        if (uris.isEmpty() || isBusy) return
+        isParsing = true
+        scope.launch {
+            try {
+                val parsedItems = mutableListOf<PendingAssistantImport>()
+                val failures = mutableListOf<AssistantImportFailure>()
+                for (uri in uris) {
+                    val fallbackName = uri.lastPathSegment
+                        ?.substringAfterLast('/')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: context.getString(R.string.luzzyri_v250_import_file_unknown)
+                    var fileName = fallbackName
+                    try {
+                        fileName = withContext(Dispatchers.IO) {
+                            runCatching { filesManager.getFileNameFromUri(uri) }.getOrNull()
+                        }?.takeIf { it.isNotBlank() } ?: fallbackName
+                        val parsed = withContext(Dispatchers.IO) {
+                            parseAssistantFromUri(
+                                context = context,
+                                uri = uri,
+                                filesManager = filesManager,
+                            )
+                        }
+                        parsedItems += PendingAssistantImport(
+                            result = parsed.result,
+                            importedRoleCard = parsed.importedRoleCard,
+                            source = parsed.source,
+                            fileName = fileName,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failures += AssistantImportFailure(
+                            fileName = fileName,
+                            reason = e.message?.takeIf { it.isNotBlank() }
+                                ?: context.getString(R.string.assistant_importer_import_failed),
+                        )
+                    }
+                }
+                if (parsedItems.isNotEmpty()) {
+                    pendingItems = parsedItems
+                    pendingFailures = failures
+                } else {
+                    pendingItems = emptyList()
+                    pendingFailures = emptyList()
+                    if (failures.isNotEmpty()) {
+                        val details = failures.joinToString("\n") {
+                            context.getString(
+                                R.string.luzzyri_v250_import_failure_line,
+                                it.fileName,
+                                it.reason,
+                            )
+                        }
+                        val message = if (failures.size == 1) {
+                            context.getString(R.string.luzzyri_v250_import_save_failed, details)
+                        } else {
+                            context.getString(
+                                R.string.luzzyri_v250_import_all_failed_toast,
+                                failures.size,
+                                details,
+                            )
+                        }
+                        toaster.show(message = message, type = ToastType.Error)
+                    }
+                }
             } finally {
-                isLoading = false
+                isParsing = false
             }
         }
     }
 
     val pngPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let(::handleUri) }
-
-    val jsonPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let(::handleUri) }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> handleUris(uris) }
 
     val charxPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let(::handleUri) }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> handleUris(uris) }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier,
     ) {
         OutlinedButton(
             onClick = {
                 pngPickerLauncher.launch(arrayOf("image/png"))
             },
-            enabled = !isLoading
+            enabled = !isBusy
         ) {
-            AutoAIIcon(name = "tavern", modifier = Modifier.padding(end = 8.dp))
             Text(
-                text = if (isLoading) {
+                text = if (isParsing) {
                     stringResource(R.string.assistant_importer_importing)
                 } else {
-                    stringResource(R.string.assistant_importer_import_tavern_png)
-                }
-            )
-        }
-
-        OutlinedButton(
-            onClick = {
-                jsonPickerLauncher.launch(arrayOf("application/json"))
-            },
-            enabled = !isLoading
-        ) {
-            AutoAIIcon(name = "tavern", modifier = Modifier.padding(end = 8.dp))
-            Text(
-                text = if (isLoading) {
-                    stringResource(R.string.assistant_importer_importing)
-                } else {
-                    stringResource(R.string.assistant_importer_import_tavern_json)
+                    stringResource(R.string.luzzyri_v250_import_png_button)
                 }
             )
         }
@@ -195,81 +216,155 @@ private fun SillyTavernImporter(
         OutlinedButton(
             onClick = {
                 charxPickerLauncher.launch(
-                    arrayOf("image/jpeg", "image/jpg", "application/zip", "application/octet-stream")
+                    arrayOf(
+                        "image/jpeg",
+                        "image/jpg",
+                        "application/zip",
+                        "application/octet-stream",
+                        "image/png",
+                    )
                 )
             },
-            enabled = !isLoading
+            enabled = !isBusy
         ) {
-            AutoAIIcon(name = "tavern", modifier = Modifier.padding(end = 8.dp))
             Text(
-                text = if (isLoading) {
+                text = if (isParsing) {
                     stringResource(R.string.assistant_importer_importing)
                 } else {
-                    stringResource(R.string.assistant_importer_import_charx_jpeg)
+                    stringResource(R.string.luzzyri_v250_import_charx_button)
                 }
             )
         }
     }
 }
 
-private data class ImportResult(
+private data class ParsedImport(
+    val result: ImportResult,
+    val importedRoleCard: Boolean,
+    val source: AssistantImportSource,
+)
+
+internal data class ImportResult(
     val assistant: Assistant,
     val lorebooks: List<Lorebook>,
     val uiScript: UiScript? = null,
 )
 
-private suspend fun importAssistantFromUri(
+internal enum class AssistantImportSource {
+    PNG_CARD,
+    CHARX,
+    PLAIN_IMAGE,
+}
+
+internal data class PendingAssistantImport(
+    val id: Uuid = Uuid.random(),
+    val result: ImportResult,
+    val importedRoleCard: Boolean,
+    val source: AssistantImportSource,
+    val fileName: String? = null,
+    val memoryMode: AssistantMemoryMode? = null,
+) {
+    fun configuredAssistant(): Assistant? {
+        val mode = memoryMode ?: return null
+        val requested = result.assistant.copy(memoryMode = mode, memoryModeChosen = true)
+        val locked = result.assistant.withLockedMemoryMode(requested)
+        return if (importedRoleCard && locked.memoryMode == AssistantMemoryMode.RP) {
+            locked.withRpCardDefaults()
+        } else {
+            locked.copy(useGlobalMemory = false)
+        }
+    }
+}
+
+internal data class AssistantImportFailure(
+    val fileName: String,
+    val reason: String,
+)
+
+data class AssistantImportBatch(
+    val assistants: List<Assistant>,
+    val lorebooks: List<Lorebook> = emptyList(),
+    val uiScripts: List<UiScript> = emptyList(),
+)
+
+internal fun List<PendingAssistantImport>.toConfirmedImportBatch(): AssistantImportBatch? {
+    if (isEmpty() || any { it.memoryMode == null }) return null
+    return AssistantImportBatch(
+        assistants = mapNotNull { it.configuredAssistant() },
+        lorebooks = flatMap { it.result.lorebooks }.distinctBy { it.id },
+        uiScripts = mapNotNull { it.result.uiScript }.distinctBy { it.id },
+    )
+}
+
+internal fun Settings.withImportBatch(batch: AssistantImportBatch): Settings {
+    if (batch.assistants.isEmpty() && batch.lorebooks.isEmpty() && batch.uiScripts.isEmpty()) return this
+    val existingAssistantIds = assistants.mapTo(HashSet()) { it.id }
+    val usedAssistantIds = existingAssistantIds.toMutableSet()
+    val newAssistants = batch.assistants.mapNotNull { imported ->
+        when {
+            imported.id in existingAssistantIds -> null
+            usedAssistantIds.add(imported.id) -> imported
+            else -> {
+                var newId = Uuid.random()
+                while (!usedAssistantIds.add(newId)) {
+                    newId = Uuid.random()
+                }
+                imported.copy(id = newId)
+            }
+        }
+    }
+    val existingLorebookIds = lorebooks.mapTo(HashSet()) { it.id }
+    val existingScriptIds = uiScripts.mapTo(HashSet()) { it.id }
+    return copy(
+        assistants = assistants + newAssistants,
+        lorebooks = lorebooks + batch.lorebooks.filter { existingLorebookIds.add(it.id) },
+        uiScripts = uiScripts + batch.uiScripts.filter { existingScriptIds.add(it.id) },
+    )
+}
+
+private suspend fun parseAssistantFromUri(
     context: Context,
     uri: Uri,
-    onImport: (Assistant, Boolean) -> Unit,
     filesManager: FilesManager,
-    settingsStore: SettingsStore,
-) {
+): ParsedImport {
     val mime = withContext(Dispatchers.IO) { filesManager.getFileMimeType(uri) }
     // CharX 的 mime 不可信：zip 形态是 application/octet-stream，普通照片也是 image/jpeg，只能看包里有没有 card.json
     val isCharxCandidate = mime != "image/png" && mime != "application/json" &&
         mime != "text/json" && mime != "text/plain"
     if (isCharxCandidate) {
-        if (importCharx(context, uri, onImport, filesManager, settingsStore)) return
+        parseCharx(context, uri, filesManager)?.let { return it }
         if (mime != null && mime.startsWith("image/")) {
-            importPlainImage(context, uri, onImport, filesManager)
-            return
+            return parsePlainImage(context, uri, filesManager)
         }
     }
-    val (jsonString, background, imageAssets) = withContext(Dispatchers.IO) {
-        when (mime) {
-            "image/png" -> {
-                val card = PngCharacterCardReader.readCard(context, uri)
-                val copied = filesManager.createProtectedFileCopy(uri, displayName = "card.png")?.toString()
-                val root = Json.parseToJsonElement(card.json).jsonObject
-                val assets = saveCardImageAssets(root, card.textChunks, filesManager)
-                Triple(card.json, copied, assets)
-            }
-
-            "application/json", "text/json", "text/plain" -> {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()
-                    ?.use { it.readText() }
-                    ?: error(context.getString(R.string.assistant_importer_read_json_failed))
-                Triple(json, null, emptyMap())
-            }
-
-            else -> error(context.getString(R.string.assistant_importer_unsupported_file_type, mime ?: "unknown"))
-        }
+    if (mime == "image/png") {
+        return parsePngCard(context, uri, filesManager)
     }
+    error(context.getString(R.string.assistant_importer_unsupported_file_type, mime ?: "unknown"))
+}
 
-    val root = Json.parseToJsonElement(jsonString).jsonObject
-    val result = parseAssistant(context, root, background, imageAssets)
-    persistImport(settingsStore, result)
-    onImport(result.assistant, true)
+private suspend fun parsePngCard(
+    context: Context,
+    uri: Uri,
+    filesManager: FilesManager,
+): ParsedImport = withContext(Dispatchers.IO) {
+    val card = PngCharacterCardReader.readCard(context, uri)
+    val copied = filesManager.createProtectedFileCopy(uri, displayName = "card.png")?.toString()
+    val root = Json.parseToJsonElement(card.json).jsonObject
+    val assets = saveCardImageAssets(root, card.textChunks, filesManager)
+    ParsedImport(
+        result = parseAssistant(context, root, copied, assets),
+        importedRoleCard = true,
+        source = AssistantImportSource.PNG_CARD,
+    )
 }
 
 /** 不带 card.json 的普通图片按普通角色导入：图片即头像 */
-private suspend fun importPlainImage(
+private suspend fun parsePlainImage(
     context: Context,
     uri: Uri,
-    onImport: (Assistant, Boolean) -> Unit,
     filesManager: FilesManager,
-) {
+): ParsedImport {
     val (avatar, name) = withContext(Dispatchers.IO) {
         val copied = filesManager.createProtectedFileCopy(uri, displayName = "card.png")?.toString()
         val fileName = filesManager.getFileNameFromUri(uri)?.substringBeforeLast('.').orEmpty()
@@ -278,25 +373,27 @@ private suspend fun importPlainImage(
     if (avatar == null) {
         error(context.getString(R.string.assistant_importer_import_failed))
     }
-    onImport(
-        Assistant(
-            name = name,
-            avatar = Avatar.Image(avatar),
-            background = avatar,
+    return ParsedImport(
+        result = ImportResult(
+            assistant = Assistant(
+                name = name,
+                avatar = Avatar.Image(avatar),
+                background = avatar,
+            ),
+            lorebooks = emptyList(),
         ),
-        false,
+        importedRoleCard = false,
+        source = AssistantImportSource.PLAIN_IMAGE,
     )
 }
 
-/** 返回 false 表示这个文件不是 CharX，调用方继续按 mime 走普通导入 */
-private suspend fun importCharx(
+/** 返回 null 表示这个文件不是 CharX，调用方继续按 mime 走普通导入 */
+private suspend fun parseCharx(
     context: Context,
     uri: Uri,
-    onImport: (Assistant, Boolean) -> Unit,
     filesManager: FilesManager,
-    settingsStore: SettingsStore,
-): Boolean {
-    val imported = UiScriptImporter.importCharx(context, uri, filesManager) ?: return false
+): ParsedImport? {
+    val imported = UiScriptImporter.importCharx(context, uri, filesManager) ?: return null
     val root = Json.parseToJsonElement(imported.cardJson).jsonObject
     val result = parseAssistant(
         context = context,
@@ -316,26 +413,11 @@ private suspend fun importCharx(
         uiScriptIds = script?.let { result.assistant.uiScriptIds + it.id } ?: result.assistant.uiScriptIds,
     )
     val bound = result.copy(assistant = assistant, lorebooks = lorebooks, uiScript = script)
-    persistImport(settingsStore, bound)
-    onImport(bound.assistant, true)
-    return true
-}
-
-private suspend fun persistImport(settingsStore: SettingsStore, result: ImportResult) {
-    val script = result.uiScript
-    if (result.lorebooks.isEmpty() && script == null) return
-    settingsStore.update { settings ->
-        val existingLorebookIds = settings.lorebooks.mapTo(HashSet()) { it.id }
-        val existingScriptIds = settings.uiScripts.mapTo(HashSet()) { it.id }
-        settings.copy(
-            lorebooks = settings.lorebooks + result.lorebooks.filter { it.id !in existingLorebookIds },
-            uiScripts = if (script != null && script.id !in existingScriptIds) {
-                settings.uiScripts + script
-            } else {
-                settings.uiScripts
-            },
-        )
-    }
+    return ParsedImport(
+        result = bound,
+        importedRoleCard = true,
+        source = AssistantImportSource.CHARX,
+    )
 }
 
 private fun parseAssistant(

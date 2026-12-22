@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_subagent_normal_memory_only_title">Normal memory mode only</string>
+    <string name="luzzyri_v250_subagent_normal_memory_only_desc">Subagent tools are available only in Normal memory mode (NORMAL). Assistants using RP memory do not expose subagent tools.</string>
+    <string name="luzzyri_v250_subagent_provider_filter">Provider filter</string>
+    <string name="luzzyri_v250_subagent_provider_all">All providers</string>
+    <string name="luzzyri_v250_subagent_unnamed_provider">Unnamed provider</string>
+    <string name="luzzyri_v250_subagent_no_matching_models">No chat models match the selected provider.</string>
+</resources>

@@ -40,6 +40,12 @@ data class Conversation(
     val newConversation: Boolean = false,
     val titleManuallyEdited: Boolean = false,
 ) {
+    // 当前分支消息缓存：按 messageNodes 列表实例身份命中，copy/upsert/分支切换都会生成新实例而自动失效。
+    // 仅存在于内存，不参与序列化、equals/hashCode 或 copy。
+    @Transient
+    @Volatile
+    private var currentMessagesCache: CurrentMessagesCache? = null
+
     val files: List<Uri>
         get() = messageNodes
             .flatMap { node -> node.messages.flatMap { it.parts } }
@@ -51,7 +57,11 @@ data class Conversation(
      */
     val currentMessages
         get(): List<UIMessage> {
-            return messageNodes.map { node -> node.messages[node.selectIndex] }
+            val nodes = messageNodes
+            currentMessagesCache?.takeIf { it.source === nodes }?.let { return it.messages }
+            val messages = nodes.map { node -> node.messages[node.selectIndex] }
+            currentMessagesCache = CurrentMessagesCache(nodes, messages)
+            return messages
         }
 
     fun getMessageNodeByMessageId(messageId: Uuid): MessageNode? {
@@ -126,6 +136,11 @@ data class Conversation(
         )
     }
 }
+
+private class CurrentMessagesCache(
+    val source: List<MessageNode>,
+    val messages: List<UIMessage>,
+)
 
 @Serializable
 data class MessageNode(

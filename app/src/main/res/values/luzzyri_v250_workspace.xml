@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_workspace_filter_archives">Archives</string>
+    <string name="luzzyri_v250_workspace_archive_loading">Inspecting archive…</string>
+    <string name="luzzyri_v250_workspace_archive_format">Format: %1$s</string>
+    <string name="luzzyri_v250_workspace_archive_size">Size: %1$s</string>
+    <string name="luzzyri_v250_workspace_archive_entries">Entries: %1$d</string>
+    <string name="luzzyri_v250_workspace_archive_entries_at_least">Entries: at least %1$d</string>
+    <string name="luzzyri_v250_workspace_archive_uncompressed">Uncompressed total: %1$s</string>
+    <string name="luzzyri_v250_workspace_archive_warnings">Warnings</string>
+    <string name="luzzyri_v250_workspace_archive_entry_list">Entries (%1$d)</string>
+    <string name="luzzyri_v250_workspace_archive_previews">Safe previews</string>
+    <string name="luzzyri_v250_workspace_archive_metadata_only">This archive format cannot be listed or extracted inside the app. Open it with another app if you need its contents.</string>
+    <string name="luzzyri_v250_workspace_archive_truncated">Preview truncated</string>
+    <string name="luzzyri_v250_workspace_archive_entry_unsafe">Unsafe path - not read</string>
+    <string name="luzzyri_v250_workspace_archive_entry_nested">Nested archive - not expanded</string>
+    <string name="luzzyri_v250_workspace_archive_entry_oversized">Exceeds entry size limit</string>
+    <string name="luzzyri_v250_workspace_archive_entry_suspicious">Suspicious compression ratio</string>
+    <string name="luzzyri_v250_workspace_archive_entry_unknown_size">size unknown</string>
+    <string name="luzzyri_v250_workspace_archive_entries_omitted">…and %1$d more entries not listed</string>
+    <string name="luzzyri_v250_workspace_archive_open_external">Open with another app</string>
+    <string name="luzzyri_v250_workspace_archive_error">Could not inspect archive: %1$s</string>
+    <string name="luzzyri_v250_workspace_archive_image_failed">Image preview could not be decoded</string>
+</resources>

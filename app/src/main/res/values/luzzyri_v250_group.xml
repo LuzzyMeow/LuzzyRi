@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_group_models_button">Group member models</string>
+    <string name="luzzyri_v250_group_models_title">Models for each member</string>
+    <string name="luzzyri_v250_group_models_desc">Choose a chat model for each member. These routes apply inside this group and do not change each character’s personal model settings.</string>
+    <string name="luzzyri_v250_group_models_members">Group members</string>
+    <string name="luzzyri_v250_group_models_following">Following the member’s model settings</string>
+    <string name="luzzyri_v250_group_models_override">Using a model selected for this group</string>
+    <string name="luzzyri_v250_group_models_route_unavailable">Saved route is unavailable; using the next available model.</string>
+    <string name="luzzyri_v250_group_models_unavailable">No available chat model</string>
+    <string name="luzzyri_v250_group_models_missing">Choose an available chat model for each group member before sending.</string>
+    <string name="luzzyri_v250_group_history_rounds">Group chat history rounds</string>
+    <string name="luzzyri_v250_group_history_rounds_desc">Number of recent user turns included in each member’s context.</string>
+    <string name="luzzyri_v250_group_history_rounds_value">%1$d user turns</string>
+    <string name="luzzyri_v250_group_member_move_up">Move member up</string>
+    <string name="luzzyri_v250_group_member_move_down">Move member down</string>
+    <string name="luzzyri_v250_group_opening_title">Choose a group opening for %1$s</string>
+    <string name="luzzyri_v250_group_opening_desc">Select the member whose opening messages will start this conversation.</string>
+    <string name="luzzyri_v250_group_opening_members">Available openings</string>
+    <string name="luzzyri_v250_group_opening_image">Includes an image</string>
+    <string name="luzzyri_v250_group_opening_video">Includes a video</string>
+    <string name="luzzyri_v250_group_opening_document">Includes a file</string>
+    <string name="luzzyri_v250_group_opening_html">Includes formatted HTML</string>
+    <string name="luzzyri_v250_group_opening_no_text">Opening has no text preview</string>
+    <string name="luzzyri_v250_group_opening_confirm">Start conversation</string>
+    <string name="luzzyri_v250_group_opening_create_failed">Could not create the group conversation. Try again.</string>
+</resources>

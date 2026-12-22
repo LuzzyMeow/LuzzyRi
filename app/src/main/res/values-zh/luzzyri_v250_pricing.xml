@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="model_pricing_title">模型计价</string>
+  <string name="model_pricing_desc">按输入 token 档位与 TTL 计算本机估算费用；未填写不计价，0 表示免费。</string>
+  <string name="model_pricing_enabled">启用计价</string>
+  <string name="model_pricing_multiplier">倍率</string>
+  <string name="model_pricing_fallback_ttl">兜底 TTL</string>
+  <string name="model_pricing_minutes_suffix">分</string>
+  <string name="model_pricing_unit">单位：¥ / 1M tokens</string>
+  <string name="model_pricing_tier">档位</string>
+  <string name="model_pricing_input">输入</string>
+  <string name="model_pricing_output">输出</string>
+  <string name="model_pricing_cache_read">缓存读取</string>
+  <string name="model_pricing_cache_write">缓存写入</string>
+  <string name="model_pricing_input_limit">输入上限</string>
+  <string name="model_pricing_unlimited">无上限</string>
+  <string name="model_pricing_add_tier">新增档位</string>
+  <string name="model_pricing_delete_tier">删除档位</string>
+  <string name="model_pricing_add_ttl">添加 TTL 列</string>
+  <string name="model_pricing_delete_ttl">删除 TTL 列</string>
+  <string name="model_pricing_clear">清空计价</string>
+  <string name="model_pricing_tier_standard">标准</string>
+  <string name="model_pricing_tier_long_context">长上下文</string>
+  <string name="model_pricing_tier_number">档位 %1$d</string>
+  <string name="model_pricing_error_number">请输入有效数字（不支持 NaN/Infinity）</string>
+  <string name="model_pricing_error_negative">不能为负数</string>
+  <string name="model_pricing_error_decimals">最多 6 位小数</string>
+  <string name="model_pricing_error_price_max">不能超过 1,000,000</string>
+  <string name="model_pricing_error_multiplier_positive">倍率必须大于 0</string>
+  <string name="model_pricing_error_multiplier_max">倍率不能超过 1000</string>
+  <string name="model_pricing_error_ttl_blank">TTL 不能为空</string>
+  <string name="model_pricing_error_ttl_integer">TTL 必须是整数分钟</string>
+  <string name="model_pricing_error_ttl_positive">TTL 必须大于 0</string>
+  <string name="model_pricing_error_ttl_max">TTL 不能超过 525600 分钟</string>
+  <string name="model_pricing_error_ttl_duplicate">TTL 不能重复</string>
+  <string name="model_pricing_error_limit_required">仅最后一档可为空</string>
+  <string name="model_pricing_error_limit_integer">请输入整数 token</string>
+  <string name="model_pricing_error_limit_positive">上限必须大于 0</string>
+  <string name="model_pricing_error_limit_range">超出可表示范围</string>
+  <string name="model_pricing_error_limit_increase">应大于上一档上限</string>
+  <string name="provider_key_unpriced">未计价（请配置模型价格）</string>
+  <string name="provider_key_unpriced_extra">另有 %1$d 次未计价</string>
+  <string name="provider_key_legacy_usd">旧版估算 %1$s，未并入人民币</string>
+</resources>

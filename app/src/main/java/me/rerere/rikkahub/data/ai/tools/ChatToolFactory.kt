@@ -2,8 +2,10 @@ package me.rerere.rikkahub.data.ai.tools
 
 import android.content.Context
 import android.util.Log
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.agent.AgentToolCallResolution
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
@@ -34,6 +36,7 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.skills.SkillManager
+import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.data.subagents.SubAgentCoordinator
 import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
@@ -127,6 +130,70 @@ class ChatToolFactory(
         conversationId: Uuid,
         workspaceCwd: String? = null,
     ): List<Tool> {
+        val registeredTools = createRegisteredTools(
+            settings = settings,
+            assistant = assistant,
+            model = model,
+            conversationId = conversationId,
+            workspaceCwd = workspaceCwd,
+        )
+        if (assistant.memoryMode != AssistantMemoryMode.NORMAL) return registeredTools
+
+        val dynamicTools = DynamicToolSearch(registeredTools, model) {
+            currentRegisteredTools(assistant, model, conversationId, workspaceCwd)
+        }
+        return registeredTools + dynamicTools.tools
+    }
+
+    suspend fun resolveDynamicToolCall(
+        assistantSnapshot: Assistant,
+        model: Model,
+        conversationId: Uuid,
+        workspaceCwd: String?,
+        toolName: String,
+        wrapperArguments: JsonElement,
+    ): AgentToolCallResolution? {
+        if (toolName != INVOKE_TOOL_TOOL_NAME) return null
+        val current = currentRegisteredTools(assistantSnapshot, model, conversationId, workspaceCwd)
+        return resolveDynamicInvokeForApproval(current, toolName, wrapperArguments)
+    }
+
+    private suspend fun currentRegisteredTools(
+        assistantSnapshot: Assistant,
+        model: Model,
+        conversationId: Uuid,
+        workspaceCwd: String?,
+    ): List<Tool> {
+        val settings = settingsStore.settingsFlow.value
+        val currentAssistant = settings.assistants.firstOrNull { it.id == assistantSnapshot.id }
+            ?.takeIf { it.memoryMode == AssistantMemoryMode.NORMAL }
+            ?: return emptyList()
+        val assistant = assistantSnapshot.withDynamicToolAuthorizationFrom(currentAssistant)
+            ?: return emptyList()
+        return try {
+            createRegisteredTools(
+                settings = settings,
+                assistant = assistant,
+                model = model,
+                conversationId = conversationId,
+                workspaceCwd = workspaceCwd,
+                registerSubAgentTools = false,
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            emptyList()
+        }
+    }
+
+    private suspend fun createRegisteredTools(
+        settings: Settings,
+        assistant: Assistant,
+        model: Model,
+        conversationId: Uuid,
+        workspaceCwd: String? = null,
+        registerSubAgentTools: Boolean = true,
+    ): List<Tool> {
         // 本机 llama.cpp 推理没有工具调用能力：不构建任何工具，也就不会把工具定义或工具说明发给它
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
@@ -175,7 +242,7 @@ class ChatToolFactory(
                     },
                 )
             )
-            if (LocalToolOption.AgentTeam in assistant.effectiveLocalTools) {
+            if (assistant.hasEnabledAgentTeamTool()) {
                 addAll(
                     buildSubAgentTools(
                         conversationId = conversationId.toString(),
@@ -230,10 +297,11 @@ class ChatToolFactory(
             if (weaveEnabled) {
                 addAll(createHistoryToolsIfNeeded(conversationId, conversationRepository, compactionArchive))
             }
-            if (assistant.enabledSkills.isNotEmpty()) {
+            val enabledSkills = assistant.normalizedSkillBindingSets().second
+            if (enabledSkills.isNotEmpty()) {
                 addAll(
                     createSkillTools(
-                        enabledSkills = assistant.enabledSkills,
+                        enabledSkills = enabledSkills,
                         allSkills = skillManager.listSkills(),
                     )
                 )
@@ -277,7 +345,9 @@ class ChatToolFactory(
             tools
         }
         val finalTools = withRtk.map { tool -> withOutputTruncation(tool, canReadToolOutputs) }
-        subAgentToolRegistry.register(conversationId.toString(), finalTools)
+        if (registerSubAgentTools) {
+            subAgentToolRegistry.register(conversationId.toString(), finalTools)
+        }
         return finalTools
     }
 
@@ -406,3 +476,25 @@ class ChatToolFactory(
         ).build()
     }
 }
+
+/** Applies the active request's conversation-scoped fields and intersects live binding permissions. */
+internal fun Assistant.withDynamicToolAuthorizationFrom(current: Assistant): Assistant? {
+    if (id != current.id || memoryMode != AssistantMemoryMode.NORMAL || current.memoryMode != AssistantMemoryMode.NORMAL) {
+        return null
+    }
+    val snapshotSkills = normalizedSkillBindingSets()
+    val currentSkills = current.normalizedSkillBindingSets()
+    return copy(
+        localTools = effectiveLocalTools.filter { it in current.effectiveLocalTools },
+        enableWebSearch = enableWebSearch && current.enableWebSearch,
+        enableMemory = enableMemory && current.enableMemory,
+        enableRecentChatsReference = enableRecentChatsReference && current.enableRecentChatsReference,
+        mcpServers = mcpServers intersect current.mcpServers,
+        lorebookIds = lorebookIds intersect current.lorebookIds,
+        boundSkills = snapshotSkills.first intersect currentSkills.first,
+        enabledSkills = snapshotSkills.second intersect currentSkills.second,
+    )
+}
+
+internal fun Assistant.hasEnabledAgentTeamTool(): Boolean =
+    memoryMode == AssistantMemoryMode.NORMAL && LocalToolOption.AgentTeam in effectiveLocalTools

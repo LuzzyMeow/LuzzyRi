@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.rtk
 
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 
 /** 模型侧工具输出上限；UI/会话历史保留完整结果，只截断发给模型的请求副本。 */
 internal const val MODEL_TOOL_OUTPUT_MAX_BYTES: Int = 32 * 1024
@@ -25,7 +26,7 @@ internal fun List<UIMessage>.capModelToolOutputs(
     val result = map { message ->
         var messageChanged = false
         val parts = message.parts.map { part ->
-            if (part is UIMessagePart.Tool && part.toolName in MODEL_TOOL_OUTPUT_BUDGET_TOOLS) {
+            if (part is UIMessagePart.Tool && resolveEffectiveToolCall(part).toolName in MODEL_TOOL_OUTPUT_BUDGET_TOOLS) {
                 val capped = capToolOutput(part, maxBytes)
                 if (capped !== part) {
                     messageChanged = true

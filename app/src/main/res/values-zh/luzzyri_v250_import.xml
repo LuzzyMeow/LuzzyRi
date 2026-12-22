@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_import_png_button">导入 PNG 角色卡（可多选）</string>
+    <string name="luzzyri_v250_import_charx_button">导入 JPEG / CharX / PNG 角色卡（可多选）</string>
+    <string name="luzzyri_v250_import_queue_title">为每个角色选择记忆</string>
+    <string name="luzzyri_v250_import_queue_desc">每个角色可独立选择 RP 或普通记忆，选择后不可更改。</string>
+    <string name="luzzyri_v250_import_queue_confirm">全部导入</string>
+    <string name="luzzyri_v250_import_memory_rp_short">RP 记忆</string>
+    <string name="luzzyri_v250_import_memory_normal_short">普通记忆</string>
+    <string name="luzzyri_v250_import_source_png">PNG 角色卡</string>
+    <string name="luzzyri_v250_import_source_charx">CharX 角色卡</string>
+    <string name="luzzyri_v250_import_source_image">普通图片头像</string>
+    <string name="luzzyri_v250_import_worldbooks">%1$d 本世界书</string>
+    <string name="luzzyri_v250_import_ui_scripts">%1$d 个 UI 脚本</string>
+    <string name="luzzyri_v250_import_failed_files">%1$d 个文件导入失败</string>
+    <string name="luzzyri_v250_import_failure_line">%1$s：%2$s</string>
+    <string name="luzzyri_v250_import_all_failed_toast">%1$d 个文件无法导入：\n%2$s</string>
+    <string name="luzzyri_v250_import_save_failed">导入失败：%1$s</string>
+    <string name="luzzyri_v250_import_file_unknown">所选文件</string>
+    <string name="luzzyri_v250_group_delete_failed">删除群聊「%1$s」失败</string>
+</resources>

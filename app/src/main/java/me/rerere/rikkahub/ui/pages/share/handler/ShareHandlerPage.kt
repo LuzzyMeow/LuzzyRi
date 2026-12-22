@@ -53,10 +53,13 @@ import me.rerere.rikkahub.data.files.ChatDraft
 import me.rerere.rikkahub.data.files.ChatFileCopy
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.chatDraftAttachmentFrom
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.message.tools.fileEditIconFor
 import me.rerere.rikkahub.ui.components.message.tools.formatFileSize
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
+import me.rerere.rikkahub.ui.pages.group.shouldPickOpeningBeforeShare
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.toast.ToastType
@@ -91,6 +94,7 @@ fun ShareHandlerPage(text: String, files: List<String>) {
     var activeImportCount by remember { mutableStateOf(0) }
     var retryGeneration by remember { mutableStateOf(0) }
     var committing by remember { mutableStateOf(false) }
+    var groupNewChatTarget by remember { mutableStateOf<Assistant?>(null) }
     val committedUrls = remember { mutableSetOf<String>() }
     var committedText by remember { mutableStateOf("") }
     val latestFiles by rememberUpdatedState(files)
@@ -490,7 +494,12 @@ fun ShareHandlerPage(text: String, files: List<String>) {
                         enabled = canCommit,
                         onClick = {
                             selectedAssistantId?.let { assistantId ->
-                                commitShare(assistantId, conversationId = null)
+                                val target = assistants.firstOrNull { it.id == assistantId }
+                                if (target != null && shouldPickOpeningBeforeShare(target, settings)) {
+                                    groupNewChatTarget = target
+                                } else {
+                                    commitShare(assistantId, conversationId = null)
+                                }
                             }
                         },
                     )
@@ -515,6 +524,20 @@ fun ShareHandlerPage(text: String, files: List<String>) {
             }
         }
     }
+
+    GroupChatConversationLauncher(
+        group = groupNewChatTarget,
+        settings = settings,
+        visible = groupNewChatTarget != null,
+        onDismiss = { groupNewChatTarget = null },
+        onCreated = { conversationId ->
+            val target = groupNewChatTarget
+            groupNewChatTarget = null
+            if (target != null) {
+                commitShare(target.id, conversationId)
+            }
+        },
+    )
 }
 
 @Composable

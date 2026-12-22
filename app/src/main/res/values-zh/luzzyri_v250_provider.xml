@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="setting_provider_page_audio">音频</string>
+  <string name="setting_provider_page_compaction_threshold">压缩阈值</string>
+  <string name="setting_provider_page_follow_global">跟随全局</string>
+  <string name="setting_provider_page_custom">自定义</string>
+  <string name="setting_provider_page_tokens">tokens</string>
+</resources>

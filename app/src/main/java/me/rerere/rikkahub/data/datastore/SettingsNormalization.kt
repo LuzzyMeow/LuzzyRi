@@ -1,10 +1,15 @@
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.ai.provider.ModelCacheWritePrice
+import me.rerere.ai.provider.ModelPriceConfig
+import me.rerere.ai.provider.ModelPricingCalculator
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.groups.migrateLegacyGroupStorage
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DefaultAssistant
@@ -18,6 +23,7 @@ import me.rerere.rikkahub.data.model.synchronizeTimeInfoSettings
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.ui.theme.normalizeThemeRevisions
 import me.rerere.search.SearchServiceOptions
+import java.math.BigDecimal
 
 /** 读盘后和每次修改后都要过一遍，保证内存里的设置始终是规整的。 */
 internal fun Settings.normalized(phoneUseSupported: Boolean = PhoneUseManager.isSupported): Settings =
@@ -60,10 +66,26 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         }
     }.map { provider ->
         val models = provider.models.map { model ->
-            if (model.providerOverwrite?.isRetiredLocalProvider() == true) {
-                model.copy(providerOverwrite = null)
-            } else {
+            val normalizedOverwrite = model.providerOverwrite.takeUnless { it?.isRetiredLocalProvider() == true }
+            val normalizedThreshold = normalizeCompactionThresholdTokens(
+                tokens = model.compactionThresholdTokens,
+                contextLength = model.contextLength,
+            )
+            val normalizedOutputModalities = model.outputModalities.filter { it != Modality.AUDIO }
+            val normalizedPriceConfig = normalizeModelPriceConfig(model.priceConfig)
+            if (normalizedOverwrite == model.providerOverwrite &&
+                normalizedThreshold == model.compactionThresholdTokens &&
+                normalizedOutputModalities == model.outputModalities &&
+                normalizedPriceConfig == model.priceConfig
+            ) {
                 model
+            } else {
+                model.copy(
+                    providerOverwrite = normalizedOverwrite,
+                    compactionThresholdTokens = normalizedThreshold,
+                    outputModalities = normalizedOutputModalities.ifEmpty { listOf(Modality.TEXT) },
+                    priceConfig = normalizedPriceConfig,
+                )
             }
         }
         provider.copyProvider(models = models)
@@ -152,7 +174,7 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
             chatModelId = assistant.chatModelId?.takeUnless { it in retiredModelIds },
             memoryEmbeddingModelId = assistant.memoryEmbeddingModelId?.takeUnless { it in retiredModelIds },
             rpDedup = assistant.rpDedup.normalized(),
-        )
+        ).normalizedSkillBindings()
     }.sortedByDescending { it.isBuiltIn }
     val replaceLegacyBingDefault = this.searchServices.size == 1 &&
         this.searchServices.single() is SearchServiceOptions.BingLocalOptions
@@ -205,6 +227,26 @@ private fun DisplaySetting.hasUserProfile(): Boolean =
         userPreferences.isNotBlank() ||
         userDescription.isNotBlank() ||
         userNarrativePerspective != NarrativePerspective.SECOND_PERSON
+
+private fun Assistant.normalizedSkillBindings(): Assistant {
+    val enabledBuiltInDefaults: Set<String> =
+        if (isBuiltIn && id == DefaultAssistant.id && DefaultAssistant.defaultEnabledBuiltinSkillNames.isNotEmpty()) {
+            enabledSkills.filterTo(LinkedHashSet()) { it in DefaultAssistant.defaultEnabledBuiltinSkillNames }
+        } else {
+            emptySet()
+        }
+    val nextBound = when {
+        boundSkills.isEmpty() && enabledSkills.isNotEmpty() -> enabledSkills
+        enabledBuiltInDefaults.isNotEmpty() -> boundSkills + enabledBuiltInDefaults
+        else -> boundSkills
+    }
+    val nextEnabled = enabledSkills.intersect(nextBound)
+    return if (nextBound == boundSkills && nextEnabled == enabledSkills) {
+        this
+    } else {
+        copy(boundSkills = nextBound, enabledSkills = nextEnabled)
+    }
+}
 
 // 去重并清理无效引用
 internal fun Settings.withoutInvalidReferences(): Settings {
@@ -283,9 +325,73 @@ private fun Settings.withValuesInRange(): Settings {
         searchServiceSelected = searchServiceSelected.coerceIn(0, (searchServices.size - 1).coerceAtLeast(0)),
         defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
         autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
+        compactionThresholdTokens = normalizeCompactionThresholdTokens(compactionThresholdTokens),
         rpMemory = rpMemory.copy(embeddingModelId = embeddingModelId).normalized(),
         subAgentSettings = subAgentSettings.normalized(),
     )
+}
+
+private const val MAX_COMPACTION_THRESHOLD_TOKENS = 2_000_000
+private const val MAX_MODEL_PRICE_PER_MILLION = 1_000_000.0
+private const val MAX_MODEL_PRICE_MULTIPLIER = 1_000.0
+private const val MAX_MODEL_PRICE_DECIMALS = 6
+private const val MAX_CACHE_WRITE_TTL_MINUTES = 525_600
+
+private fun normalizeModelPriceConfig(config: ModelPriceConfig?): ModelPriceConfig? {
+    if (config == null) return null
+    if (!config.currency.equals("CNY", ignoreCase = true)) return null
+    if (!config.multiplier.isFinite() || config.multiplier <= 0.0 || config.multiplier > MAX_MODEL_PRICE_MULTIPLIER) {
+        return null
+    }
+
+    val sanitized = config.copy(
+        currency = "CNY",
+        cacheWriteTtlsMinutes = config.cacheWriteTtlsMinutes
+            .filter { it in 1..MAX_CACHE_WRITE_TTL_MINUTES }
+            .distinct(),
+        fallbackCacheWriteTtlMinutes = config.fallbackCacheWriteTtlMinutes
+            ?.takeIf { it in 1..MAX_CACHE_WRITE_TTL_MINUTES },
+        tiers = config.tiers
+            .filter {
+                val maxInputTokens = it.maxInputTokens
+                maxInputTokens == null || maxInputTokens > 0
+            }
+            .map { tier ->
+                tier.copy(
+                    inputPerMillion = tier.inputPerMillion.cleanModelPrice(),
+                    outputPerMillion = tier.outputPerMillion.cleanModelPrice(),
+                    cacheReadPerMillion = tier.cacheReadPerMillion.cleanModelPrice(),
+                    cacheWritePrices = tier.cacheWritePrices
+                        .filter { it.ttlMinutes in 1..MAX_CACHE_WRITE_TTL_MINUTES }
+                        .mapNotNull { price ->
+                            price.pricePerMillion.cleanModelPrice()?.let { cleanPrice ->
+                                ModelCacheWritePrice(
+                                    ttlMinutes = price.ttlMinutes,
+                                    pricePerMillion = cleanPrice,
+                                )
+                            }
+                        }
+                        .distinctBy { it.ttlMinutes },
+                )
+            },
+    )
+    return runCatching { ModelPricingCalculator.normalize(sanitized) }.getOrNull()
+}
+
+private fun Double?.cleanModelPrice(): Double? {
+    val price = this ?: return null
+    if (!price.isFinite() || price < 0.0 || price > MAX_MODEL_PRICE_PER_MILLION) return null
+    if (BigDecimal.valueOf(price).stripTrailingZeros().scale() > MAX_MODEL_PRICE_DECIMALS) return null
+    return price
+}
+
+private fun normalizeCompactionThresholdTokens(tokens: Int?, contextLength: Int? = null): Int? {
+    if (tokens == null || tokens <= 0) return null
+    val maxTokens = contextLength
+        ?.takeIf { it > 0 }
+        ?.coerceAtMost(MAX_COMPACTION_THRESHOLD_TOKENS)
+        ?: MAX_COMPACTION_THRESHOLD_TOKENS
+    return tokens.coerceAtMost(maxTokens)
 }
 
 /** 自动压缩触发比例的可选范围，设置页的滑块也用它 */

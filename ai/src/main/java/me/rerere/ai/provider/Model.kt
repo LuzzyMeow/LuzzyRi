@@ -20,8 +20,36 @@ data class Model(
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
     val contextLength: Int = 1_000_000,
+    // 自动压缩绝对 token 阈值；null 表示继承全局设置，优先于旧比例阈值
+    val compactionThresholdTokens: Int? = null,
     /** Retained for decoding settings and model snapshots from earlier versions. */
     val localSampling: LocalSamplingSettings = LocalSamplingSettings(),
+    val priceConfig: ModelPriceConfig? = null,
+)
+
+@Serializable
+data class ModelPriceConfig(
+    val enabled: Boolean = true,
+    val currency: String = "CNY",
+    val multiplier: Double = 1.0,
+    val cacheWriteTtlsMinutes: List<Int> = listOf(30, 720),
+    val fallbackCacheWriteTtlMinutes: Int? = 30,
+    val tiers: List<ModelPriceTier> = emptyList(),
+)
+
+@Serializable
+data class ModelPriceTier(
+    val maxInputTokens: Int? = null,
+    val inputPerMillion: Double? = null,
+    val outputPerMillion: Double? = null,
+    val cacheReadPerMillion: Double? = null,
+    val cacheWritePrices: List<ModelCacheWritePrice> = emptyList(),
+)
+
+@Serializable
+data class ModelCacheWritePrice(
+    val ttlMinutes: Int,
+    val pricePerMillion: Double,
 )
 
 /**
@@ -50,6 +78,7 @@ enum class ModelType {
 enum class Modality {
     TEXT,
     IMAGE,
+    AUDIO,
 }
 
 @Serializable

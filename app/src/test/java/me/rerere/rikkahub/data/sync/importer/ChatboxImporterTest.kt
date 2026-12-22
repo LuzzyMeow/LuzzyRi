@@ -55,7 +55,7 @@ class ChatboxImporterTest {
                       "models": [{
                         "modelId": "deepseek-test",
                         "nickname": "DeepSeek Test",
-                        "capabilities": ["vision", "tool_use", "reasoning"]
+                        "capabilities": ["vision", "tool_use", "reasoning", "audio"]
                       }]
                     }
                   }
@@ -109,6 +109,7 @@ class ChatboxImporterTest {
         )
 
         assertEquals(1, result.providers.size)
+        assertTrue(me.rerere.ai.provider.Modality.AUDIO in result.providers.single().models.single().inputModalities)
         assertEquals(1, result.parsedConversations)
         assertEquals(1, result.importedImageParts)
         assertEquals(0, result.skippedImageParts)

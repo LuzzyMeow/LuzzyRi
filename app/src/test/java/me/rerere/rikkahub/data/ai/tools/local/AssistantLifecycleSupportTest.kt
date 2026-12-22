@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -208,5 +209,59 @@ class AssistantLifecycleSupportTest {
         assertTrue(toolOptions.none { it.assistantToolKey() == "knowledge_base" })
         assertNotNull(toolOptions.firstOrNull { it.assistantToolKey() == "assistant_management" })
         assertTrue(InputSchema.Obj(kotlinx.serialization.json.JsonObject(emptyMap())).properties.isEmpty())
+    }
+
+    @Test
+    fun `skills patch writes bound truth and defaults newly bound skills to enabled`() {
+        val assistant = Assistant(
+            name = "role",
+            boundSkills = setOf("alpha", "beta"),
+            enabledSkills = setOf("alpha"),
+        )
+        val outcome = assistant.applyAssistantPatch(
+            settings = settings,
+            args = buildJsonObject {
+                put(
+                    "skills",
+                    buildJsonArray {
+                        add(JsonPrimitive("alpha"))
+                        add(JsonPrimitive("beta"))
+                        add(JsonPrimitive("gamma"))
+                    },
+                )
+            },
+            installedSkills = setOf("alpha", "beta", "gamma"),
+        )
+        assertEquals(setOf("alpha", "beta", "gamma"), outcome.assistant.boundSkills)
+        assertEquals(setOf("alpha", "gamma"), outcome.assistant.enabledSkills)
+        assertTrue("skills" in outcome.changedFields)
+
+        val unbound = outcome.assistant.applyAssistantPatch(
+            settings = settings,
+            args = buildJsonObject {
+                put("skills", buildJsonArray { add(JsonPrimitive("beta")) })
+            },
+            installedSkills = setOf("alpha", "beta", "gamma"),
+        )
+        assertEquals(setOf("beta"), unbound.assistant.boundSkills)
+        assertTrue(unbound.assistant.enabledSkills.isEmpty())
+    }
+
+    @Test
+    fun `restore removes missing skills from both sets and keeps disabled bindings disabled`() {
+        val current = Assistant(id = Uuid.random(), name = "current", memoryModeChosen = true)
+        val plan = planAssistantRestore(
+            settings = settings,
+            current = current,
+            candidate = current.copy(
+                boundSkills = setOf("keep", "missing"),
+                enabledSkills = emptySet(),
+            ),
+            installedSkills = setOf("keep"),
+            availableWorkspaceIds = null,
+        )
+        assertEquals(setOf("keep"), plan.assistant.boundSkills)
+        assertTrue(plan.assistant.enabledSkills.isEmpty())
+        assertTrue(plan.removedReferences.any { it == "skill:missing" })
     }
 }

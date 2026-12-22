@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.utils.PerfTrace
 import me.rerere.rikkahub.utils.JsonInstant
 import java.security.MessageDigest
 import java.util.Locale
@@ -203,10 +204,35 @@ class SemanticSearchToolFactory(
                         val missing = candidates.map { it.text }.distinct()
                             .filter { SemanticVectorCache.get(cacheKey(model, it)) == null }
                         missing.chunked(SEMANTIC_EMBED_BATCH_SIZE).forEach { batch ->
-                            val embeddings = provider.generateEmbedding(
-                                providerSetting = providerSetting,
-                                params = EmbeddingGenerationParams(model = model, input = batch),
-                            ).embeddings
+                            val embeddingStartedAt = PerfTrace.nowNanos()
+                            val embeddings = try {
+                                provider.generateEmbedding(
+                                    providerSetting = providerSetting,
+                                    params = EmbeddingGenerationParams(model = model, input = batch),
+                                ).embeddings
+                            } catch (error: CancellationException) {
+                                PerfTrace.record(
+                                    "embedding.semantic_search.candidates", embeddingStartedAt,
+                                    counters = mapOf("request_count" to 1L, "candidate_count" to batch.size.toLong()),
+                                    labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+                                    outcome = "cancelled",
+                                )
+                                throw error
+                            } catch (error: Exception) {
+                                PerfTrace.record(
+                                    "embedding.semantic_search.candidates", embeddingStartedAt,
+                                    counters = mapOf("request_count" to 1L, "candidate_count" to batch.size.toLong()),
+                                    labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+                                    outcome = "error",
+                                )
+                                throw error
+                            }
+                            PerfTrace.record(
+                                name = "embedding.semantic_search.candidates",
+                                startedAtNanos = embeddingStartedAt,
+                                counters = mapOf("request_count" to 1L, "candidate_count" to batch.size.toLong()),
+                                labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+                            )
                             if (embeddings.size != batch.size) {
                                 error("Embedding response count mismatch: expected ${batch.size}, got ${embeddings.size}")
                             }
@@ -214,6 +240,7 @@ class SemanticSearchToolFactory(
                                 SemanticVectorCache.put(cacheKey(model, text), embeddings[index].toFloatArray())
                             }
                         }
+                        val scoreStartedAt = PerfTrace.nowNanos()
                         val scored = candidates.mapNotNull { candidate ->
                             val vector = SemanticVectorCache.get(cacheKey(model, candidate.text)) ?: return@mapNotNull null
                             if (vector.size != queryVector.size) return@mapNotNull null
@@ -222,6 +249,12 @@ class SemanticSearchToolFactory(
                         }.filter { it.second >= SEMANTIC_MIN_SIMILARITY }
                             .sortedByDescending { it.second }
                             .take(limit)
+                        PerfTrace.record(
+                            name = "embedding.semantic_search.score",
+                            startedAtNanos = scoreStartedAt,
+                            counters = mapOf("candidate_count" to candidates.size.toLong(), "result_count" to scored.size.toLong()),
+                            labels = mapOf("model_id" to model.id.toString()),
+                        )
                         buildJsonObject {
                             put("ok", true)
                             put("query", query)
@@ -259,14 +292,47 @@ class SemanticSearchToolFactory(
         text: String,
     ): FloatArray {
         val key = cacheKey(model, text)
-        SemanticVectorCache.get(key)?.let { return it }
-        val embeddings = provider.generateEmbedding(
-            providerSetting = providerSetting,
-            params = EmbeddingGenerationParams(model = model, input = listOf(text)),
-        ).embeddings
+        val startedAt = PerfTrace.nowNanos()
+        SemanticVectorCache.get(key)?.let { cached ->
+            PerfTrace.record(
+                name = "embedding.semantic_search.query",
+                startedAtNanos = startedAt,
+                counters = mapOf("request_count" to 0L, "query_cache_hit" to 1L),
+                labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+            )
+            return cached
+        }
+        val embeddings = try {
+            provider.generateEmbedding(
+                providerSetting = providerSetting,
+                params = EmbeddingGenerationParams(model = model, input = listOf(text)),
+            ).embeddings
+        } catch (error: CancellationException) {
+            PerfTrace.record(
+                "embedding.semantic_search.query", startedAt,
+                counters = mapOf("request_count" to 1L, "query_cache_hit" to 0L),
+                labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+                outcome = "cancelled",
+            )
+            throw error
+        } catch (error: Exception) {
+            PerfTrace.record(
+                "embedding.semantic_search.query", startedAt,
+                counters = mapOf("request_count" to 1L, "query_cache_hit" to 0L),
+                labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+                outcome = "error",
+            )
+            throw error
+        }
         val vector = embeddings.firstOrNull()?.toFloatArray()
             ?: error("Embedding provider returned no vector")
         SemanticVectorCache.put(key, vector)
+        PerfTrace.record(
+            name = "embedding.semantic_search.query",
+            startedAtNanos = startedAt,
+            counters = mapOf("request_count" to 1L, "query_cache_hit" to 0L),
+            labels = mapOf("model_id" to model.id.toString(), "provider_id" to providerSetting.id.toString()),
+        )
         return vector
     }
 

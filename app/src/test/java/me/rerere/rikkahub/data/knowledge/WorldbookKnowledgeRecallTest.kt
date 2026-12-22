@@ -1,12 +1,14 @@
 package me.rerere.rikkahub.data.knowledge
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.uuid.Uuid
+import java.util.concurrent.atomic.AtomicInteger
 
 class WorldbookKnowledgeRecallTest {
     private fun hit(text: String, score: Float = 0.9f, ordinal: Int = 0) = KnowledgeRecallHit(
@@ -69,5 +71,33 @@ class WorldbookKnowledgeRecallTest {
         assertTrue(service.recallForBooks(listOf(book), null, "  ").isEmpty)
         assertTrue(service.recallForBooks(listOf(book), null, "查询", totalMaxChars = 0).isEmpty)
         assertTrue(!called)
+    }
+
+    @Test
+    fun recallIsBoundedParallelAndAllocatesBudgetInBookOrder() = runTest {
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        val service = WorldbookKnowledgeRecallService(WorldbookKnowledgeRetriever { book, _, _, _, _ ->
+            val nowActive = active.incrementAndGet()
+            peak.updateAndGet { current -> maxOf(current, nowActive) }
+            try {
+                delay(1)
+                val index = book.name.substringAfter('-').toInt()
+                listOf(hit(book.name.repeat(10), score = 0.99f - index * 0.1f, ordinal = index))
+            } finally {
+                active.decrementAndGet()
+            }
+        })
+        val books = (0..3).map { index ->
+            Lorebook(id = Uuid.random(), name = "book-$index", knowledgeMaxChars = 50)
+        }
+
+        val full = service.recallForBooks(books, null, "query", totalMaxChars = 200)
+        assertEquals(2, peak.get())
+        assertEquals(books.map { it.id.toString() }, full.hits.map { it.bookId })
+
+        val budgeted = service.recallForBooks(books.take(2), null, "query", totalMaxChars = 7)
+        assertEquals(listOf(books.first().id.toString()), budgeted.hits.map { it.bookId })
+        assertEquals(7, budgeted.hits.sumOf { it.text.length })
     }
 }

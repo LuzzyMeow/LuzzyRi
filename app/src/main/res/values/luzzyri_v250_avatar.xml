@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="luzzy_user_avatar_inject_title">Inject user avatar</string>
+  <string name="luzzy_user_avatar_inject_desc">The user avatar can also be sent to the assistant along with user profile info. The model configured for the assistant must support image input.</string>
+  <string name="luzzy_user_avatar_inject_unavailable">Only a local uploaded avatar can be sent. The model configured for the assistant must support image input.</string>
+  <string name="luzzy_user_avatar_inject_model_unsupported">The current model does not support image input, so the avatar cannot be injected.</string>
+</resources>

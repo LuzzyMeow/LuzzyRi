@@ -7,6 +7,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.OAuthCredential
 import me.rerere.ai.provider.ProviderQuota
 import me.rerere.ai.provider.ProviderSetting
@@ -90,7 +91,7 @@ class GrokProviderTest {
         val models = parseGrokModels(
             cliCatalog = json(
                 """{"data":[
-                    {"model":"grok-4.3","name":"Grok 4.3","reasoningEfforts":[{"value":"low"},{"value":"high"}],"contextWindow":1000000},
+                    {"model":"grok-4.3","name":"Grok 4.3","reasoningEfforts":[{"value":"low"},{"value":"high"}],"contextWindow":1000000,"input_modalities":["text","image","audio"]},
                     {"modelId":"grok-build","_meta":{"totalContextTokens":512000}},
                     {"model":"grok-secret","hidden":true},
                     {"model":"grok-imagine-image"}
@@ -105,8 +106,10 @@ class GrokProviderTest {
         val grok43 = models[0]
         assertEquals("Grok 4.3", grok43.displayName)
         assertTrue(ModelAbility.REASONING in grok43.abilities)
+        assertTrue(Modality.AUDIO in grok43.inputModalities)
         assertEquals(1_000_000, grok43.contextLength)
         assertFalse(ModelAbility.REASONING in models[1].abilities)
+        assertFalse(Modality.AUDIO in models[1].inputModalities)
         assertEquals(512_000, models[1].contextLength)
     }
 

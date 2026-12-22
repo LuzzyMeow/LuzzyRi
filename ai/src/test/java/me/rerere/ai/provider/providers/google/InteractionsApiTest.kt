@@ -63,6 +63,39 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `interactions audio uses detected mime type and declared model capability`() {
+        val file = java.io.File.createTempFile("interaction-audio", ".webm").apply {
+            writeBytes(byteArrayOf(1, 2, 3))
+            deleteOnExit()
+        }
+        val message = UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Audio(audioFileUri(file))),
+        )
+        val request = api.buildRequestBody(
+            messages = listOf(message),
+            params = TextGenerationParams(
+                model = Model(modelId = "gemini-audio-test", inputModalities = listOf(Modality.TEXT, Modality.AUDIO)),
+            ),
+            stream = false,
+        )
+        val audio = request["input"]!!.jsonArray.single().jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("audio/webm", audio["mime_type"]!!.jsonPrimitive.content)
+
+        val withoutAudio = api.buildRequestBody(
+            messages = listOf(message),
+            params = TextGenerationParams(model = Model(modelId = "gemini-text-only")),
+            stream = false,
+        )["input"]!!.jsonArray.single().jsonObject["content"]!!.jsonArray.single().jsonObject
+        assertEquals("text", withoutAudio["type"]!!.jsonPrimitive.content)
+    }
+
+    private fun audioFileUri(file: java.io.File): String {
+        val path = file.absolutePath.replace('\\', '/')
+        return if (path.startsWith("/")) "file://$path" else "file:///$path"
+    }
+
+    @Test
     fun `built-in tool declarations use stable order independent of set iteration`() {
         val body = api.buildRequestBody(
             messages = listOf(UIMessage.system("system"), UIMessage.user("hello")),

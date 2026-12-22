@@ -107,6 +107,7 @@ class SkillManagementToolsTest {
             assistants = fixture.store.settings.assistants + Assistant(
                 id = otherId,
                 name = "Other",
+                boundSkills = setOf("shared"),
                 enabledSkills = setOf("shared"),
             ),
         )
@@ -225,6 +226,7 @@ class SkillManagementToolsTest {
             assistants = fixture.store.settings.assistants + Assistant(
                 id = otherId,
                 name = "Other",
+                boundSkills = setOf("alpha"),
                 enabledSkills = setOf("alpha"),
             ),
         )
@@ -497,7 +499,9 @@ class SkillManagementToolsTest {
         assertTrue(bind.boolean("ok"))
         assertTrue(bind.boolean("changed"))
         assertTrue(bind.boolean("bound"))
-        assertTrue("unbound" in fixture.store.settings.assistants.single().enabledSkills)
+        val boundOwner = fixture.store.settings.assistants.single()
+        assertTrue("unbound" in boundOwner.boundSkills)
+        assertTrue("unbound" in boundOwner.enabledSkills)
 
         val unbind = fixture.invoke(
             "skill_unbind",
@@ -505,7 +509,9 @@ class SkillManagementToolsTest {
         )
         assertTrue(unbind.boolean("ok"))
         assertTrue(unbind.boolean("unbound"))
-        assertFalse("unbound" in fixture.store.settings.assistants.single().enabledSkills)
+        val unboundOwner = fixture.store.settings.assistants.single()
+        assertFalse("unbound" in unboundOwner.boundSkills)
+        assertFalse("unbound" in unboundOwner.enabledSkills)
 
         val again = fixture.invoke(
             "skill_set_enabled",
@@ -517,6 +523,50 @@ class SkillManagementToolsTest {
         assertTrue(again.boolean("ok"))
         assertFalse(again.boolean("changed"))
         assertFalse(again.boolean("bound"))
+    }
+
+    @Test
+    fun `bound but disabled skill stays listed and can be enabled or unbound`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("bound-disabled"))
+        fixture.backend.install(
+            "paused",
+            mapOf("SKILL.md" to skillMarkdown("paused", "v1", "desc").toByteArray()),
+        )
+        fixture.store.settings = fixture.store.settings.copy(
+            assistants = fixture.store.settings.assistants.map {
+                if (it.id == fixture.ownerId) {
+                    it.copy(boundSkills = setOf("paused"), enabledSkills = emptySet())
+                } else {
+                    it
+                }
+            },
+        )
+
+        val listed = fixture.invoke("skill_list", buildJsonObject {})
+        val inventory = listed["skills"]!!.jsonArray.single().jsonObject
+        assertTrue(inventory.boolean("bound"))
+        assertFalse(inventory.boolean("enabled"))
+
+        val enabled = fixture.invoke(
+            "skill_set_enabled",
+            buildJsonObject {
+                put("name", "paused")
+                put("enabled", true)
+            },
+        )
+        assertTrue(enabled.boolean("changed"))
+        assertTrue(enabled.boolean("bound"))
+        assertTrue(enabled.boolean("enabled"))
+        assertTrue("paused" in fixture.store.settings.assistants.single().enabledSkills)
+
+        val unbound = fixture.invoke(
+            "skill_unbind",
+            buildJsonObject { put("name", "paused") },
+        )
+        assertTrue(unbound.boolean("unbound"))
+        val owner = fixture.store.settings.assistants.single()
+        assertFalse("paused" in owner.boundSkills)
+        assertFalse("paused" in owner.enabledSkills)
     }
 
     @Test
@@ -660,7 +710,14 @@ class SkillManagementToolsTest {
         fun bind(name: String) {
             store.settings = store.settings.copy(
                 assistants = store.settings.assistants.map {
-                    if (it.id == ownerId) it.copy(enabledSkills = it.enabledSkills + name) else it
+                    if (it.id == ownerId) {
+                        it.copy(
+                            boundSkills = it.boundSkills + name,
+                            enabledSkills = it.enabledSkills + name,
+                        )
+                    } else {
+                        it
+                    }
                 },
             )
         }

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -42,21 +45,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.ai.provider.Model
-import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.SubAgentModelOption
 import me.rerere.rikkahub.data.model.SubAgentModelRoute
+import me.rerere.rikkahub.data.model.SubAgentProviderGroup
 import me.rerere.rikkahub.data.model.SubAgentSettings
+import me.rerere.rikkahub.data.model.buildSubAgentModelCatalog
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-
-private data class SubAgentModelOption(
-    val route: SubAgentModelRoute,
-    val providerName: String,
-    val model: Model,
-)
+import kotlin.uuid.Uuid
 
 @Composable
 fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
@@ -71,20 +70,17 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
     var catalogProviders by remember(settings.providers) { mutableStateOf(settings.providers) }
     var refreshCount by remember { mutableIntStateOf(0) }
     var showDefaultPicker by rememberSaveable { mutableStateOf(false) }
+    var selectedProviderFilter by remember { mutableStateOf<Uuid?>(null) }
 
-    val options = remember(catalogProviders, refreshCount) {
-        catalogProviders.filter { it.enabled }.flatMap { provider ->
-            provider.models.filter { it.type == ModelType.CHAT }.map { model ->
-                SubAgentModelOption(
-                    route = SubAgentModelRoute(provider.id, model.id),
-                    providerName = provider.name,
-                    model = model,
-                )
-            }
-        }
+    val unnamedProviderLabel = stringResource(R.string.luzzyri_v250_subagent_unnamed_provider)
+    val catalog = remember(catalogProviders, refreshCount, unnamedProviderLabel) {
+        buildSubAgentModelCatalog(catalogProviders, unnamedProviderLabel)
     }
-    val availableRoutes = remember(options) { options.mapTo(hashSetOf()) { it.route } }
-    val unavailableAllowed = allowedModels.filterNot { it in availableRoutes }
+    val activeProviderFilter = selectedProviderFilter?.takeIf { providerId ->
+        catalog.providers.any { it.providerId == providerId }
+    }
+    val options = remember(catalog, activeProviderFilter) { catalog.optionsFor(activeProviderFilter) }
+    val unavailableAllowed = remember(catalog, allowedModels) { catalog.unavailableRoutes(allowedModels) }
     val depthValue = depthText.toIntOrNull()
     val activeValue = activeText.toIntOrNull()
     val depthInvalid = depthValue == null || depthValue !in 0..8
@@ -105,6 +101,7 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
         modelSelectionEnabled = stored.modelSelectionEnabled
         allowedModels = stored.allowedModels.toSet()
         catalogProviders = settings.providers
+        selectedProviderFilter = null
     }
 
     fun save() {
@@ -143,6 +140,30 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.luzzyri_v250_subagent_normal_memory_only_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                            Text(
+                                stringResource(R.string.luzzyri_v250_subagent_normal_memory_only_desc),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                item {
                     SettingSection(title = stringResource(R.string.subagent_setting_limits)) {
                         OutlinedTextField(
                             value = depthText,
@@ -173,9 +194,18 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
 
                 item {
                     SettingSection(title = stringResource(R.string.subagent_setting_models)) {
+                        Text(
+                            stringResource(R.string.luzzyri_v250_subagent_provider_filter),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        SubAgentProviderFilterChips(
+                            providers = catalog.providers,
+                            selectedProviderId = activeProviderFilter,
+                            onSelect = { selectedProviderFilter = it },
+                        )
                         Text(stringResource(R.string.subagent_setting_default_model))
                         TextButton(onClick = { showDefaultPicker = true }) {
-                            Text(defaultModel?.let { routeLabel(it, options) }
+                            Text(defaultModel?.let { routeLabel(it, catalog.options) }
                                 ?: stringResource(R.string.subagent_setting_follow_parent))
                         }
                         HorizontalDivider()
@@ -202,12 +232,18 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                             TextButton(onClick = {
                                 catalogProviders = settingsStore.settingsFlow.value.providers
                                 refreshCount++
+                                selectedProviderFilter = null
                             }) {
                                 Text(stringResource(R.string.subagent_setting_refresh_models))
                             }
-                            if (options.isEmpty() && unavailableAllowed.isEmpty()) {
+                            if (catalog.options.isEmpty() && unavailableAllowed.isEmpty()) {
                                 Text(
                                     stringResource(R.string.subagent_setting_no_models),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else if (activeProviderFilter != null && options.isEmpty()) {
+                                Text(
+                                    stringResource(R.string.luzzyri_v250_subagent_no_matching_models),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -224,7 +260,7 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                             }
                             unavailableAllowed.forEach { route ->
                                 ModelRouteCheckRow(
-                                    title = routeLabel(route, options),
+                                    title = routeLabel(route, catalog.options),
                                     detail = stringResource(R.string.subagent_setting_unavailable_model),
                                     checked = true,
                                     onCheckedChange = { checked ->
@@ -271,6 +307,21 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                             onClick = { defaultModel = null; showDefaultPicker = false },
                         )
                     }
+                    if (options.isEmpty()) {
+                        item {
+                            Text(
+                                stringResource(
+                                    if (activeProviderFilter != null) {
+                                        R.string.luzzyri_v250_subagent_no_matching_models
+                                    } else {
+                                        R.string.subagent_setting_no_models
+                                    }
+                                ),
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     items(options, key = { it.route.providerId.toString() + ":" + it.route.modelId }) { option ->
                         DefaultModelRow(
                             title = option.model.displayName.ifBlank { option.model.modelId },
@@ -287,6 +338,32 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SubAgentProviderFilterChips(
+    providers: List<SubAgentProviderGroup>,
+    selectedProviderId: Uuid?,
+    onSelect: (Uuid?) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilterChip(
+            selected = selectedProviderId == null,
+            onClick = { onSelect(null) },
+            label = { Text(stringResource(R.string.luzzyri_v250_subagent_provider_all)) },
+        )
+        providers.forEach { provider ->
+            FilterChip(
+                selected = selectedProviderId == provider.providerId,
+                onClick = { onSelect(provider.providerId) },
+                label = { Text(provider.label) },
+            )
+        }
     }
 }
 

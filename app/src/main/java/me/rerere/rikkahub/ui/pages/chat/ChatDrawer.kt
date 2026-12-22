@@ -85,10 +85,17 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
+import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.ai.provider.Modality
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.ui.components.ai.AssistantPicker
 import me.rerere.rikkahub.ui.components.ui.BackupReminderCard
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
+import me.rerere.rikkahub.ui.pages.group.AssistantSelectionDestination
+import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
+import me.rerere.rikkahub.ui.pages.group.NewChatDestination
+import me.rerere.rikkahub.ui.pages.group.assistantSelectionDestination
+import me.rerere.rikkahub.ui.pages.group.newChatDestinationFor
 import androidx.compose.ui.draw.clip
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
@@ -139,6 +146,8 @@ fun ChatDrawerContent(
     )
 
     var showUserSettings by remember { mutableStateOf(false) }
+    var groupConversationTarget by remember { mutableStateOf<Assistant?>(null) }
+    var groupConversationAfterDelete by remember { mutableStateOf(false) }
 
     // 移动对话状态
     var showMoveToAssistantSheet by remember { mutableStateOf(false) }
@@ -280,11 +289,19 @@ fun ChatDrawerContent(
                     vm.generateTitle(it, true)
                 },
                 onDelete = {
+                    val deletedCurrent = it.id == current.id
+                    val deletedAssistant = currentAssistant
                     scope.launch {
                         vm.deleteConversation(it).join()
                         conversations.refresh()
-                        if (it.id == current.id) {
-                            navigateToChatPage(navController)
+                        if (deletedCurrent) {
+                            when (val destination = newChatDestinationFor(deletedAssistant)) {
+                                is NewChatDestination.LaunchGroup -> {
+                                    groupConversationAfterDelete = true
+                                    groupConversationTarget = destination.group
+                                }
+                                NewChatDestination.OpenPlainNewChat -> navigateToChatPage(navController)
+                            }
                         }
                     }
                 },
@@ -311,12 +328,30 @@ fun ChatDrawerContent(
             AssistantPicker(
                 settings = settings,
                 onSelectAssistant = { assistant ->
-                    val updateJob = vm.updateSettings { it.copy(assistantId = assistant.id) }
                     scope.launch {
-                        updateJob.join()
-                        val id = repo.getLatestConversationWithMessages(assistant.id)?.id
-                            ?: Uuid.random()
-                        navigateToChatPage(navigator = navController, chatId = id)
+                        val latestConversationId = repo.getLatestConversationWithMessages(assistant.id)?.id
+                        when (
+                            val destination = assistantSelectionDestination(
+                                assistant = assistant,
+                                latestConversationId = latestConversationId,
+                            )
+                        ) {
+                            is AssistantSelectionDestination.OpenConversation -> {
+                                vm.updateSettings { it.copy(assistantId = assistant.id) }.join()
+                                navigateToChatPage(
+                                    navigator = navController,
+                                    chatId = destination.conversationId,
+                                )
+                            }
+                            is AssistantSelectionDestination.LaunchGroup -> {
+                                groupConversationAfterDelete = false
+                                groupConversationTarget = destination.group
+                            }
+                            AssistantSelectionDestination.OpenPlainNewChat -> {
+                                vm.updateSettings { it.copy(assistantId = assistant.id) }.join()
+                                navigateToChatPage(navigator = navController, chatId = Uuid.random())
+                            }
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -437,6 +472,11 @@ fun ChatDrawerContent(
     if (showUserSettings) {
         UserSettingsDialog(
             settings = settings.displaySetting,
+            imageInputSupported = if (currentAssistant.isGroup) {
+                null
+            } else {
+                settings.getChatModelOf(current)?.inputModalities?.contains(Modality.IMAGE)
+            },
             onDismiss = { showUserSettings = false },
             onSave = { updated ->
                 vm.updateSettings { current ->
@@ -704,6 +744,25 @@ fun ChatDrawerContent(
             }
         }
     }
+
+    GroupChatConversationLauncher(
+        group = groupConversationTarget,
+        settings = settings,
+        visible = groupConversationTarget != null,
+        onDismiss = {
+            val afterDelete = groupConversationAfterDelete
+            groupConversationTarget = null
+            groupConversationAfterDelete = false
+            if (afterDelete) {
+                navController.clearAndNavigate(Screen.Assistant)
+            }
+        },
+        onCreated = { conversationId ->
+            groupConversationTarget = null
+            groupConversationAfterDelete = false
+            navigateToChatPage(navigator = navController, chatId = conversationId)
+        },
+    )
 }
 
 // 后台正在整理当前助手的记忆，点开是记忆页

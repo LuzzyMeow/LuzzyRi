@@ -111,6 +111,12 @@ object LocalToolCatalog {
             LocalToolCategory.SYSTEM,
         ),
         LocalToolSpec(
+            LocalToolOption.AgentTeam,
+            R.string.assistant_page_local_tools_agent_team_title,
+            R.string.assistant_page_local_tools_agent_team_desc,
+            LocalToolCategory.SYSTEM,
+        ),
+        LocalToolSpec(
             LocalToolOption.JavascriptEngine,
             R.string.assistant_page_local_tools_javascript_engine_title,
             R.string.assistant_page_local_tools_javascript_engine_desc,
@@ -120,12 +126,6 @@ object LocalToolCatalog {
             LocalToolOption.Worldbook,
             R.string.assistant_page_local_tools_worldbook_title,
             R.string.assistant_page_local_tools_worldbook_desc,
-            LocalToolCategory.CODE,
-        ),
-        LocalToolSpec(
-            LocalToolOption.AgentTeam,
-            R.string.assistant_page_local_tools_agent_team_title,
-            R.string.assistant_page_local_tools_agent_team_desc,
             LocalToolCategory.CODE,
         ),
         LocalToolSpec(

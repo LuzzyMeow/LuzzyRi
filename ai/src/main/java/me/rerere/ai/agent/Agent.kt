@@ -2,6 +2,7 @@ package me.rerere.ai.agent
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonElement
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -19,6 +20,7 @@ data class AgentRequest(
     val provider: Provider<ProviderSetting>,
     val providerSetting: ProviderSetting,
     val messages: List<UIMessage>,
+    /** Complete execution registry, including tools hidden from the model behind dynamic wrappers. */
     val tools: List<Tool> = emptyList(),
     val stream: Boolean = true,
     /** 最多请求模型的次数 */
@@ -47,6 +49,15 @@ data class AgentRequest(
      * 以便同时移除磁盘文件和托管文件记录；为空时退回直接删除本地文件。
      */
     val discardToolMedia: ((List<String>) -> Unit)? = null,
+    /** Model-visible tools. Null preserves the legacy behavior and exposes every registered tool. */
+    val exposedTools: List<Tool>? = null,
+    /** Resolves wrapped calls to the authorized tool and arguments used for approval checks. */
+    val resolveToolCall: (suspend (toolName: String, arguments: JsonElement) -> AgentToolCallResolution?)? = null,
+)
+
+data class AgentToolCallResolution(
+    val tool: Tool,
+    val arguments: JsonElement,
 )
 
 const val DEFAULT_MAX_TOOL_OUTPUT_CHARS: Int = 512 * 1024
@@ -64,7 +75,8 @@ interface AgentHooks {
      * 每次请求模型之前调用，返回这一步实际发出的消息和参数，系统提示词、上下文裁剪、输入转换都在这里做。
      *
      * [messages] 是历史加上本轮的助手消息；第一步还没有内容时不包含它。
-     * 默认使用 [AgentRequest.tools]，文本专用阶段可通过 [StepRequest.allowTools] 暂停工具调用。
+     * 默认使用 [AgentRequest.exposedTools]（为空时使用完整 [AgentRequest.tools]），
+     * 文本专用阶段可通过 [StepRequest.allowTools] 暂停工具调用。
      */
     suspend fun prepareStep(messages: List<UIMessage>): StepRequest
 

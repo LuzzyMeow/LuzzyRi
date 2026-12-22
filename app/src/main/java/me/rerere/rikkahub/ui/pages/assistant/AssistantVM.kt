@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.assistant
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -21,6 +22,8 @@ import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.RpMemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantImportBatch
+import me.rerere.rikkahub.ui.pages.assistant.detail.withImportBatch
 
 class AssistantVM(
     private val context: android.content.Context,
@@ -46,6 +49,45 @@ class AssistantVM(
     fun addAssistant(assistant: Assistant) {
         viewModelScope.launch {
             settingsStore.update { it.copy(assistants = it.assistants.plus(assistant)) }
+        }
+    }
+
+    fun importAssistants(
+        batch: AssistantImportBatch,
+        onResult: (Result<Unit>) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result: Result<Unit> = try {
+                settingsStore.update { it.withImportBatch(batch) }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            onResult(result)
+        }
+    }
+
+    fun removeGroup(
+        group: Assistant,
+        onResult: (Result<Unit>) -> Unit = {},
+    ) {
+        if (!group.isGroup) {
+            onResult(Result.failure(IllegalArgumentException("Not a group chat")))
+            return
+        }
+        appScope.launch {
+            val result: Result<Unit> = try {
+                chatService.deleteConversationsOfAssistant(group.id)
+                settingsStore.update { current -> current.withoutGroup(group.id) }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            onResult(result)
         }
     }
 
@@ -167,4 +209,17 @@ class AssistantVM(
     fun getMemories(assistant: Assistant) = memoryRepository.getFilesFlow(assistant.memoryId)
 
     suspend fun selectForNewChat(assistant: Assistant) = settingsStore.selectAssistant(assistant.id)
+}
+
+internal fun Settings.withoutGroup(groupId: kotlin.uuid.Uuid): Settings {
+    if (assistants.none { it.id == groupId && it.isGroup }) return this
+    val remaining = assistants.filterNot { it.id == groupId }
+    return copy(
+        assistants = remaining,
+        assistantId = if (assistantId == groupId) {
+            remaining.firstOrNull()?.id ?: assistantId
+        } else {
+            assistantId
+        },
+    )
 }

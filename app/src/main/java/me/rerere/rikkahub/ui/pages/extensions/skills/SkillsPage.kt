@@ -97,14 +97,16 @@ import org.koin.androidx.compose.koinViewModel
 fun SkillsPage() {
     val navController = LocalNavController.current
     val vm = koinViewModel<SkillsVM>()
-    val skills by vm.skills.collectAsStateWithLifecycle()
+    val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val loadedState = uiState as? SkillsUiState.Loaded
+    val skills = loadedState?.skills.orEmpty()
+    val invalidSkillDirs = loadedState?.invalidSkillDirs.orEmpty()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val toaster = LocalToaster.current
     val context = LocalContext.current
     var showImportSheet by rememberSaveable { mutableStateOf(false) }
     var showAddSheet by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
-    val invalidSkillDirs by vm.invalidSkillDirs.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<SkillMetadata?>(null) }
     var invalidDeleteTarget by remember { mutableStateOf<InvalidSkillDir?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -178,126 +180,174 @@ fun SkillsPage() {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (skills.isEmpty()) {
-                item {
-                    ExtensionEmptyState(
-                        message = stringResource(R.string.skills_page_empty_title),
-                        description = stringResource(R.string.skills_page_empty_hint),
-                        icon = HugeIcons.Puzzle,
-                    )
-                }
-            }
-
-            if (skills.isNotEmpty()) {
-                item(key = "search") {
-                    TextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text(stringResource(R.string.skills_page_search_placeholder)) },
-                        leadingIcon = {
-                            Icon(HugeIcons.Search01, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.skills_page_clear_search))
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = CircleShape,
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                        ),
-                    )
+            when (val state = uiState) {
+                SkillsUiState.Loading -> {
+                    item(key = "skills_loading") {
+                        SkillsLoadingState()
+                    }
                 }
 
-                item(key = "filters") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = originFilter == "all",
-                                onClick = { originFilter = "all" },
-                                label = { Text(stringResource(R.string.skill_list_filter_all)) },
-                            )
-                            FilterChip(
-                                selected = originFilter == SkillOrigins.BUILTIN,
-                                onClick = { originFilter = SkillOrigins.BUILTIN },
-                                label = { Text(stringResource(R.string.skill_list_filter_builtin)) },
-                            )
-                            FilterChip(
-                                selected = originFilter == SkillOrigins.USER,
-                                onClick = { originFilter = SkillOrigins.USER },
-                                label = { Text(stringResource(R.string.skill_list_filter_user)) },
-                            )
-                            FilterChip(
-                                selected = originFilter == SkillOrigins.IMPORT,
-                                onClick = { originFilter = SkillOrigins.IMPORT },
-                                label = { Text(stringResource(R.string.skill_list_filter_import)) },
-                            )
-                        }
-                        if (allTags.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                is SkillsUiState.Failed -> {
+                    item(key = "skills_load_failed") {
+                        ExtensionEmptyState(
+                            message = stringResource(R.string.skills_page_load_failed),
+                            description = state.message,
+                            buttonText = stringResource(R.string.skills_page_load_retry),
+                            onAction = vm::retry,
+                            icon = HugeIcons.Alert01,
+                        )
+                    }
+                }
+
+                is SkillsUiState.Loaded -> {
+                    val refreshError = state.refreshError
+                    if (refreshError != null) {
+                        item(key = "skills_refresh_error") {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                FilterChip(
-                                    selected = selectedTag == null,
-                                    onClick = { selectedTag = null },
-                                    label = { Text(stringResource(R.string.skill_list_filter_tags)) },
-                                )
-                                allTags.forEach { tag ->
-                                    FilterChip(
-                                        selected = selectedTag == tag,
-                                        onClick = { selectedTag = if (selectedTag == tag) null else tag },
-                                        label = { Text(tag, maxLines = 1) },
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.skills_page_refresh_failed, refreshError),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    TextButton(onClick = vm::retry) {
+                                        Text(stringResource(R.string.skills_page_load_retry))
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
+                    if (state.skills.isEmpty()) {
+                        if (refreshError == null) {
+                            item(key = "skills_empty") {
+                                ExtensionEmptyState(
+                                    message = stringResource(R.string.skills_page_empty_title),
+                                    description = stringResource(R.string.skills_page_empty_hint),
+                                    icon = HugeIcons.Puzzle,
+                                )
+                            }
+                        }
+                    } else {
+                        item(key = "search") {
+                            TextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text(stringResource(R.string.skills_page_search_placeholder)) },
+                                leadingIcon = {
+                                    Icon(HugeIcons.Search01, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.skills_page_clear_search))
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = CircleShape,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceBright,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                ),
+                            )
+                        }
 
-            if (skills.isNotEmpty() && filteredSkills.isEmpty()) {
-                item(key = "no_result") {
-                    Text(
-                        text = stringResource(R.string.skills_page_search_no_result),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+                        item(key = "filters") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = originFilter == "all",
+                                        onClick = { originFilter = "all" },
+                                        label = { Text(stringResource(R.string.skill_list_filter_all)) },
+                                    )
+                                    FilterChip(
+                                        selected = originFilter == SkillOrigins.BUILTIN,
+                                        onClick = { originFilter = SkillOrigins.BUILTIN },
+                                        label = { Text(stringResource(R.string.skill_list_filter_builtin)) },
+                                    )
+                                    FilterChip(
+                                        selected = originFilter == SkillOrigins.USER,
+                                        onClick = { originFilter = SkillOrigins.USER },
+                                        label = { Text(stringResource(R.string.skill_list_filter_user)) },
+                                    )
+                                    FilterChip(
+                                        selected = originFilter == SkillOrigins.IMPORT,
+                                        onClick = { originFilter = SkillOrigins.IMPORT },
+                                        label = { Text(stringResource(R.string.skill_list_filter_import)) },
+                                    )
+                                }
+                                if (allTags.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedTag == null,
+                                            onClick = { selectedTag = null },
+                                            label = { Text(stringResource(R.string.skill_list_filter_tags)) },
+                                        )
+                                        allTags.forEach { tag ->
+                                            FilterChip(
+                                                selected = selectedTag == tag,
+                                                onClick = { selectedTag = if (selectedTag == tag) null else tag },
+                                                label = { Text(tag, maxLines = 1) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
-            items(filteredSkills, key = { it.skillDir.absolutePath }) { skill ->
-                SkillCard(
-                    skill = skill,
-                    onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
-                    onDelete = { deleteTarget = skill },
-                )
-            }
+                        if (filteredSkills.isEmpty()) {
+                            item(key = "no_result") {
+                                Text(
+                                    text = stringResource(R.string.skills_page_search_no_result),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 32.dp),
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
 
-            if (filteredInvalidSkillDirs.isNotEmpty()) {
-                item(key = "invalid_skill_dirs") {
-                    InvalidSkillDirsGroup(
-                        dirs = filteredInvalidSkillDirs,
-                        onDelete = { invalidDeleteTarget = it },
-                    )
+                        items(filteredSkills, key = { it.skillDir.absolutePath }) { skill ->
+                            SkillCard(
+                                skill = skill,
+                                onClick = { navController.navigate(Screen.SkillDetail(skill.name)) },
+                                onDelete = { deleteTarget = skill },
+                            )
+                        }
+                    }
+
+                    if (filteredInvalidSkillDirs.isNotEmpty()) {
+                        item(key = "invalid_skill_dirs") {
+                            InvalidSkillDirsGroup(
+                                dirs = filteredInvalidSkillDirs,
+                                onDelete = { invalidDeleteTarget = it },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -448,6 +498,30 @@ private fun InvalidSkillDirsGroup(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun SkillsLoadingState() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularWavyProgressIndicator()
+        Text(
+            text = stringResource(R.string.skills_page_loading_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(R.string.skills_page_loading_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

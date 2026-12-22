@@ -55,10 +55,73 @@ import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableColumn
 import sh.calvin.reorderable.ReorderableItem
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.uuid.Uuid
+
+internal enum class ProviderKeySpentState {
+    NONE,
+    UNPRICED,
+    PRICED,
+}
+
+internal data class ProviderKeyUsageDisplay(
+    val spentState: ProviderKeySpentState,
+    val spentCnyText: String?,
+    val extraUnpricedRequests: Long,
+    val legacyUsdText: String?,
+)
+
+internal fun formatCnyMicros(micros: Long): String =
+    "¥" + BigDecimal.valueOf(micros.coerceAtLeast(0L), 6)
+        .setScale(4, RoundingMode.HALF_UP)
+        .toPlainString()
+
+internal fun formatLegacyUsd(usd: Double): String =
+    "$" + String.format(Locale.US, "%.4f", usd)
+
+internal fun providerKeyUsageDisplay(
+    usage: ProviderKeyUsage,
+    hasSpendLimit: Boolean,
+): ProviderKeyUsageDisplay {
+    val legacyUsdText = usage.legacySpentUsd
+        .takeIf { it.isFinite() && it > 0.0 }
+        ?.let(::formatLegacyUsd)
+    var extraUnpricedRequests = 0L
+    val spentState: ProviderKeySpentState
+    val spentCnyText: String?
+    when {
+        usage.requests > 0L && usage.pricedRequests == 0L -> {
+            spentState = ProviderKeySpentState.UNPRICED
+            spentCnyText = null
+        }
+
+        usage.pricedRequests > 0L -> {
+            spentState = ProviderKeySpentState.PRICED
+            spentCnyText = formatCnyMicros(usage.spentCnyMicros)
+            extraUnpricedRequests = usage.unpricedRequests.coerceAtLeast(0L)
+        }
+
+        hasSpendLimit || usage.spentCnyMicros > 0L -> {
+            spentState = ProviderKeySpentState.PRICED
+            spentCnyText = formatCnyMicros(usage.spentCnyMicros)
+        }
+
+        else -> {
+            spentState = ProviderKeySpentState.NONE
+            spentCnyText = null
+        }
+    }
+    return ProviderKeyUsageDisplay(
+        spentState = spentState,
+        spentCnyText = spentCnyText,
+        extraUnpricedRequests = extraUnpricedRequests,
+        legacyUsdText = legacyUsdText,
+    )
+}
 
 @Composable
 fun ProviderKeyEntriesEditor(
@@ -356,20 +419,55 @@ private fun ProviderKeyCard(
                 )
             }
 
-            if (usage.requests > 0 || entry.spendLimit > 0.0) {
+            val usageDisplay = providerKeyUsageDisplay(
+                usage = usage,
+                hasSpendLimit = entry.spendLimit > 0.0,
+            )
+            if (usageDisplay.spentState != ProviderKeySpentState.NONE ||
+                usageDisplay.legacyUsdText != null
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(
-                                R.string.provider_key_spent,
-                                String.format(Locale.US, "%.4f", usage.spentUsd),
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                        when (usageDisplay.spentState) {
+                            ProviderKeySpentState.UNPRICED -> Text(
+                                text = stringResource(R.string.provider_key_unpriced),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+
+                            ProviderKeySpentState.PRICED -> Text(
+                                text = stringResource(
+                                    R.string.provider_key_spent,
+                                    usageDisplay.spentCnyText.orEmpty(),
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+
+                            ProviderKeySpentState.NONE -> Unit
+                        }
+                        if (usageDisplay.extraUnpricedRequests > 0L) {
+                            Text(
+                                text = stringResource(
+                                    R.string.provider_key_unpriced_extra,
+                                    usageDisplay.extraUnpricedRequests,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        usageDisplay.legacyUsdText?.let { legacyUsdText ->
+                            Text(
+                                text = stringResource(
+                                    R.string.provider_key_legacy_usd,
+                                    legacyUsdText,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
                             text = stringResource(
                                 R.string.provider_key_usage,

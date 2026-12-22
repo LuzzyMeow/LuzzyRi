@@ -1,15 +1,16 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.data.files.FileUtils
 import me.rerere.workspace.WorkspaceFileEntry
 
 /**
  * 工作区文件的粗略分类, 用于决定点击文件时的行为:
  * - TEXT / IMAGE: 应用内预览
- * - PDF / WORD / SPREADSHEET / PRESENTATION / AUDIO / VIDEO: 应用内预览页
+ * - PDF / WORD / SPREADSHEET / PRESENTATION / AUDIO / VIDEO / ARCHIVE: 应用内预览页
  * - OTHER: 交给系统应用打开
  */
 enum class WorkspaceFileType {
-    TEXT, IMAGE, PDF, WORD, SPREADSHEET, PRESENTATION, AUDIO, VIDEO, OTHER
+    TEXT, IMAGE, PDF, WORD, SPREADSHEET, PRESENTATION, AUDIO, VIDEO, ARCHIVE, OTHER
 }
 
 private val IMAGE_EXTENSIONS = setOf(
@@ -44,6 +45,7 @@ fun WorkspaceFileEntry.detectFileType(): WorkspaceFileType {
         ext in AUDIO_EXTENSIONS -> WorkspaceFileType.AUDIO
         ext in VIDEO_EXTENSIONS -> WorkspaceFileType.VIDEO
         ext in TEXT_EXTENSIONS -> WorkspaceFileType.TEXT
+        FileUtils.isArchiveFileName(name) -> WorkspaceFileType.ARCHIVE
         else -> WorkspaceFileType.OTHER
     }
 }
@@ -60,6 +62,7 @@ fun String.previewFileType(): WorkspaceFileType {
         ext in AUDIO_EXTENSIONS -> WorkspaceFileType.AUDIO
         ext in VIDEO_EXTENSIONS -> WorkspaceFileType.VIDEO
         ext in TEXT_EXTENSIONS -> WorkspaceFileType.TEXT
+        FileUtils.isArchiveFileName(this) -> WorkspaceFileType.ARCHIVE
         else -> WorkspaceFileType.OTHER
     }
 }

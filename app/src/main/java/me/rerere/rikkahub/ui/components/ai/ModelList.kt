@@ -81,6 +81,7 @@ import me.rerere.hugeicons.stroke.Image03
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Text
 import me.rerere.hugeicons.stroke.Tools
+import me.rerere.hugeicons.stroke.Voice
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -883,8 +884,13 @@ fun ModelModalityTag(model: Model) {
                 imageVector = when (modality) {
                     Modality.TEXT -> HugeIcons.Text
                     Modality.IMAGE -> HugeIcons.Image03
+                    Modality.AUDIO -> HugeIcons.Voice
                 },
-                contentDescription = null,
+                contentDescription = stringResource(when (modality) {
+                    Modality.TEXT -> R.string.setting_provider_page_text
+                    Modality.IMAGE -> R.string.setting_provider_page_image
+                    Modality.AUDIO -> R.string.setting_provider_page_audio
+                }),
                 modifier = Modifier
                     .size(LocalTextStyle.current.lineHeight.toDp())
                     .padding(1.dp)
@@ -895,11 +901,12 @@ fun ModelModalityTag(model: Model) {
             contentDescription = null,
             modifier = Modifier.size(LocalTextStyle.current.lineHeight.toDp())
         )
-        model.outputModalities.fastForEach { modality ->
+        model.outputModalities.filter { it != Modality.AUDIO }.fastForEach { modality ->
             Icon(
                 imageVector = when (modality) {
                     Modality.TEXT -> HugeIcons.Text
                     Modality.IMAGE -> HugeIcons.Image03
+                    Modality.AUDIO -> HugeIcons.Voice
                 },
                 contentDescription = null,
                 modifier = Modifier

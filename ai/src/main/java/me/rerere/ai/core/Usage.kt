@@ -10,6 +10,8 @@ data class TokenUsage(
     val totalTokens: Int = 0,
     /** 写入提示词缓存的 token 数（如 Claude cache_creation_input_tokens）。 */
     val cacheWriteTokens: Int = 0,
+    /** 按缓存写入 TTL（分钟）拆分的 token 数。 */
+    val cacheWriteTtlTokens: Map<Int, Int> = emptyMap(),
 )
 
 /**
@@ -38,12 +40,14 @@ fun TokenUsage?.merge(other: TokenUsage): TokenUsage {
     } else {
         this?.cacheWriteTokens ?: 0
     }
+    val cacheWriteTtlTokens = (this?.cacheWriteTtlTokens.orEmpty() + other.cacheWriteTtlTokens.filterValues { it > 0 })
     return TokenUsage(
         promptTokens = promptTokens,
         completionTokens = completionTokens,
         totalTokens = totalTokens,
         cachedTokens = cachedTokens,
         cacheWriteTokens = cacheWriteTokens,
+        cacheWriteTtlTokens = cacheWriteTtlTokens,
     )
 }
 
@@ -59,5 +63,8 @@ fun TokenUsage?.sum(other: TokenUsage?): TokenUsage? {
         cachedTokens = cachedTokens + other.cachedTokens,
         totalTokens = totalTokens + other.totalTokens,
         cacheWriteTokens = cacheWriteTokens + other.cacheWriteTokens,
+        cacheWriteTtlTokens = (cacheWriteTtlTokens.keys + other.cacheWriteTtlTokens.keys).associateWith { ttl ->
+            (cacheWriteTtlTokens[ttl] ?: 0) + (other.cacheWriteTtlTokens[ttl] ?: 0)
+        },
     )
 }

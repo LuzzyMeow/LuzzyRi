@@ -5,6 +5,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.rtk.RtkCompressor
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.utils.JsonInstant
 
 data class MaskResult(
@@ -61,7 +62,8 @@ object CompactionMasker {
             if (index >= keepFrom) return@mapIndexed message
             val parts = message.parts.map { part ->
                 if (part !is UIMessagePart.Tool) return@map part
-                if (part.toolName in excludedTools) return@map part
+                val effectiveToolCall = resolveEffectiveToolCall(part)
+                if (effectiveToolCall.toolName in excludedTools) return@map part
                 val texts = part.output.filterIsInstance<UIMessagePart.Text>()
                 if (texts.isEmpty() || texts.sumOf { it.text.length } < maskChars) return@map part
                 if (texts.any { isErrorText(it.text) || it.text.contains("[$marker ") }) return@map part
@@ -73,7 +75,7 @@ object CompactionMasker {
                     val beforeTokens = RtkCompressor.estimateTokens(output.text)
                     val maskedText = maskText(
                         text = output.text,
-                        toolName = part.toolName,
+                        toolName = effectiveToolCall.toolName,
                         toolCallId = part.toolCallId,
                         messageId = message.id.toString(),
                         headChars = headChars,

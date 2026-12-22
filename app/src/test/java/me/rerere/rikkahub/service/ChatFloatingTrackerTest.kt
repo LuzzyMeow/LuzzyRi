@@ -2,6 +2,8 @@ package me.rerere.rikkahub.service
 
 import me.rerere.rikkahub.service.ChatFloatingTracker.Action
 import me.rerere.rikkahub.service.ChatFloatingTracker.TrackingState
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.INVOKE_TOOL_TOOL_NAME
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -13,6 +15,17 @@ class ChatFloatingTrackerTest {
 
     private fun reduce(vararg actions: Action): TrackingState =
         actions.fold(TrackingState()) { state, action -> state.reduce(action) }
+
+    @Test
+    fun dynamic_phone_use_is_detected_for_auto_expansion() {
+        val wrappedPhoneUse = UIMessagePart.Tool(
+            toolCallId = "wrapped-phone-use",
+            toolName = INVOKE_TOOL_TOOL_NAME,
+            input = """{"name":"phone_use","arguments":"{\"action\":\"tap\"}"}""",
+        )
+
+        assertEquals(true, wrappedPhoneUse.isPhoneUseToolCall())
+    }
 
     @Test
     fun `conversation already generating when going to background becomes the target`() {

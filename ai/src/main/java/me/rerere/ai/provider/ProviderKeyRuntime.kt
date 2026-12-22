@@ -9,48 +9,50 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import me.rerere.ai.core.TokenUsage
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import me.rerere.common.http.await
 import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.max
 import kotlin.uuid.Uuid
 
 @Serializable
 data class ProviderKeyUsage(
-    val spentUsd: Double = 0.0,
+    @SerialName("spentUsd") val legacySpentUsd: Double = 0.0,
+    val spentCnyMicros: Long = 0,
     val requests: Long = 0,
+    val pricedRequests: Long = 0,
+    val unpricedRequests: Long = 0,
     val promptTokens: Long = 0,
     val completionTokens: Long = 0,
-)
+    val cachedTokens: Long = 0,
+    val cacheWriteTokens: Long = 0,
+) {
+    @Deprecated("Use legacySpentUsd for the old USD field or spentCnyMicros for current accounting.")
+    val spentUsd: Double
+        get() = legacySpentUsd
+}
 
 /**
  * 多密钥轮换的并发与消费运行时。
  *
  * - 请求按密钥列表配置顺序轮换，选中的密钥会独占一个并发槽直到流结束；
  * - 游标记录「上次成功分配出去的 Key ID」，不用候选列表下标（候选子集随协议/工具过滤变化会错位）；
- * - 消费金额按站点 `/api/status` 与 `/api/pricing` 的公开倍率估算，仅用于本机停用密钥；
+ * - 消费金额按请求模型价格在本机以 CNY 估算，并用于停用超预算密钥；
  * - 运行数据独立持久化，不写入设置，也不与 LuzzyRP 同步。
  *
  * 主构造器接受运行数据文件，便于在不依赖 Android Context 的单元测试中验证轮换语义。
  */
 class ProviderKeyRuntime internal constructor(
     private val file: File,
-    private val client: OkHttpClient,
+    @Suppress("UNUSED_PARAMETER") client: OkHttpClient,
     private val acquireTimeoutMs: Long = ACQUIRE_TIMEOUT_MS,
     private val acquirePollMs: Long = ACQUIRE_POLL_MS,
 ) {
@@ -62,7 +64,7 @@ class ProviderKeyRuntime internal constructor(
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
     private val scheduler = ProviderKeyScheduler { providerId, entry -> isOverBudget(providerId, entry) }
-    private val pricingCache = ConcurrentHashMap<String, CachedPricing>()
+    private val modelFailures = ConcurrentHashMap<ModelFailureKey, CachedModelFailure>()
     private val _usage = MutableStateFlow(loadUsage())
 
     val usage: StateFlow<Map<String, ProviderKeyUsage>> = _usage.asStateFlow()
@@ -71,11 +73,69 @@ class ProviderKeyRuntime internal constructor(
         _usage.value[runtimeKey(providerId, keyId)] ?: ProviderKeyUsage()
 
     /**
+     * Move recently failing keys behind keys that have not failed this model. If every remaining key is cached,
+     * allow them all as a liveness probe so permission changes are observed immediately on a later request.
+     */
+    internal fun candidatesForModel(
+        providerId: Uuid,
+        modelId: String,
+        entries: List<ProviderKeyEntry>,
+        excludedKeyIds: Set<Uuid> = emptySet(),
+    ): List<ProviderKeyEntry> {
+        val candidates = entries.filterNot { it.id in excludedKeyIds }
+        if (candidates.isEmpty()) return emptyList()
+
+        val now = System.currentTimeMillis()
+        pruneExpiredModelFailures(now)
+        val available = candidates.filter { entry ->
+            val key = ModelFailureKey(providerId, modelId, entry.id)
+            val failure = modelFailures[key] ?: return@filter true
+            when {
+                failure.expiresAt <= now || failure.signature != failureSignature(entry) -> {
+                    modelFailures.remove(key, failure)
+                    true
+                }
+
+                else -> false
+            }
+        }
+        return available.ifEmpty { candidates }
+    }
+
+    internal fun recordModelFailure(providerId: Uuid, modelId: String, entry: ProviderKeyEntry) {
+        val now = System.currentTimeMillis()
+        pruneExpiredModelFailures(now)
+        modelFailures[ModelFailureKey(providerId, modelId, entry.id)] =
+            CachedModelFailure(
+                signature = failureSignature(entry),
+                expiresAt = now + MODEL_FAILURE_TTL_MS,
+            )
+    }
+
+    internal fun clearModelFailure(providerId: Uuid, modelId: String, entry: ProviderKeyEntry) {
+        modelFailures.remove(ModelFailureKey(providerId, modelId, entry.id))
+    }
+
+    private fun failureSignature(entry: ProviderKeyEntry): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(entry.key.toByteArray(Charsets.UTF_8))
+        val keyFingerprint = digest.joinToString("") { byte ->
+            (byte.toInt() and 0xff).toString(16).padStart(2, '0')
+        }
+        return entry.protocol.name + ":" + keyFingerprint
+    }
+
+    private fun pruneExpiredModelFailures(now: Long) {
+        modelFailures.forEach { (key, failure) ->
+            if (failure.expiresAt <= now) modelFailures.remove(key, failure)
+        }
+    }
+
+    /**
      * 取得一个密钥租约。
      *
      * 扫描、预算/并发槽检查、占槽与游标推进都在 [ProviderKeyScheduler.tryClaim] 的同一个短临界区里完成，
      * 因此不会出现「两个请求同时选中同一个 Key」或「游标回写互相覆盖」；
-     * HTTP、价格查询与等待都在临界区之外。失败或忙等不推进游标，忙等每轮都从当前游标重新扫描。
+     * 网络请求与等待都在临界区之外。失败或忙等不推进游标，忙等每轮都从当前游标重新扫描。
      */
     suspend fun acquire(providerId: Uuid, entries: List<ProviderKeyEntry>): Lease {
         val usable = entries.filter { it.enabled && it.key.isNotBlank() }
@@ -101,25 +161,33 @@ class ProviderKeyRuntime internal constructor(
 
     suspend fun record(
         providerId: Uuid,
-        entry: ProviderKeyEntry,
-        baseUrl: String,
-        modelId: String,
+        keyId: Uuid,
         usage: TokenUsage,
+        priceConfig: ModelPriceConfig?,
     ) {
-        if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
-        val cost = if (entry.spendLimit > 0.0) {
-            runCatching { estimateCost(baseUrl, entry.key, modelId, usage) }.getOrDefault(0.0)
-        } else {
-            0.0
-        }
+        val hasUsage = usage.promptTokens > 0 ||
+            usage.completionTokens > 0 ||
+            usage.cachedTokens > 0 ||
+            usage.cacheWriteTokens > 0 ||
+            usage.totalTokens > 0 ||
+            usage.cacheWriteTtlTokens.values.any { it > 0 }
+        if (!hasUsage) return
+
+        val pricing = ModelPricingCalculator.calculate(priceConfig, usage)
         mutex.withLock {
-            val key = runtimeKey(providerId, entry.id)
+            val key = runtimeKey(providerId, keyId)
             val current = _usage.value[key] ?: ProviderKeyUsage()
+            val priced = pricing as? ModelPricingResult.Priced
             val next = current.copy(
-                spentUsd = current.spentUsd + cost,
+                spentCnyMicros = priced?.let { saturatingAdd(current.spentCnyMicros, it.microCny) }
+                    ?: current.spentCnyMicros,
                 requests = current.requests + 1,
-                promptTokens = current.promptTokens + usage.promptTokens,
-                completionTokens = current.completionTokens + usage.completionTokens,
+                pricedRequests = current.pricedRequests + if (priced == null) 0 else 1,
+                unpricedRequests = current.unpricedRequests + if (priced == null) 1 else 0,
+                promptTokens = current.promptTokens + usage.promptTokens.coerceAtLeast(0),
+                completionTokens = current.completionTokens + usage.completionTokens.coerceAtLeast(0),
+                cachedTokens = current.cachedTokens + usage.cachedTokens.coerceAtLeast(0),
+                cacheWriteTokens = current.cacheWriteTokens + usage.cacheWriteTokens.coerceAtLeast(0),
             )
             val updated = _usage.value + (key to next)
             _usage.value = updated
@@ -138,89 +206,23 @@ class ProviderKeyRuntime internal constructor(
 
     private fun isOverBudget(providerId: String, entry: ProviderKeyEntry): Boolean {
         if (entry.spendLimit <= 0.0) return false
-        val spent = _usage.value["$providerId/${entry.id}"]?.spentUsd ?: 0.0
-        return spent >= entry.spendLimit
+        val spent = _usage.value[providerId + "/" + entry.id]?.spentCnyMicros ?: 0L
+        val limitMicros = runCatching {
+            BigDecimal.valueOf(entry.spendLimit)
+                .multiply(BigDecimal("1000000"))
+                .setScale(0, RoundingMode.HALF_UP)
+        }.getOrNull() ?: return false
+        return BigDecimal.valueOf(spent) >= limitMicros
     }
 
-    private suspend fun estimateCost(
-        baseUrl: String,
-        apiKey: String,
-        modelId: String,
-        usage: TokenUsage,
-    ): Double {
-        val origin = baseUrl.toHttpUrlOrNull()?.let { url ->
-            url.newBuilder().encodedPath("/").query(null).fragment(null).build().toString().trimEnd('/')
-        } ?: return 0.0
-        val cached = pricingCache[origin]
-        val pricing = if (cached != null && System.currentTimeMillis() - cached.loadedAt < PRICING_TTL_MS) {
-            cached.pricing
+    private fun saturatingAdd(current: Long, amount: Long): Long {
+        val nonnegativeCurrent = current.coerceAtLeast(0)
+        return if (amount > Long.MAX_VALUE - nonnegativeCurrent) {
+            Long.MAX_VALUE
         } else {
-            fetchPricing(origin, apiKey).also { pricingCache[origin] = CachedPricing(it) }
+            nonnegativeCurrent + amount
         }
-        val model = pricing.modelFor(modelId) ?: return 0.0
-        if (model.fixedPriceUsd > 0.0) return model.fixedPriceUsd
-        val cacheWriteTokens = usage.cacheWriteTokens.coerceAtLeast(0)
-        val inputTokens = max(0, usage.promptTokens - usage.cachedTokens - cacheWriteTokens)
-        val cachedTokens = usage.cachedTokens.coerceAtLeast(0)
-        return inputTokens * model.inputPerTokenUsd +
-            cachedTokens * model.cachedPerTokenUsd +
-            // 价格表暂无独立的 cache write 单价，按普通 input 价计入，不遗漏这部分用量
-            cacheWriteTokens * model.inputPerTokenUsd +
-            usage.completionTokens * model.outputPerTokenUsd
     }
-
-    private suspend fun fetchPricing(origin: String, apiKey: String): PricingSnapshot =
-        withContext(Dispatchers.IO) {
-            val quotaPerUnit = runCatching { fetchQuotaPerUnit(origin, apiKey) }.getOrDefault(500_000.0)
-            val request = Request.Builder()
-                .url("$origin/api/pricing")
-                .header("Authorization", "Bearer $apiKey")
-                .get()
-                .build()
-            val body = client.newCall(request).await().use { response ->
-                if (!response.isSuccessful) return@withContext PricingSnapshot(emptyMap())
-                response.body?.string().orEmpty()
-            }
-            val data = runCatching {
-                json.parseToJsonElement(body).jsonObject["data"]?.jsonArray
-            }.getOrNull() ?: return@withContext PricingSnapshot(emptyMap())
-            val models = data.mapNotNull { element ->
-                val objectValue = runCatching { element.jsonObject }.getOrNull() ?: return@mapNotNull null
-                val name = objectValue.string("model_name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val quotaType = objectValue.long("quota_type") ?: 0L
-                val modelRatio = objectValue.double("model_ratio") ?: 0.0
-                val completionRatio = objectValue.double("completion_ratio") ?: 1.0
-                val cacheRatio = objectValue.double("cache_ratio") ?: 0.0
-                val fixedPrice = objectValue.double("model_price") ?: 0.0
-                val inputPerToken = if (modelRatio > 0.0) modelRatio / quotaPerUnit else 0.0
-                val model = ModelPricing(
-                    name = name,
-                    inputPerTokenUsd = inputPerToken,
-                    outputPerTokenUsd = inputPerToken * completionRatio,
-                    cachedPerTokenUsd = inputPerToken * cacheRatio,
-                    fixedPriceUsd = if (quotaType == 1L) fixedPrice else 0.0,
-                )
-                name to model
-            }.toMap()
-            PricingSnapshot(models)
-        }
-
-    private suspend fun fetchQuotaPerUnit(origin: String, apiKey: String): Double =
-        withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url("$origin/api/status")
-                .header("Authorization", "Bearer $apiKey")
-                .get()
-                .build()
-            client.newCall(request).await().use { response ->
-                if (!response.isSuccessful) return@withContext 500_000.0
-                val body = response.body?.string().orEmpty()
-                val data = runCatching {
-                    json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
-                }.getOrNull()
-                data?.double("quota_per_unit")?.takeIf { it > 0.0 } ?: 500_000.0
-            }
-        }
 
     private fun loadUsage(): Map<String, ProviderKeyUsage> = runCatching {
         if (!file.isFile) return emptyMap()
@@ -251,42 +253,17 @@ class ProviderKeyRuntime internal constructor(
         }
     }
 
-    private data class CachedPricing(val pricing: PricingSnapshot, val loadedAt: Long = System.currentTimeMillis())
+    private data class ModelFailureKey(val providerId: Uuid, val modelId: String, val keyId: Uuid)
 
-    private data class PricingSnapshot(val models: Map<String, ModelPricing>) {
-        fun modelFor(modelId: String): ModelPricing? {
-            models[modelId]?.let { return it }
-            val lower = modelId.lowercase()
-            return models.values
-                .filter { it.name.lowercase().endsWith(lower) || lower.endsWith(it.name.lowercase()) }
-                .maxByOrNull { it.name.length }
-        }
-    }
-
-    private data class ModelPricing(
-        val name: String,
-        val inputPerTokenUsd: Double,
-        val outputPerTokenUsd: Double,
-        val cachedPerTokenUsd: Double,
-        val fixedPriceUsd: Double,
-    )
+    private data class CachedModelFailure(val signature: String, val expiresAt: Long)
 
     private fun runtimeKey(providerId: Uuid, keyId: Uuid): String = "$providerId/$keyId"
-
-    private fun JsonObject.string(name: String): String? =
-        runCatching { this[name]?.jsonPrimitive?.contentOrNull }.getOrNull()
-
-    private fun JsonObject.double(name: String): Double? =
-        runCatching { this[name]?.jsonPrimitive?.doubleOrNull }.getOrNull()
-
-    private fun JsonObject.long(name: String): Long? =
-        runCatching { this[name]?.jsonPrimitive?.longOrNull }.getOrNull()
 
     private companion object {
         const val RUNTIME_FILE_NAME = "provider-key-runtime.json"
         const val ACQUIRE_TIMEOUT_MS = 30_000L
         const val ACQUIRE_POLL_MS = 80L
-        const val PRICING_TTL_MS = 10 * 60 * 1000L
+        const val MODEL_FAILURE_TTL_MS = 5 * 60 * 1000L
     }
 }
 

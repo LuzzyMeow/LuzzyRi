@@ -1,5 +1,7 @@
 package me.rerere.ai.core
 
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -39,5 +41,41 @@ class TokenUsageTest {
 
         assertEquals(2, start.merge(delta).cacheWriteTokens)
         assertEquals(5, start.sum(TokenUsage(promptTokens = 10, cacheWriteTokens = 3))!!.cacheWriteTokens)
+    }
+
+    @Test
+    fun mergeKeepsCacheWriteTtlBucketsWhenLaterSnapshotOnlyHasOutput() {
+        val start = TokenUsage(
+            promptTokens = 20,
+            cacheWriteTokens = 8,
+            cacheWriteTtlTokens = mapOf(5 to 3, 60 to 5),
+        )
+
+        assertEquals(
+            mapOf(5 to 3, 60 to 5),
+            start.merge(TokenUsage(completionTokens = 4)).cacheWriteTtlTokens,
+        )
+    }
+
+    @Test
+    fun mergeUpdatesNonzeroCacheWriteBucketsAndSumAccumulatesThem() {
+        val first = TokenUsage(cacheWriteTokens = 5, cacheWriteTtlTokens = mapOf(5 to 2, 60 to 3))
+        val latest = TokenUsage(cacheWriteTokens = 7, cacheWriteTtlTokens = mapOf(5 to 4))
+
+        assertEquals(mapOf(5 to 4, 60 to 3), first.merge(latest).cacheWriteTtlTokens)
+        assertEquals(
+            mapOf(5 to 6, 60 to 3),
+            first.sum(TokenUsage(cacheWriteTtlTokens = mapOf(5 to 4)))!!.cacheWriteTtlTokens,
+        )
+    }
+
+    @Test
+    fun oldUsageJsonDefaultsCacheWriteTtlBucketsToEmpty() {
+        val usage = Json.decodeFromString<TokenUsage>(
+            """{"promptTokens":12,"completionTokens":3,"cachedTokens":4,"totalTokens":15,"cacheWriteTokens":2}""",
+        )
+
+        assertEquals(2, usage.cacheWriteTokens)
+        assertEquals(emptyMap<Int, Int>(), usage.cacheWriteTtlTokens)
     }
 }

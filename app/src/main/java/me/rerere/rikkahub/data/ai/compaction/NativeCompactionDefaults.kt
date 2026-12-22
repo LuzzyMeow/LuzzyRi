@@ -1,6 +1,6 @@
 package me.rerere.rikkahub.data.ai.compaction
 
-/** Mirrors dsh-compaction-weave 0.7.2 defaults; no user-facing settings. */
+/** Mirrors dsh-compaction-weave 0.7.2 defaults; user threshold overrides are resolved separately. */
 object NativeCompactionDefaults {
     const val THRESHOLD_RATIO = 0.8
     const val MINIMUM_REDUCTION_RATIO = 0.2

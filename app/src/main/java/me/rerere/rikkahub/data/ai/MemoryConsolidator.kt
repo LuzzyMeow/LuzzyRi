@@ -28,6 +28,7 @@ import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.createMemoryConversationTools
 import me.rerere.rikkahub.data.ai.tools.dialogueMessages
 import me.rerere.rikkahub.data.ai.tools.memoryWritePath
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.data.ai.tools.normalizeFact
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -567,7 +568,9 @@ internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(
     val maxLength = if (message.role == MessageRole.USER) userLength else assistantLength
     val text = message.toText().trim().let { if (it.length > maxLength) it.take(maxLength) + "..." else it }
     val memoryWrites = message.getTools().mapNotNull { tool ->
-        tool.memoryWritePath()?.let { "[assistant updated memory: ${tool.toolName} $it]" }
+        tool.memoryWritePath()?.let { path ->
+            "[assistant updated memory: " + resolveEffectiveToolCall(tool).toolName + " " + path + "]"
+        }
     }
     val evidence = evidenceId(position, message)?.let { " $it" }.orEmpty()
     listOfNotNull("[${message.role.name} #$position$evidence]: $text".takeIf { text.isNotEmpty() }) + memoryWrites

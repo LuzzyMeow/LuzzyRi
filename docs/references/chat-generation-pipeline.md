@@ -135,9 +135,9 @@ onSuccess
 
 ## 阶段四：工具系统
 
-### 工具注册顺序
+### 完整注册表与模型可见工具
 
-`handleMessageComplete()` 中按如下顺序构建工具列表：
+`ChatToolFactory` 为一次请求建立完整真实工具注册表。下列分类描述应用侧可执行工具来源，不代表每个模式都会把完整 schema 直接放入模型请求：
 
 1. **Search Tools**（`createSearchTools`）— 当 `settings.enableWebSearch = true` 时
 2. **Local Tools**（`localTools.getTools(assistant.localTools)`）— 按助手配置启用：
@@ -153,6 +153,10 @@ onSuccess
 6. **MCP Tools** — 所有已连接 MCP 服务器的工具，命名格式 `mcp__{serverName}__{toolName}`
 7. **Memory Tools**（`buildMemoryTools`，内置于 GenerationHandler）— `enableMemory = true` 时，支持记忆的增删改
 
+NORMAL 正文存在非 eager 目录项时，模型请求使用固定顺序的 `discover_tools`、`load_tools`、`invoke_tool` 三项 meta-tools，并保留 `ask_user` 及已注册时的 `group_speak` / `group_pass` eager 工具。真实工具仍留在 `AgentRequest.tools` 注册表；`exposedTools` 控制本步模型看到的集合。动态发现的词项检索、schema 加载与实时授权校验见 [dynamic-tools.md](../dynamic-tools.md)。无动态目录项时不加 meta-tools。
+
+RP 正文仍按既有顺序向模型暴露直接工具 schema。RP analysis 使用空工具列表。子代理只在 NORMAL 且角色系统分组的 AgentTeam 工具开关开启时注册；lead inbox 也只在相同 gate 且非 analysis 请求时消费。
+
 ### 工具审批状态机
 
 ```
@@ -166,6 +170,8 @@ Pending ──── 用户操作 ────► Approved → 执行工具
 
 审批流程由 `ChatService.handleToolApproval()` 触发，更新状态后重新调用 `handleMessageComplete()`，`GenerationHandler` 检测到
 `canResumeExecution` 的 Tool 后直接跳过本轮生成，进入工具执行阶段。
+
+动态入口 `invoke_tool` 先解析回真实工具及参数，再按真实工具的 `needsApproval()` 进入同一审批流程。批准后仍经同一 tool call 恢复执行，并保留批次配对、取消状态、多模态工具结果与原有前端真实工具名映射。
 
 ### 工具输出截断
 

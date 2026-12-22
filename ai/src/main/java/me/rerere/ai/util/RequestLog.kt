@@ -10,5 +10,15 @@ import me.rerere.ai.BuildConfig
  * 免得为了一行日志把整个请求再序列化一遍。
  */
 internal inline fun logRequestBody(tag: String, name: String, body: () -> String) {
-    if (BuildConfig.DEBUG) Log.i(tag, "$name: ${body()}")
+    requestLogBody(BuildConfig.DEBUG, body)?.let { Log.i(tag, "$name: $it") }
 }
+
+/** Logs an already serialized request body without encoding the request object a second time. */
+internal fun logRequestBody(tag: String, name: String, body: String) {
+    if (BuildConfig.DEBUG) Log.i(tag, "$name: ${requestLogContent(body)}")
+}
+
+internal inline fun requestLogBody(debug: Boolean, body: () -> String): String? =
+    if (debug) body() else null
+
+internal fun requestLogContent(serializedBody: String): String = serializedBody

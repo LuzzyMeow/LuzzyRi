@@ -136,4 +136,52 @@ class WorkspaceReminderTransformerTest {
         assertTrue(twice.first().toText().contains(prompt))
         assertTrue(twice === once)
     }
+
+    @Test
+    fun `upload file index maps original names to bounded upload paths`() {
+        val index = buildUploadFileIndex(
+            listOf(
+                UploadFileIndexItem("报告<1>.pdf", "/upload/报告_1_.pdf", 2048, "application/pdf"),
+                UploadFileIndexItem("notes.txt", "/upload/notes.txt", 10, "text/plain"),
+                UploadFileIndexItem("outside", "/etc/passwd", 1, "text/plain"),
+            )
+        )!!
+        assertTrue(index.startsWith("<upload_files>"))
+        assertTrue(index.endsWith("</upload_files>"))
+        assertTrue(index.contains("- \"报告&lt;1&gt;.pdf\" → /upload/报告_1_.pdf (2048 bytes, application/pdf)"))
+        assertTrue(index.contains("- \"notes.txt\" → /upload/notes.txt (10 bytes, text/plain)"))
+        assertFalse(index.contains("/etc/passwd"))
+        assertNull(buildUploadFileIndex(emptyList()))
+    }
+
+    @Test
+    fun `upload file index respects entry and character limits`() {
+        val items = (0 until 60).map { index ->
+            val name = "file-%02d.txt".format(index)
+            UploadFileIndexItem(name, "/upload/$name", index.toLong())
+        }
+        val limited = buildUploadFileIndex(items, maxEntries = 10, maxChars = 10_000)!!
+        assertTrue(limited.contains("- \"file-00.txt\""))
+        assertFalse(limited.contains("- \"file-10.txt\""))
+        assertTrue(limited.contains("more upload file(s) not shown"))
+
+        val short = buildUploadFileIndex(items, maxEntries = 40, maxChars = 160)
+        assertTrue(short == null || short.length <= 160)
+    }
+
+    @Test
+    fun `upload files reminder replaces tail instead of duplicating`() {
+        val base = listOf(UIMessage.system("sys"), UIMessage.user("hello"))
+
+        val first = base.withUploadFilesReminder("<upload_files>a</upload_files>")
+        val again = first.withUploadFilesReminder("<upload_files>a</upload_files>")
+        val replaced = again.withUploadFilesReminder("<upload_files>b</upload_files>")
+
+        assertEquals(3, first.size)
+        assertTrue(first.last().isSynthetic)
+        assertTrue(again === first)
+        assertEquals(3, replaced.size)
+        assertTrue(replaced.last().toText().contains("<upload_files>b</upload_files>"))
+        assertEquals(1, replaced.count { it.toText().contains("<upload_files>") })
+    }
 }

@@ -193,6 +193,7 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
             totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
             cacheWriteTokens = cachedCreationTokens,
+            cacheWriteTtlTokens = usageJson.cacheWriteTtlTokens(),
         )
     }
 
@@ -201,4 +202,17 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
         val id: String,
         val metadata: JsonObject? = null,
     )
+}
+
+internal fun JsonObject.cacheWriteTtlTokens(): Map<Int, Int> {
+    val cacheCreation = runCatching { this["cache_creation"]?.jsonObject }.getOrNull() ?: return emptyMap()
+    return listOf(
+        "ephemeral_5m_input_tokens" to 5,
+        "ephemeral_1h_input_tokens" to 60,
+    ).mapNotNull { (field, ttlMinutes) ->
+        runCatching { cacheCreation[field]?.jsonPrimitive?.intOrNull }
+            .getOrNull()
+            ?.takeIf { it > 0 }
+            ?.let { ttlMinutes to it }
+    }.toMap()
 }

@@ -16,6 +16,7 @@ import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillPackageFiles
 import me.rerere.rikkahub.data.skills.SkillRevisionRecord
+import me.rerere.rikkahub.data.skills.withNormalizedSkillBinding
 import java.io.File
 import kotlin.uuid.Uuid
 
@@ -239,13 +240,7 @@ class SkillDetailVM(
                     settings.copy(
                         assistants = settings.assistants.map { assistant ->
                             if (assistant.id == assistantId) {
-                                assistant.copy(
-                                    enabledSkills = if (enabled) {
-                                        assistant.enabledSkills + skillName
-                                    } else {
-                                        assistant.enabledSkills - skillName
-                                    },
-                                )
+                                assistant.withNormalizedSkillBinding(skillName, bound = enabled)
                             } else {
                                 assistant
                             }

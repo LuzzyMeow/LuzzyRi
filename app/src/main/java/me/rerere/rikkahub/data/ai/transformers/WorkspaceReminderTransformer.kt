@@ -5,11 +5,15 @@ import kotlinx.coroutines.CancellationException
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.files.FileFolders
+import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.workspace.WorkspaceLayout
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceShellStatus
+import org.koin.java.KoinJavaComponent.getKoin
 import java.io.ByteArrayOutputStream
 import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
@@ -63,7 +67,29 @@ class WorkspaceReminderTransformer(
             workspaceId = if (workspace.isSsh()) null else workspaceId,
             cwd = ctx.workspaceCwd,
         )
-        return withStatic.withWorkspaceCwdReminder(cwdContext)
+        val uploadIndex = if (workspace.isSsh()) null else loadUploadFileIndex()
+        return withStatic
+            .withWorkspaceCwdReminder(cwdContext)
+            .withUploadFilesReminder(uploadIndex)
+    }
+
+    private suspend fun loadUploadFileIndex(): String? {
+        val filesManager = runCatching { getKoin().get<FilesManager>() }.getOrNull() ?: return null
+        val files = runCatching { filesManager.list(FileFolders.UPLOAD) }.getOrNull() ?: return null
+        return buildUploadFileIndex(files.mapNotNull { toUploadIndexItem(it) })
+    }
+
+    private fun toUploadIndexItem(entity: ManagedFileEntity): UploadFileIndexItem? {
+        val relative = entity.relativePath
+        if (!relative.startsWith("${FileFolders.UPLOAD}/")) return null
+        val fileName = relative.removePrefix("${FileFolders.UPLOAD}/")
+        if (fileName.isBlank()) return null
+        return UploadFileIndexItem(
+            displayName = entity.displayName,
+            uploadPath = "/upload/$fileName",
+            sizeBytes = entity.sizeBytes,
+            mimeType = entity.mimeType,
+        )
     }
 
     private suspend fun buildStaticAgentsPrompt(workspaceId: String): String {
@@ -158,6 +184,78 @@ internal fun List<UIMessage>.withWorkspaceCwdReminder(cwdContext: String?): List
         return this
     }
     return filterNot { it.isWorkspaceCwdReminder() } + UIMessage.user(cwdContext).copy(isSynthetic = true)
+}
+
+internal data class UploadFileIndexItem(
+    val displayName: String,
+    val uploadPath: String,
+    val sizeBytes: Long,
+    val mimeType: String = "",
+)
+
+private const val MAX_UPLOAD_INDEX_ENTRIES = 40
+private const val MAX_UPLOAD_INDEX_CHARS = 4_000
+
+internal fun buildUploadFileIndex(
+    items: List<UploadFileIndexItem>,
+    maxEntries: Int = MAX_UPLOAD_INDEX_ENTRIES,
+    maxChars: Int = MAX_UPLOAD_INDEX_CHARS,
+): String? {
+    val valid = items
+        .filter { it.uploadPath.startsWith("/upload/") && it.uploadPath.length > "/upload/".length }
+        .sortedWith(compareBy({ it.displayName.lowercase() }, { it.uploadPath }))
+    if (valid.isEmpty()) return null
+    val builder = StringBuilder()
+    builder.appendLine("<upload_files>")
+    builder.appendLine("User-uploaded files mounted read-only at /upload (original name → current path):")
+    var shown = 0
+    for (item in valid) {
+        if (shown >= maxEntries) break
+        val line = "- \"${escapeUploadIndexText(item.displayName, 160)}\" → ${escapeUploadIndexText(item.uploadPath, 220)}" +
+            " (${item.sizeBytes} bytes" +
+            item.mimeType.takeIf { it.isNotBlank() }?.let { ", ${escapeUploadIndexText(it, 80)}" }.orEmpty() +
+            ")"
+        if (builder.length + line.length + 16 > maxChars) break
+        builder.appendLine(line)
+        shown++
+    }
+    if (shown == 0) return null
+    val omitted = valid.size - shown
+    if (omitted > 0) {
+        val note = "- …and $omitted more upload file(s) not shown; list /upload with workspace tools if needed."
+        if (builder.length + note.length + 24 <= maxChars) builder.appendLine(note)
+    }
+    builder.append("</upload_files>")
+    val text = builder.toString()
+    return if (text.length <= maxChars) text else null
+}
+
+private fun escapeUploadIndexText(value: String, maxChars: Int): String {
+    val sanitized = buildString {
+        for (ch in value) {
+            if (ch.isISOControl()) append(' ')
+            else append(ch)
+        }
+    }.trim().take(maxChars)
+    return sanitized
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+}
+
+private fun UIMessage.isUploadFilesReminder(): Boolean =
+    role == MessageRole.USER && isSynthetic &&
+        parts.any { it is UIMessagePart.Text && it.text.trimStart().startsWith("<upload_files>") }
+
+private fun UIMessage.uploadFilesReminderText(): String =
+    parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim()
+
+internal fun List<UIMessage>.withUploadFilesReminder(uploadIndex: String?): List<UIMessage> {
+    if (uploadIndex.isNullOrBlank()) return this
+    val normalized = uploadIndex.trim()
+    if (any { it.isUploadFilesReminder() && it.uploadFilesReminderText() == normalized }) return this
+    return filterNot { it.isUploadFilesReminder() } + UIMessage.user(normalized).copy(isSynthetic = true)
 }
 
 private fun UIMessage.isWorkspaceCwdReminder(): Boolean =
@@ -305,7 +403,7 @@ internal fun buildWorkspacePrompt(
         "- Built-in skills shipped with the app are mounted at `/builtin_skills/<skill-name>/` with the same layout. Treat `/builtin_skills` as READ-ONLY: you may read files and run scripts there, but never modify, overwrite, or delete anything. A skill in `/skills` with the same name overrides the built-in one."
     )
     appendLine(
-        "- Files the user uploaded are mounted at `/upload`. Treat `/upload` as READ-ONLY: read uploaded files from `/upload/<file-name>`, but never modify, overwrite, or delete anything there. If you need to change an uploaded file, copy it into `/workspace` first and edit the copy."
+        "- Files the user uploaded are mounted at `/upload`. Treat `/upload` as READ-ONLY: read uploaded files from `/upload/<file-name>`, but never modify, overwrite, or delete anything there. If you need to change an uploaded file, copy it into `/workspace` first and edit the copy. A bounded index of current uploads is appended in the `<upload_files>` reminder; physical names are cleaned from the original names and may carry a numeric suffix."
     )
     val storageMounts = workspace.storageMountList()
     if (storageMounts.isNotEmpty()) {

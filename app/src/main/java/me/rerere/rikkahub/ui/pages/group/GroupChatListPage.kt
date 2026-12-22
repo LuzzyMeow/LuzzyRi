@@ -13,9 +13,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -30,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,14 +42,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.groups.groupMembers
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.assistant.AssistantVM
+import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.toast.ToastType
 import me.rerere.rikkahub.utils.navigateToChatPage
+import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
 /**
@@ -54,11 +67,17 @@ import org.koin.compose.koinInject
 @Composable
 fun GroupChatListPage() {
     val settingsStore: SettingsStore = koinInject()
+    val assistantVm: AssistantVM = koinViewModel()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
+    val context = LocalContext.current
+    val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val groups = remember(settings.assistants) { settings.assistants.filter { it.isGroup } }
     var showCreate by remember { mutableStateOf(false) }
+    var conversationTarget by remember { mutableStateOf<Assistant?>(null) }
+    var deleteTarget by remember { mutableStateOf<Assistant?>(null) }
+    var expandedMenuGroupId by remember { mutableStateOf<kotlin.uuid.Uuid?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -135,13 +154,40 @@ fun GroupChatListPage() {
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Button(onClick = {
-                                scope.launch {
-                                    settingsStore.update { it.copy(assistantId = group.id) }
-                                    navigateToChatPage(navController)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Button(onClick = {
+                                    scope.launch {
+                                        settingsStore.update { it.copy(assistantId = group.id) }
+                                        conversationTarget = group
+                                    }
+                                }) {
+                                    Text(stringResource(R.string.chat_page_new_chat))
                                 }
-                            }) {
-                                Text(stringResource(R.string.chat_page_new_chat))
+                                androidx.compose.foundation.layout.Box {
+                                    IconButton(onClick = { expandedMenuGroupId = group.id }) {
+                                        Icon(
+                                            imageVector = HugeIcons.MoreVertical,
+                                            contentDescription = stringResource(R.string.more_options),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = expandedMenuGroupId == group.id,
+                                        onDismissRequest = { expandedMenuGroupId = null },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.group_page_delete)) },
+                                            leadingIcon = { Icon(HugeIcons.Delete01, contentDescription = null) },
+                                            colors = MenuDefaults.itemColors(
+                                                textColor = MaterialTheme.colorScheme.error,
+                                                leadingIconColor = MaterialTheme.colorScheme.error,
+                                            ),
+                                            onClick = {
+                                                expandedMenuGroupId = null
+                                                deleteTarget = group
+                                            },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -163,6 +209,42 @@ fun GroupChatListPage() {
                     scope.launch { saveNewGroup(settingsStore, group) }
                 },
             )
+        }
+    }
+
+    GroupChatConversationLauncher(
+        group = conversationTarget,
+        settings = settings,
+        visible = conversationTarget != null,
+        onDismiss = { conversationTarget = null },
+        onCreated = { conversationId ->
+            conversationTarget = null
+            navigateToChatPage(navController, chatId = conversationId)
+        },
+    )
+
+    RikkaConfirmDialog(
+        show = deleteTarget != null,
+        title = stringResource(R.string.group_page_delete_confirm_title),
+        confirmText = stringResource(R.string.delete),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            deleteTarget?.let { target ->
+                deleteTarget = null
+                assistantVm.removeGroup(target) { result ->
+                    if (result.isFailure) {
+                        toaster.show(
+                            message = context.getString(R.string.luzzyri_v250_group_delete_failed, target.name),
+                            type = ToastType.Error,
+                        )
+                    }
+                }
+            }
+        },
+        onDismiss = { deleteTarget = null },
+    ) {
+        deleteTarget?.let { target ->
+            Text(stringResource(R.string.group_page_delete_confirm_text, target.name))
         }
     }
 }

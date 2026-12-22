@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v250_group_models_button">群聊成员模型</string>
+    <string name="luzzyri_v250_group_models_title">群聊成员模型</string>
+    <string name="luzzyri_v250_group_models_desc">为每位成员单独选择聊天模型，只影响该群聊，不会修改角色的个人模型设置。</string>
+    <string name="luzzyri_v250_group_models_members">群聊成员</string>
+    <string name="luzzyri_v250_group_models_following">沿用成员自己的模型设置</string>
+    <string name="luzzyri_v250_group_models_override">使用群聊内单独指定的模型</string>
+    <string name="luzzyri_v250_group_models_route_unavailable">群聊指定模型不可用，当前使用后备模型。</string>
+    <string name="luzzyri_v250_group_models_unavailable">没有可用的聊天模型</string>
+    <string name="luzzyri_v250_group_models_missing">请为每位群聊成员选择可用的聊天模型后再发送。</string>
+    <string name="luzzyri_v250_group_history_rounds">群聊历史轮数</string>
+    <string name="luzzyri_v250_group_history_rounds_desc">每位成员生成时纳入上下文的最近用户轮数。</string>
+    <string name="luzzyri_v250_group_history_rounds_value">%1$d 轮用户消息</string>
+    <string name="luzzyri_v250_group_member_move_up">上移成员</string>
+    <string name="luzzyri_v250_group_member_move_down">下移成员</string>
+    <string name="luzzyri_v250_group_opening_title">选择「%1$s」的群聊开场</string>
+    <string name="luzzyri_v250_group_opening_desc">选择一位成员，以该角色的开场消息开始本次对话。</string>
+    <string name="luzzyri_v250_group_opening_members">可用开场</string>
+    <string name="luzzyri_v250_group_opening_image">含图片</string>
+    <string name="luzzyri_v250_group_opening_video">含视频</string>
+    <string name="luzzyri_v250_group_opening_document">含文件</string>
+    <string name="luzzyri_v250_group_opening_html">含 HTML 格式内容</string>
+    <string name="luzzyri_v250_group_opening_no_text">开场没有可显示的文字预览</string>
+    <string name="luzzyri_v250_group_opening_confirm">开始对话</string>
+    <string name="luzzyri_v250_group_opening_create_failed">群聊会话创建失败，请重试。</string>
+</resources>

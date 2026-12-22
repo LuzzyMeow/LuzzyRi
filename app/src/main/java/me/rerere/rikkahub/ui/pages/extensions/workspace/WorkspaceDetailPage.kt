@@ -297,7 +297,8 @@ fun WorkspaceDetailPage(id: String) {
                                     WorkspaceFileType.SPREADSHEET,
                                     WorkspaceFileType.PRESENTATION,
                                     WorkspaceFileType.AUDIO,
-                                    WorkspaceFileType.VIDEO -> navController.navigate(
+                                    WorkspaceFileType.VIDEO,
+                                    WorkspaceFileType.ARCHIVE -> navController.navigate(
                                         Screen.WorkspaceFilePreview(id, state.area.name, entry.path)
                                     )
 

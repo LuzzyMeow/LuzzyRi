@@ -26,6 +26,71 @@ class CompactionCoreTest {
     }
 
     @Test
+    fun `budget uses threshold override and keeps hard limit and retain tokens`() {
+        val budget = CompactionBudgetCalculator.compute(200_000, thresholdOverrideTokens = 120_000)
+
+        assertEquals(200_000, budget.window)
+        assertEquals(30_000, budget.headroom)
+        assertEquals(120_000, budget.threshold)
+        assertEquals(170_000, budget.hardLimit)
+        assertEquals(32_000, budget.retainTokens)
+        assertFalse(CompactionBudgetCalculator.shouldCompact(119_999, budget))
+        assertTrue(CompactionBudgetCalculator.shouldCompact(120_000, budget))
+        assertFalse(CompactionBudgetCalculator.needsSnip(169_999, budget))
+        assertTrue(CompactionBudgetCalculator.needsSnip(170_000, budget))
+    }
+
+    @Test
+    fun `budget clamps threshold override to the hard limit`() {
+        val over = CompactionBudgetCalculator.compute(200_000, thresholdOverrideTokens = 999_999)
+        assertEquals(170_000, over.threshold)
+        assertTrue(CompactionBudgetCalculator.shouldCompact(170_000, over))
+        assertTrue(CompactionBudgetCalculator.needsSnip(170_000, over))
+
+        val smallWindow = CompactionBudgetCalculator.compute(100_000, thresholdOverrideTokens = 500_000)
+        assertEquals(85_000, smallWindow.hardLimit)
+        assertEquals(85_000, smallWindow.threshold)
+    }
+
+    @Test
+    fun `budget ignores non-positive threshold overrides`() {
+        val expected = CompactionBudgetCalculator.compute(200_000)
+
+        assertEquals(expected, CompactionBudgetCalculator.compute(200_000, thresholdOverrideTokens = 0))
+        assertEquals(expected, CompactionBudgetCalculator.compute(200_000, thresholdOverrideTokens = -1))
+    }
+
+    @Test
+    fun `budget falls back to the default window for non-positive context lengths`() {
+        val expected = CompactionBudgetCalculator.compute(200_000)
+
+        assertEquals(expected, CompactionBudgetCalculator.compute(0))
+        assertEquals(expected, CompactionBudgetCalculator.compute(-500))
+
+        val overridden = CompactionBudgetCalculator.compute(0, thresholdOverrideTokens = 100_000)
+        assertEquals(200_000, overridden.window)
+        assertEquals(100_000, overridden.threshold)
+        assertEquals(170_000, overridden.hardLimit)
+        assertEquals(32_000, overridden.retainTokens)
+    }
+
+    @Test
+    fun `budget remains safe for tiny windows and overrides`() {
+        val tiny = CompactionBudgetCalculator.compute(1)
+        assertEquals(1, tiny.window)
+        assertEquals(1, tiny.threshold)
+        assertEquals(1, tiny.hardLimit)
+        assertEquals(8_192, tiny.retainTokens)
+
+        val small = CompactionBudgetCalculator.compute(2_048, thresholdOverrideTokens = 50_000)
+        assertEquals(1_024, small.hardLimit)
+        assertEquals(1_024, small.threshold)
+        assertEquals(8_192, small.retainTokens)
+        assertTrue(CompactionBudgetCalculator.shouldCompact(1_024, small))
+        assertTrue(CompactionBudgetCalculator.needsSnip(1_024, small))
+    }
+
+    @Test
     fun `mask replaces old large tool output`() {
         val big = "x".repeat(6_000)
         val tool = UIMessagePart.Tool(

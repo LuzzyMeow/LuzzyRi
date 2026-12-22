@@ -6,6 +6,8 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,6 +32,8 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.hasEnabledAgentTeamTool
+import me.rerere.rikkahub.data.ai.tools.dynamicToolsVisibleToModel
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptVariableEngine
@@ -51,12 +55,12 @@ import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transformThinkTags
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
-import me.rerere.rikkahub.data.ai.compaction.CompactionBudgetCalculator
 import me.rerere.rikkahub.data.ai.compaction.CompactionEstimator
 import me.rerere.rikkahub.data.ai.compaction.CompactionMasker
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.ai.compaction.CompactionSnip
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
+import me.rerere.rikkahub.data.ai.compaction.CompactionThresholdResolver
 import me.rerere.rikkahub.data.ai.rtk.capModelToolOutputs
 import me.rerere.rikkahub.data.ai.dedup.RpDedupEmbeddingAvailability
 import me.rerere.rikkahub.data.ai.dedup.RpDedupEmbeddingBudget
@@ -92,11 +96,14 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.utils.PerfTrace
 import me.rerere.rikkahub.data.knowledge.KnowledgeEmbeddingResolver
 import me.rerere.rikkahub.data.knowledge.KnowledgeIndexWorker
 import me.rerere.rikkahub.data.knowledge.KnowledgeRecallTester
 import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallService
 import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallResult
+import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallRequest
+import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallOutcome
 import me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRetriever
 import me.rerere.rikkahub.data.knowledge.toPromptBlock
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -106,6 +113,42 @@ import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 private const val TAG = "ChatRequestFactory"
+
+internal fun shouldDeferWorldbookRecall(assistant: Assistant): Boolean =
+    assistant.memoryMode == AssistantMemoryMode.RP && LocalToolOption.RpEnhanced in assistant.localTools
+
+private fun requestMessageTraceMetrics(messages: List<UIMessage>): Map<String, Long> {
+    var textCharacters = 0L
+    var imageCount = 0L
+    messages.forEach { message ->
+        message.parts.forEach { part ->
+            when (part) {
+                is UIMessagePart.Text -> textCharacters += part.text.length
+                is UIMessagePart.Image -> imageCount++
+                else -> Unit
+            }
+        }
+    }
+    return mapOf(
+        "message_count" to messages.size.toLong(),
+        "text_characters" to textCharacters,
+        "image_count" to imageCount,
+        "estimated_tokens" to ((textCharacters + 3L) / 4L),
+    )
+}
+
+internal data class DeferredWorldbookRecallState(
+    val result: WorldbookKnowledgeRecallResult?,
+    val resolved: Boolean,
+)
+
+internal suspend fun DeferredWorldbookRecallState.resolveForStep(
+    analysisPhase: Boolean,
+    loader: suspend () -> WorldbookKnowledgeRecallResult?,
+): DeferredWorldbookRecallState {
+    if (analysisPhase || resolved) return this
+    return copy(result = loader(), resolved = true)
+}
 
 /**
  * 一轮对话的请求上下文，按会话固定的配置解析一次。
@@ -128,7 +171,28 @@ class ChatTurnContext(
     val memoryFileRecall: MemoryFileRecallTrace? = null,
     val worldbookKnowledgeRecall: WorldbookKnowledgeRecallResult? = null,
     val tools: List<Tool>,
+    val deferWorldbookKnowledgeRecall: Boolean = false,
+    val worldbookRecallLoader: (suspend () -> WorldbookKnowledgeRecallResult?)? = null,
 )
+
+private data class CreatedRecallResults(
+    val memoryEntries: List<RpMemoryEntry>,
+    val memoryFiles: List<MemoryFile>,
+    val memoryRecallTrace: RpMemoryRecallTrace?,
+    val memoryFileRecall: MemoryFileRecallTrace?,
+    val worldbookKnowledgeRecall: WorldbookKnowledgeRecallResult?,
+)
+
+internal suspend fun <A, B, C> runIndependentRecallBranches(
+    first: suspend () -> A,
+    second: suspend () -> B,
+    third: suspend () -> C,
+): Triple<A, B, C> = coroutineScope {
+    val firstResult = async { first() }
+    val secondResult = async { second() }
+    val thirdResult = async { third() }
+    Triple(firstResult.await(), secondResult.await(), thirdResult.await())
+}
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
 class ChatRequestFactory(
@@ -180,14 +244,33 @@ class ChatRequestFactory(
             itemDao = db.knowledgeItemDao(),
         )
         WorldbookKnowledgeRecallService(
-            retriever = WorldbookKnowledgeRetriever { book, assistant, query, topK, threshold ->
-                tester.testForWorldbook(
+            retriever = object : WorldbookKnowledgeRetriever {
+                override suspend fun recall(
+                    book: me.rerere.rikkahub.data.model.Lorebook,
+                    assistant: Assistant?,
+                    query: String,
+                    topK: Int,
+                    threshold: Float,
+                ) = tester.testForWorldbook(
                     book = book,
                     assistant = assistant,
                     query = query,
                     topK = topK,
                     threshold = threshold,
                     onModelChanged = { resolved ->
+                        KnowledgeIndexWorker.enqueue(context, book.id.toString(), resolved)
+                    },
+                )
+
+                override suspend fun recallBatch(
+                    requests: List<WorldbookKnowledgeRecallRequest>,
+                    assistant: Assistant?,
+                    query: String,
+                ): List<WorldbookKnowledgeRecallOutcome> = tester.testForWorldbooks(
+                    requests = requests,
+                    assistant = assistant,
+                    query = query,
+                    onModelChanged = { book, resolved ->
                         KnowledgeIndexWorker.enqueue(context, book.id.toString(), resolved)
                     },
                 )
@@ -203,6 +286,23 @@ class ChatRequestFactory(
     fun invalidateRpDedupCache(conversationId: Uuid? = null) {
         if (conversationId == null) rpDedupEngine.clearAll()
         else rpDedupEngine.clearConversation(conversationId.toString())
+    }
+
+    private suspend fun recallWorldbookKnowledge(
+        books: List<me.rerere.rikkahub.data.model.Lorebook>,
+        assistant: Assistant,
+        query: String,
+    ): WorldbookKnowledgeRecallResult? = try {
+        worldbookRecallService?.recallForBooks(
+            books = books,
+            assistant = assistant,
+            query = query,
+        )?.takeIf { it.hits.isNotEmpty() }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w(TAG, "worldbook knowledge recall interrupted: " + error.message)
+        null
     }
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -235,6 +335,7 @@ class ChatRequestFactory(
         modelOverride: Model? = null,
         toolsOverride: List<Tool>? = null,
     ): ChatTurnContext {
+        val createStartedAt = PerfTrace.nowNanos()
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = assistantOverride ?: settings.getAssistantOf(conversation)
         val model = modelOverride ?: settings.getChatModelOf(conversation)
@@ -242,68 +343,130 @@ class ChatRequestFactory(
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val rpMemoryActive = assistant.memoryMode == AssistantMemoryMode.RP && settings.rpMemory.enabled
         val normalMemoryActive = assistant.memoryMode == AssistantMemoryMode.NORMAL && assistant.enableMemory
-        val memoryEntries = if (rpMemoryActive) {
-            memoryManager.loadEntries(conversation.id.toString())
-        } else {
-            emptyList()
-        }
-        val memoryFiles = if (normalMemoryActive) {
-            memoryRepository.getFiles(assistant.memoryId)
-        } else {
-            emptyList()
-        }
-        val latestUserText = conversation.currentMessages
-            .lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
-            ?.toText()
-            .orEmpty()
-        val memoryRecallTrace = if (rpMemoryActive && latestUserText.isNotBlank()) {
-            val activeMessageIds = conversation.currentMessages
-                .filter { it.role == MessageRole.ASSISTANT }
-                .mapTo(hashSetOf()) { it.id.toString() }
-            memoryManager.recallWithTrace(
-                conversationId = conversation.id.toString(),
-                query = latestUserText,
-                settings = settings,
-                entries = memoryEntries,
-                activeMessageIds = activeMessageIds,
-            )
-        } else {
-            null
-        }
-        val memoryFileRecall = if (
-            normalMemoryActive &&
-            latestUserText.isNotBlank() &&
-            assistant.memoryEmbeddingModelId != null &&
-            memoryFiles.isNotEmpty()
-        ) {
-            memoryFileEmbeddingManager.recall(
-                memoryId = assistant.memoryId,
-                query = latestUserText,
-                files = memoryFiles,
-                settings = settings,
-                modelId = checkNotNull(assistant.memoryEmbeddingModelId),
-            )
-        } else {
-            null
-        }
-        val worldbookKnowledgeRecall = if (latestUserText.isNotBlank()) {
-            val boundBooks = assistant.lorebookIds
-                .mapNotNull { id -> settings.lorebooks.firstOrNull { it.id == id } }
-                .filter { it.enabled && it.knowledgeRecallEnabled }
-            if (boundBooks.isEmpty()) null else {
-                runCatching {
-                    worldbookRecallService?.recallForBooks(
-                        books = boundBooks,
-                        assistant = assistant,
-                        query = latestUserText,
-                    )
-                }.onFailure {
-                    Log.w(TAG, "worldbook knowledge recall interrupted: ${it.message}")
-                }.getOrNull()?.takeIf { it.hits.isNotEmpty() }
+        val projectionStartedAt = PerfTrace.nowNanos()
+        val currentMessages = conversation.currentMessages
+        val (latestUserText, activeMessageIds) = withContext(Dispatchers.Default) {
+            val latestUserText = currentMessages.lastOrNull {
+                it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint
+            }?.toText().orEmpty()
+            val activeMessageIds = if (rpMemoryActive) {
+                currentMessages.asSequence()
+                    .filter { it.role == MessageRole.ASSISTANT }
+                    .mapTo(hashSetOf()) { it.id.toString() }
+            } else {
+                emptySet()
             }
-        } else {
-            null
+            latestUserText to activeMessageIds
         }
+        val boundBooks = withContext(Dispatchers.Default) {
+            assistant.lorebookIds.mapNotNull { id -> settings.lorebooks.firstOrNull { it.id == id } }
+                .filter { it.enabled && it.knowledgeRecallEnabled }
+        }
+        PerfTrace.record(
+            name = "chat.createContext.projection",
+            startedAtNanos = projectionStartedAt,
+            counters = mapOf("message_count" to currentMessages.size.toLong()),
+        )
+        val deferWorldbookRecall = shouldDeferWorldbookRecall(assistant)
+        val worldbookRecallLoader: (suspend () -> WorldbookKnowledgeRecallResult?)? =
+            if (deferWorldbookRecall && latestUserText.isNotBlank() && boundBooks.isNotEmpty()) {
+                { recallWorldbookKnowledge(boundBooks, assistant, latestUserText) }
+            } else {
+                null
+            }
+        val recallStartedAt = PerfTrace.nowNanos()
+        val recallResults = coroutineScope {
+            val entriesDeferred = async {
+                if (rpMemoryActive) memoryManager.loadEntries(conversation.id.toString()) else emptyList()
+            }
+            val filesDeferred = async {
+                if (normalMemoryActive) memoryRepository.getFiles(assistant.memoryId) else emptyList()
+            }
+            val memoryEntries = entriesDeferred.await()
+            val memoryFiles = filesDeferred.await()
+            val (memoryRecallTrace, memoryFileRecall, worldbookKnowledgeRecall) = runIndependentRecallBranches(
+                first = {
+                    if (rpMemoryActive && latestUserText.isNotBlank()) {
+                    memoryManager.recallWithTrace(
+                        conversationId = conversation.id.toString(),
+                        query = latestUserText,
+                        settings = settings,
+                        entries = memoryEntries,
+                        activeMessageIds = activeMessageIds,
+                    )
+                    } else {
+                        null
+                    }
+                },
+                second = {
+                    if (
+                        normalMemoryActive && latestUserText.isNotBlank() &&
+                        assistant.memoryEmbeddingModelId != null && memoryFiles.isNotEmpty()
+                    ) {
+                    memoryFileEmbeddingManager.recall(
+                        memoryId = assistant.memoryId,
+                        query = latestUserText,
+                        files = memoryFiles,
+                        settings = settings,
+                        modelId = checkNotNull(assistant.memoryEmbeddingModelId),
+                    )
+                    } else {
+                        null
+                    }
+                },
+                third = {
+                    if (!deferWorldbookRecall && latestUserText.isNotBlank() && boundBooks.isNotEmpty()) {
+                        recallWorldbookKnowledge(boundBooks, assistant, latestUserText)
+                    } else {
+                        null
+                    }
+                },
+            )
+            CreatedRecallResults(
+                memoryEntries = memoryEntries,
+                memoryFiles = memoryFiles,
+                memoryRecallTrace = memoryRecallTrace,
+                memoryFileRecall = memoryFileRecall,
+                worldbookKnowledgeRecall = worldbookKnowledgeRecall,
+            )
+        }
+        PerfTrace.record(
+            name = "chat.createContext.recall",
+            startedAtNanos = recallStartedAt,
+            counters = mapOf(
+                "rp_memory_candidates" to (recallResults.memoryRecallTrace?.candidateCount?.toLong() ?: 0L),
+                "normal_memory_candidates" to (recallResults.memoryFileRecall?.candidateCount?.toLong() ?: 0L),
+                "worldbook_hits" to (recallResults.worldbookKnowledgeRecall?.hits?.size?.toLong() ?: 0L),
+            ),
+            labels = mapOf("worldbook_deferred" to deferWorldbookRecall.toString()),
+        )
+        val memoryEntries = recallResults.memoryEntries
+        val memoryFiles = recallResults.memoryFiles
+        val memoryRecallTrace = recallResults.memoryRecallTrace
+        val memoryFileRecall = recallResults.memoryFileRecall
+        val worldbookKnowledgeRecall = recallResults.worldbookKnowledgeRecall
+        val toolsStartedAt = PerfTrace.nowNanos()
+        val tools = toolsOverride ?: chatToolFactory.createTools(
+            settings = settings,
+            assistant = assistant,
+            model = model,
+            conversationId = conversation.id,
+            workspaceCwd = conversation.workspaceCwd,
+        )
+        PerfTrace.record(
+            name = "chat.createContext.tools",
+            startedAtNanos = toolsStartedAt,
+            counters = mapOf("tool_count" to tools.size.toLong()),
+        )
+        PerfTrace.record(
+            name = "chat.createContext",
+            startedAtNanos = createStartedAt,
+            counters = mapOf(
+                "message_count" to currentMessages.size.toLong(),
+                "worldbook_count" to boundBooks.size.toLong(),
+                "tool_count" to tools.size.toLong(),
+            ),
+        )
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -318,13 +481,9 @@ class ChatRequestFactory(
             memoryFiles = memoryFiles,
             memoryFileRecall = memoryFileRecall,
             worldbookKnowledgeRecall = worldbookKnowledgeRecall,
-            tools = toolsOverride ?: chatToolFactory.createTools(
-                settings = settings,
-                assistant = assistant,
-                model = model,
-                conversationId = conversation.id,
-                workspaceCwd = conversation.workspaceCwd,
-            ),
+            deferWorldbookKnowledgeRecall = deferWorldbookRecall,
+            worldbookRecallLoader = worldbookRecallLoader,
+            tools = tools,
         )
     }
 
@@ -342,6 +501,10 @@ class ChatRequestFactory(
     ): Pair<AgentRequest, AgentHooks> {
         val rpEnhancementEnabled = turn.assistant.memoryMode == AssistantMemoryMode.RP &&
             LocalToolOption.RpEnhanced in turn.assistant.localTools
+        var worldbookRecallState = DeferredWorldbookRecallState(
+            result = turn.worldbookKnowledgeRecall,
+            resolved = !turn.deferWorldbookKnowledgeRecall || turn.worldbookRecallLoader == null,
+        )
         val rpDedupConfig = turn.assistant.rpDedup.normalized()
         val rpDedupActive = rpEnhancementEnabled && rpDedupConfig.enabled
         // streamBuffering 是旧字段名；现在的语义是“生成后检测与重写”，不再缓冲正文预览。
@@ -372,8 +535,27 @@ class ChatRequestFactory(
             ),
             providerSetting = turn.providerSetting,
             messages = messages,
-            // AgentLoop 会用 request.tools 覆盖每一步的 params.tools，这里同样按本地推理裁剪
-            tools = toolsForStep(turn.tools, isLocalInference(turn.providerSetting)),
+            // 保留全部执行注册，模型只看到下面固定的小型集合。
+            tools = turn.tools,
+            exposedTools = exposedToolsForTurn(
+                assistant = turn.assistant,
+                tools = turn.tools,
+                localInference = isLocalInference(turn.providerSetting),
+            ),
+            resolveToolCall = if (turn.assistant.memoryMode == AssistantMemoryMode.NORMAL) {
+                { toolName, arguments ->
+                    chatToolFactory.resolveDynamicToolCall(
+                        assistantSnapshot = turn.assistant,
+                        model = turn.model,
+                        conversationId = turn.conversationId,
+                        workspaceCwd = turn.workspaceCwd,
+                        toolName = toolName,
+                        wrapperArguments = arguments,
+                    )
+                }
+            } else {
+                null
+            },
             stream = turn.assistant.streamOutput,
             retry = turn.settings.retryPolicy(),
             discardToolMedia = { urls -> filesManager.deleteChatFiles(urls.map { it.toUri() }) },
@@ -388,6 +570,10 @@ class ChatRequestFactory(
                     RpEnhancementPhase.FINAL_RESPONSE -> RP_ENHANCEMENT_FINAL_REQUEST
                 }
                 val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
+                worldbookRecallState = worldbookRecallState.resolveForStep(
+                    analysisPhase = analyzing,
+                    loader = turn.worldbookRecallLoader ?: { null },
+                )
                 val rpDedupConstraint = if (
                     rpDedupActive && rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE &&
                     rpDedupHistorySnapshot != null
@@ -410,6 +596,7 @@ class ChatRequestFactory(
                     rpEnhancementPrompt = rpPrompt.takeIf { rpEnhancementEnabled },
                     rpAnalysisPhase = analyzing,
                     rpDedupConstraint = rpDedupConstraint,
+                    worldbookKnowledgeRecall = worldbookRecallState.result,
                 )
                 if (rpDedupPostCheckEnabled && rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE) {
                     lastFinalStepMessages = step.messages
@@ -623,12 +810,20 @@ class ChatRequestFactory(
         rpDedupConstraint: String? = null,
         includeWorldbookRecall: Boolean = true,
         includeSubAgentInbox: Boolean = true,
+        worldbookKnowledgeRecall: WorldbookKnowledgeRecallResult? = turn.worldbookKnowledgeRecall,
     ): StepRequest {
+        val buildStepStartedAt = PerfTrace.nowNanos()
         val assistant = turn.assistant
         // 本地推理没有工具调用能力：不声明工具、不强制工具策略、不写工具说明段
         val localInference = isLocalInference(turn.providerSetting)
         // RP 分析阶段不发工具定义，也不灌工具系统说明，避免小模型在结构化字段与工具调用之间分散。
-        val stepTools = if (rpAnalysisPhase) emptyList() else toolsForStep(turn.tools, localInference)
+        val stepTools = exposedToolsForTurn(
+            assistant = assistant,
+            tools = turn.tools,
+            localInference = localInference,
+            rpAnalysisPhase = rpAnalysisPhase,
+        )
+        val cleanStartedAt = PerfTrace.nowNanos()
         val cleanMessages = messages.map { message ->
             message.withoutUiOnlyMemoryEmbedding().let { clean ->
                 clean.copy(
@@ -650,6 +845,11 @@ class ChatRequestFactory(
             // 搜索/B站结果在 UI 和会话里保留全量，发给模型时按 32 KiB 字节预算截断；
             // 只改请求副本，不改写历史消息。
             .capModelToolOutputs()
+        PerfTrace.record(
+            name = "chat.buildStep.clean",
+            startedAtNanos = cleanStartedAt,
+            counters = mapOf("input_message_count" to messages.size.toLong(), "output_message_count" to cleanMessages.size.toLong()),
+        )
         val requestMessages = buildList {
             val memoryInContext = turn.settings.rpMemory.enabled &&
                 turn.memoryEntries.any { it.enabled } &&
@@ -687,15 +887,34 @@ class ChatRequestFactory(
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
             }
             val weaveEnabled = CompactionProfiles.weaveEnabled(assistant.memoryMode)
+            val compactStartedAt = PerfTrace.nowNanos()
             val compacted = memoryManager.compactMessages(cleanMessages, turn.settings, turn.memoryEntries)
+            PerfTrace.record(
+                name = "chat.buildStep.compact",
+                startedAtNanos = compactStartedAt,
+                counters = mapOf("input_message_count" to cleanMessages.size.toLong(), "output_message_count" to compacted.size.toLong()),
+            )
             // 先按消息条数裁剪，再判断是否达到上下文压力阈值做 weave 遮蔽/截断，
             // 避免对即将被丢弃的历史做无效压缩，也避免裁剪点与压缩统计互相干扰。
+            val limitStartedAt = PerfTrace.nowNanos()
             val limited = compacted.limitContext(if (weaveEnabled) assistant.contextMessageLimit else 0)
+            PerfTrace.record(
+                name = "chat.buildStep.limit",
+                startedAtNanos = limitStartedAt,
+                counters = mapOf("input_message_count" to compacted.size.toLong(), "output_message_count" to limited.size.toLong()),
+            )
+            val weaveStartedAt = PerfTrace.nowNanos()
             val afterCompaction = applyWeaveCompaction(
                 messages = limited,
                 memoryMode = assistant.memoryMode,
-                contextLength = turn.model.contextLength,
+                model = turn.model,
+                settings = turn.settings,
                 stats = compactionStats,
+            )
+            PerfTrace.record(
+                name = "chat.buildStep.weave",
+                startedAtNanos = weaveStartedAt,
+                counters = mapOf("input_message_count" to limited.size.toLong(), "output_message_count" to afterCompaction.size.toLong()),
             )
             addAll(afterCompaction.withContinuationHint())
         }.transforms(
@@ -712,7 +931,7 @@ class ChatRequestFactory(
             memoryFileEmbeddingManager.applyRecall(withRpRecall, turn.memoryFileRecall?.recalls.orEmpty())
         }.let { messages ->
             if (!rpAnalysisPhase && includeWorldbookRecall) {
-                messages.appendWorldbookKnowledgeBlock(turn.worldbookKnowledgeRecall?.toPromptBlock())
+                messages.appendWorldbookKnowledgeBlock(worldbookKnowledgeRecall?.toPromptBlock())
             } else {
                 messages
             }
@@ -724,7 +943,7 @@ class ChatRequestFactory(
                 extraUserPrompt = rpDedupConstraint,
             )
         }.let { messages ->
-            if (!rpAnalysisPhase && includeSubAgentInbox) {
+            if (shouldConsumeLeadSubAgentInbox(assistant, includeSubAgentInbox, rpAnalysisPhase)) {
                 val block = consumeLeadSubAgentInbox(turn)
                 if (block.isNullOrBlank()) messages else {
                     messages + UIMessage.user(block).copy(isSynthetic = true)
@@ -733,6 +952,17 @@ class ChatRequestFactory(
                 messages
             }
         }
+        val outputMetrics = requestMessageTraceMetrics(requestMessages)
+        val schemaBytes = stepTools.sumOf { tool ->
+            val parameterText = runCatching { tool.parameters()?.toString().orEmpty() }.getOrDefault("")
+            (tool.name + tool.description + parameterText).toByteArray(Charsets.UTF_8).size.toLong()
+        }
+        PerfTrace.record(
+            name = "chat.buildStep.output",
+            startedAtNanos = buildStepStartedAt,
+            counters = outputMetrics + mapOf("tool_count" to stepTools.size.toLong(), "tool_schema_bytes_estimate" to schemaBytes),
+            labels = mapOf("rp_analysis" to rpAnalysisPhase.toString()),
+        )
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,
@@ -1551,12 +1781,12 @@ private fun List<UIMessage>.appendInstructionToLastUser(instruction: String): Li
     }
     val message = this[index]
     val updated = message.copy(
-        parts = message.parts + UIMessagePart.Text("\n\n$instruction"),
+        parts = message.parts + UIMessagePart.Text("\n$instruction"),
     )
     return toMutableList().also { it[index] = updated }
 }
 
-private fun List<UIMessage>.appendWorldbookKnowledgeBlock(block: String?): List<UIMessage> {
+internal fun List<UIMessage>.appendWorldbookKnowledgeBlock(block: String?): List<UIMessage> {
     if (block.isNullOrBlank()) return this
     val index = findEnhancedRecallTargetIndex(this)
     if (index < 0) {
@@ -1570,11 +1800,12 @@ private fun List<UIMessage>.appendWorldbookKnowledgeBlock(block: String?): List<
 internal fun applyWeaveCompaction(
     messages: List<UIMessage>,
     memoryMode: AssistantMemoryMode,
-    contextLength: Int,
+    model: Model,
+    settings: Settings,
     stats: CompactionStatsStore?,
 ): List<UIMessage> {
     if (!CompactionProfiles.weaveEnabled(memoryMode)) return messages
-    val budget = CompactionBudgetCalculator.compute(contextLength)
+    val budget = CompactionThresholdResolver.resolveCompactionBudget(model, settings)
     val usedTokens = CompactionEstimator.estimateMessages(messages)
     if (usedTokens < budget.threshold.toDouble()) return messages
     val masked = CompactionMasker.mask(messages)
@@ -1627,6 +1858,23 @@ internal fun isLocalInference(providerSetting: ProviderSetting): Boolean =
  */
 internal fun toolsForStep(tools: List<Tool>, localInference: Boolean): List<Tool> =
     if (localInference) emptyList() else tools
+
+internal fun exposedToolsForTurn(
+    assistant: Assistant,
+    tools: List<Tool>,
+    localInference: Boolean,
+    rpAnalysisPhase: Boolean = false,
+): List<Tool> = when {
+    localInference || rpAnalysisPhase -> emptyList()
+    assistant.memoryMode == AssistantMemoryMode.NORMAL -> dynamicToolsVisibleToModel(tools)
+    else -> tools
+}
+
+internal fun shouldConsumeLeadSubAgentInbox(
+    assistant: Assistant,
+    includeSubAgentInbox: Boolean,
+    rpAnalysisPhase: Boolean,
+): Boolean = includeSubAgentInbox && !rpAnalysisPhase && assistant.hasEnabledAgentTeamTool()
 
 /**
  * 本轮的工具策略。本地推理恒为 [ToolChoiceMode.AUTO]：忽略助手的“强制”（REQUIRED），

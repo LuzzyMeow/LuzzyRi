@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.rikkahub.data.model.RpDedupMode
 import me.rerere.rikkahub.data.model.RpDedupSettings
+import me.rerere.rikkahub.utils.PerfTrace
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -672,12 +673,25 @@ internal class RpDedupEngine(
         var candidateVector = cachedCandidate?.vector
         val historyVectors = cachedHistory.map { it?.vector }.toMutableList()
         var unavailableReason: String? = null
+        if (missingInputs.isEmpty()) {
+            PerfTrace.record(
+                name = "embedding.rp_dedup.query",
+                startedAtNanos = PerfTrace.nowNanos(),
+                counters = mapOf(
+                    "request_count" to 0L,
+                    "candidate_count" to history.size.toLong(),
+                    "query_cache_hit" to 1L,
+                ),
+                labels = mapOf("model_id" to modelId),
+            )
+        }
         if (missingInputs.isNotEmpty()) {
             if (!budget.tryConsume()) {
                 unavailableReason = "embedding_call_limit_reached"
             } else {
                 val inputs = missingInputs.keys.toList()
                 var failure: Throwable? = null
+                val providerStartedAt = PerfTrace.nowNanos()
                 val vectors = try {
                     withTimeoutOrNull(embedTimeoutMs) { embed(inputs) }
                 } catch (e: CancellationException) {
@@ -686,6 +700,22 @@ internal class RpDedupEngine(
                     failure = e
                     null
                 }
+                PerfTrace.record(
+                    name = "embedding.rp_dedup.query",
+                    startedAtNanos = providerStartedAt,
+                    counters = mapOf(
+                        "request_count" to 1L,
+                        "candidate_count" to history.size.toLong(),
+                        "input_count" to inputs.size.toLong(),
+                        "query_cache_hit" to 0L,
+                    ),
+                    labels = mapOf("model_id" to modelId),
+                    outcome = when {
+                        vectors != null -> "success"
+                        failure == null -> "timeout"
+                        else -> "error"
+                    },
+                )
                 when {
                     vectors == null ->
                         unavailableReason = if (failure == null) "embedding_timeout" else "embedding_failed"
@@ -723,12 +753,19 @@ internal class RpDedupEngine(
             (listOf(candidateKey) + historyKeys).forEach(cache::remove)
             return SemanticResult(null, false, "dimension_mismatch", maxInputChars)
         }
+        val scoreStartedAt = PerfTrace.nowNanos()
         var best = 0f
         for (index in historyVectors.indices) {
             val vector = historyVectors[index] ?: continue
             val similarity = cosineSimilarity(candidateVec, vector).coerceIn(0f, 1f)
             best = max(best, similarity * weights[index])
         }
+        PerfTrace.record(
+            name = "embedding.rp_dedup.score",
+            startedAtNanos = scoreStartedAt,
+            counters = mapOf("candidate_count" to historyVectors.size.toLong()),
+            labels = mapOf("model_id" to modelId),
+        )
         return SemanticResult(
             score = best.coerceIn(0f, 1f),
             used = true,

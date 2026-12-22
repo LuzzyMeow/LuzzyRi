@@ -86,6 +86,7 @@ import me.rerere.ui.toast.ToastType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
@@ -95,6 +96,7 @@ import me.rerere.ai.util.encodeBase64
 import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
@@ -427,7 +429,8 @@ private fun buildMarkdownExport(
 
                 is UIMessagePart.Tool -> {
                     if (part.isUiOnlyMemoryEmbedding()) return@forEach
-                    append("**Tool**: `${part.toolName}`")
+                    val effectiveToolCall = resolveEffectiveToolCall(part)
+                    append("**Tool**: " + "`" + effectiveToolCall.toolName + "`")
                     appendLine()
                     if (part.toolCallId.isNotBlank()) {
                         append("- Call ID: `${part.toolCallId}`")
@@ -438,7 +441,7 @@ private fun buildMarkdownExport(
                     appendLine()
                     append("```json")
                     appendLine()
-                    append(JsonInstantPretty.encodeToString(part.inputAsJson()))
+                    append(JsonInstantPretty.encodeToString(effectiveToolCall.arguments))
                     appendLine()
                     append("```")
                     appendLine()
@@ -846,24 +849,24 @@ private fun ChainOfThoughtScope.ExportedReasoningStep(
 private fun ChainOfThoughtScope.ExportedToolStep(
     tool: UIMessagePart.Tool
 ) {
-    val title = when (tool.toolName) {
+    val effectiveToolCall = resolveEffectiveToolCall(tool)
+    val title = when (effectiveToolCall.toolName) {
         "search_web" -> {
-            val query = runCatching {
-                tool.inputAsJson().jsonObject["query"]?.jsonPrimitiveOrNull?.contentOrNull ?: ""
-            }.getOrDefault("")
+            val query = (effectiveToolCall.arguments as? JsonObject)
+                ?.get("query")?.jsonPrimitiveOrNull?.contentOrNull.orEmpty()
             stringResource(R.string.chat_message_tool_search_web, query)
         }
 
         "scrape_web" -> stringResource(R.string.chat_message_tool_scrape_web)
-        else -> memoryToolTitle(tool.toolName, runCatching { tool.inputAsJson() }.getOrNull())
-            ?: stringResource(R.string.chat_message_tool_call_generic, tool.toolName)
+        else -> memoryToolTitle(effectiveToolCall.toolName, effectiveToolCall.arguments)
+            ?: stringResource(R.string.chat_message_tool_call_generic, effectiveToolCall.toolName)
     }
     ControlledChainOfThoughtStep(
         expanded = true,
         onExpandedChange = {},
         icon = {
             Icon(
-                imageVector = when (tool.toolName) {
+                imageVector = when (effectiveToolCall.toolName) {
                     "search_web" -> HugeIcons.Search01
                     "scrape_web" -> HugeIcons.Earth
                     MemoryToolNames.DELETE -> HugeIcons.Book02

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
+import me.rerere.rikkahub.data.ai.tools.resolveEffectiveToolCall
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import kotlin.uuid.Uuid
 
@@ -105,7 +106,9 @@ class ChatFloatingTracker(
         val replyId = chatService.getReplyMessageIdFlow(conversationId).value ?: return false
         return chatService.getConversationFlow(conversationId).value.messageNodes.any { node ->
             node.messages.any { message ->
-                message.id == replyId && message.getTools().any { it.toolName == PHONE_USE_TOOL_NAME }
+                message.id == replyId && message.getTools().any {
+                    it.isPhoneUseToolCall()
+                }
             }
         }
     }
@@ -148,3 +151,6 @@ class ChatFloatingTracker(
         }
     }
 }
+
+internal fun me.rerere.ai.ui.UIMessagePart.Tool.isPhoneUseToolCall(): Boolean =
+    resolveEffectiveToolCall(this).toolName == PHONE_USE_TOOL_NAME

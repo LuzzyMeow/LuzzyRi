@@ -78,6 +78,7 @@ import me.rerere.rikkahub.data.skills.SkillFileEntry
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillOrigins
 import me.rerere.rikkahub.data.skills.SkillRevisionRecord
+import me.rerere.rikkahub.data.skills.hasSkillBinding
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
@@ -648,7 +649,7 @@ private fun SkillBindingsTab(
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            stringResource(R.string.skill_detail_page_binding_hint),
+            stringResource(R.string.skill_detail_page_binding_hint_v250),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -683,7 +684,7 @@ private fun SkillBindingsTab(
                                 )
                             }
                             Switch(
-                                checked = skill.name in assistant.enabledSkills,
+                                checked = assistant.hasSkillBinding(skill.name),
                                 onCheckedChange = { onToggle(assistant.id, it) },
                             )
                         }

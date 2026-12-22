@@ -45,7 +45,7 @@ class MemoryModeLockTest {
         assertEquals(
             (FIXED_SYSTEM_TOOLS + LocalToolOption.TimeInfo +
                 LocalToolOption.BilibiliVideo + LocalToolOption.Worldbook +
-                LocalToolOption.AgentTeam + LocalToolOption.SemanticSearch).toSet(),
+                LocalToolOption.SemanticSearch).toSet(),
             applied.localTools.toSet(),
         )
         assertTrue(LocalToolOption.ThemeBuild in applied.localTools)
