@@ -43,6 +43,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingToolbarDefaults.ScreenOffset
 import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVerticalNestedScroll
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -101,7 +102,6 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.ProviderKeyModelGroup
 import me.rerere.ai.provider.ProviderProtocol
-import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.distinctByModelId
 import me.rerere.ai.provider.filterByKeywords
@@ -205,13 +205,35 @@ internal fun Model.showsModelPricingSettings(): Boolean =
 internal fun parsePositiveCompactionThreshold(value: String): Int? =
     value.toIntOrNull()?.takeIf { it > 0 }
 
-internal fun selectableModelInputModalities(provider: ProviderSetting?): List<Modality> = buildList {
-    add(Modality.TEXT)
-    add(Modality.IMAGE)
-    if (provider.supportsNativeAudioInput()) add(Modality.AUDIO)
-}
+private val allInputModalities = listOf(Modality.TEXT, Modality.IMAGE, Modality.AUDIO)
+
+/**
+ * 输入模态始终提供文本、图片、音频三项，不再按 provider 类型、后端或密钥协议门控。
+ * 保留 provider 参数以兼容既有调用点；实际请求能力由各 provider 自行处理。
+ */
+@Suppress("UNUSED_PARAMETER")
+internal fun selectableModelInputModalities(provider: ProviderSetting?): List<Modality> =
+    allInputModalities
 
 internal val selectableModelOutputModalities = listOf(Modality.TEXT, Modality.IMAGE)
+
+/** 切换输入模态并按固定顺序去重；勾选 AUDIO 后保留，不再按 provider 剥离。 */
+internal fun toggleModelInputModality(
+    current: List<Modality>,
+    modality: Modality,
+    checked: Boolean,
+): List<Modality> = allInputModalities.filter { option ->
+    if (option == modality) checked else option in current
+}
+
+/** 切换输出模态；AUDIO 永远不作为输出模态。 */
+internal fun toggleModelOutputModality(
+    current: List<Modality>,
+    modality: Modality,
+    checked: Boolean,
+): List<Modality> = selectableModelOutputModalities.filter { option ->
+    if (option == modality) checked else option in current
+}
 
 @Composable
 fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
@@ -1436,71 +1458,78 @@ private fun ModelModalitySelector(
             stringResource(R.string.setting_provider_page_input_modality),
             style = MaterialTheme.typography.titleSmall
         )
-        ConnectedMultiChoiceButtons(
+        ModalityChoiceChips(
             options = selectableModelInputModalities(provider),
             selected = inputModalities,
             onToggle = { modality, checked ->
-                val updated = if (checked) inputModalities + modality else inputModalities - modality
-                onUpdateInputModalities(
-                    if (provider.supportsNativeAudioInput()) updated else updated - Modality.AUDIO
-                )
+                onUpdateInputModalities(toggleModelInputModality(inputModalities, modality, checked))
             },
-        ) { modality, selected ->
-            ConnectedChoiceLabel(
-                text = stringResource(
-                    when (modality) {
-                        Modality.TEXT -> R.string.setting_provider_page_text
-                        Modality.IMAGE -> R.string.setting_provider_page_image
-                        Modality.AUDIO -> R.string.setting_provider_page_audio
-                    }
-                ),
-                selected = selected,
-                icon = HugeIcons.Tick01,
-            )
-        }
+        )
 
         Text(
             stringResource(R.string.setting_provider_page_output_modality),
             style = MaterialTheme.typography.titleSmall
         )
-        ConnectedMultiChoiceButtons(
+        ModalityChoiceChips(
             options = selectableModelOutputModalities,
             selected = outputModalities,
             onToggle = { modality, checked ->
-                val updated = if (checked) outputModalities + modality else outputModalities - modality
-                onUpdateOutputModalities(updated - Modality.AUDIO)
+                onUpdateOutputModalities(toggleModelOutputModality(outputModalities, modality, checked))
             },
-        ) { modality, selected ->
-            ConnectedChoiceLabel(
-                text = stringResource(
-                    when (modality) {
-                        Modality.TEXT -> R.string.setting_provider_page_text
-                        Modality.IMAGE -> R.string.setting_provider_page_image
-                        Modality.AUDIO -> error("Audio output is not selectable")
+        )
+    }
+}
+
+/**
+ * 3 个输入模态若使用等宽 Connected 按钮，选中时展开的勾选图标会挤压文案；
+ * 这里复用设置页已有的 FlowRow + FilterChip：宽度随文案自适应，窄屏或长译文自动换行。
+ */
+@Composable
+private fun ModalityChoiceChips(
+    options: List<Modality>,
+    selected: List<Modality>,
+    onToggle: (Modality, Boolean) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { modality ->
+            val isSelected = modality in selected
+            FilterChip(
+                selected = isSelected,
+                onClick = { onToggle(modality, !isSelected) },
+                label = {
+                    Text(
+                        text = modalityLabel(modality),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = if (isSelected) {
+                    {
+                        Icon(
+                            imageVector = HugeIcons.Tick01,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        )
                     }
-                ),
-                selected = selected,
-                icon = HugeIcons.Tick01,
+                } else {
+                    null
+                },
             )
         }
     }
 }
 
-private fun ProviderSetting?.supportsNativeAudioInput(): Boolean = when (this) {
-    null -> false
-    is ProviderSetting.Google -> true
-    is ProviderSetting.OpenAI -> backend == ProviderBackend.REMOTE && (
-        keyEntries.isEmpty() || keyEntries.any { entry ->
-            entry.enabled && entry.protocol in setOf(
-                ProviderProtocol.OPENAI_CHAT,
-                ProviderProtocol.OPENAI_RESPONSES,
-                ProviderProtocol.GEMINI,
-            )
-        }
-    )
-    is ProviderSetting.Account -> true
-    is ProviderSetting.Claude -> false
-}
+@Composable
+private fun modalityLabel(modality: Modality): String = stringResource(
+    when (modality) {
+        Modality.TEXT -> R.string.setting_provider_page_text
+        Modality.IMAGE -> R.string.setting_provider_page_image
+        Modality.AUDIO -> R.string.setting_provider_page_audio
+    }
+)
 
 @Composable
 fun ModalAbilitySelector(

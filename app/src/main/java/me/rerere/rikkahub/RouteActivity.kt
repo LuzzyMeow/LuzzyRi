@@ -127,6 +127,10 @@ import me.rerere.rikkahub.ui.pages.group.GroupChatListPage
 import me.rerere.rikkahub.ui.pages.group.ColdStartDestination
 import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
 import me.rerere.rikkahub.ui.pages.group.GroupDetailPage
+import me.rerere.rikkahub.ui.pages.group.detail.GroupBasicPage
+import me.rerere.rikkahub.ui.pages.group.detail.GroupMembersPage
+import me.rerere.rikkahub.ui.pages.group.detail.GroupMemoryPage
+import me.rerere.rikkahub.ui.pages.group.detail.GroupPromptPage
 import me.rerere.rikkahub.ui.pages.group.effectiveAssistantForNewConversation
 import me.rerere.rikkahub.ui.pages.group.coldStartOpeningConversationId
 import me.rerere.rikkahub.ui.pages.group.groupRequiresOpeningSelection
@@ -860,6 +864,22 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.GroupDetail> { key ->
                                 GroupDetailPage(groupId = key.id)
                             }
+
+                            entry<Screen.GroupBasic> { key ->
+                                GroupBasicPage(key.id)
+                            }
+
+                            entry<Screen.GroupPrompt> { key ->
+                                GroupPromptPage(key.id)
+                            }
+
+                            entry<Screen.GroupMemory> { key ->
+                                GroupMemoryPage(key.id)
+                            }
+
+                            entry<Screen.GroupMembers> { key ->
+                                GroupMembersPage(key.id)
+                            }
                         }
                     )
                     AnimatedVisibility(
@@ -1146,4 +1166,16 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class GroupDetail(val id: String) : Screen
+
+    @Serializable
+    data class GroupBasic(val id: String) : Screen
+
+    @Serializable
+    data class GroupPrompt(val id: String) : Screen
+
+    @Serializable
+    data class GroupMemory(val id: String) : Screen
+
+    @Serializable
+    data class GroupMembers(val id: String) : Screen
 }

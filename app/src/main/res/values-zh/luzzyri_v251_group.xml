@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v251_group_basic_desc">编辑群聊资料、发言规则、历史上下文与聊天背景。</string>
+    <string name="luzzyri_v251_group_prompt_desc">设置群内所有成员共同使用的提示词。</string>
+    <string name="luzzyri_v251_group_memory_desc">查看群聊固定使用的 RP 会话记忆。</string>
+    <string name="luzzyri_v251_group_mcp_desc">配置群聊可用的 MCP 服务器。</string>
+    <string name="luzzyri_v251_group_tools_desc">管理群聊对话中启用的工具。</string>
+    <string name="luzzyri_v251_group_presets_desc">管理此群聊启用的模式注入预设。</string>
+    <string name="luzzyri_v251_group_skills_desc">管理此群聊启用的技能。</string>
+    <string name="luzzyri_v251_group_quick_messages_desc">选择群聊中可用的快捷消息。</string>
+    <string name="luzzyri_v251_group_members_desc">选择群聊成员、成员模型覆盖和发言顺序。</string>
+    <string name="luzzyri_v251_group_tag_group">群聊</string>
+    <string name="luzzyri_v251_group_tag_memory">RP 会话记忆</string>
+    <string name="luzzyri_v251_group_memory_details">群聊记忆</string>
+    <string name="luzzyri_v251_group_memory_scope_title">按会话隔离</string>
+    <string name="luzzyri_v251_group_memory_scope_desc">群聊使用 RP 会话记忆，并按群聊会话隔离。群聊不使用角色级 NORMAL 记忆库。</string>
+    <string name="luzzyri_v251_group_memory_member_desc">成员自己的提示词、头像、UI 模板与世界书仍保留在各自角色中。</string>
+    <string name="luzzyri_v251_group_history_context">对话上下文</string>
+</resources>

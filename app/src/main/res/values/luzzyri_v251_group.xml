@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="luzzyri_v251_group_basic_desc">Edit the group identity, speaking rules, history and background.</string>
+    <string name="luzzyri_v251_group_prompt_desc">Set the shared prompt used by every member in this group.</string>
+    <string name="luzzyri_v251_group_memory_desc">Review the fixed RP session-memory behavior for this group.</string>
+    <string name="luzzyri_v251_group_mcp_desc">Configure MCP servers available to the group.</string>
+    <string name="luzzyri_v251_group_tools_desc">Manage tools enabled for group conversations.</string>
+    <string name="luzzyri_v251_group_presets_desc">Manage the mode-injection presets enabled for this group.</string>
+    <string name="luzzyri_v251_group_skills_desc">Manage skills enabled for this group.</string>
+    <string name="luzzyri_v251_group_quick_messages_desc">Choose the quick messages available in group chats.</string>
+    <string name="luzzyri_v251_group_members_desc">Choose members, model overrides and speaking order.</string>
+    <string name="luzzyri_v251_group_tag_group">Group chat</string>
+    <string name="luzzyri_v251_group_tag_memory">RP session memory</string>
+    <string name="luzzyri_v251_group_memory_details">Group memory</string>
+    <string name="luzzyri_v251_group_memory_scope_title">Session-scoped memory</string>
+    <string name="luzzyri_v251_group_memory_scope_desc">Group chats use RP session memory, scoped to each conversation. Group chats do not use assistant-wide NORMAL memory.</string>
+    <string name="luzzyri_v251_group_memory_member_desc">Member-specific prompts, avatars, UI templates and world books remain attached to each member.</string>
+    <string name="luzzyri_v251_group_history_context">Conversation context</string>
+</resources>
