@@ -23,7 +23,7 @@ LuzzyRi 项目文档入口（README「项目结构」中声明的 `docs/00_INDEX
 
 | 路径 | 类别 | 简述 | 状态 | 标签 |
 |---|---|---|---|---|
-| `releases/luzzyri-2.5.3.md` | 发布说明 | v2.5.3 表情标签映射、快速模型多 Key 与通用回复保护 | 待发布 | release, 2.5.3 |
+| `releases/luzzyri-2.5.3.md` | 发布说明 | v2.5.3 表情标签映射、快速模型多 Key 与通用回复保护 | 已发布 | release, 2.5.3 |
 | `releases/luzzyri-2.5.2.md` | 发布说明 | v2.5.2 RP-Hub 预设迁移、RP 增强/去重删除、快速模型换钥、Gemini 抗截断、模型分组与助手技能工具 | 已发布 | release, 2.5.2 |
 | `releases/luzzyri-2.5.1.md` | 发布说明 | v2.5.1 群聊设置对齐、输入模态与最终 APK 定向设备复测记录 | 已发布 | release, 2.5.1 |
 | `releases/luzzyri-2.5.0.md` | 发布说明 | v2.5.0 更新摘要、图文附件、versionCode/APK 哈希（含 2026-12-22 更新检测去缓存同版本热修）及设备复验记录 | 已发布 | release, 2.5.0 |
