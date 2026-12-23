@@ -8,11 +8,11 @@ import org.junit.Test
 
 class AssistantDefaultsTest {
     @Test
-    fun rpCardDefaultsEnableRpToolsAndPresetsWithoutSkillsOrQuickMessages() {
+    fun rpCardDefaultsEnableRpToolsAndAllRpHubPresetsWithoutRemovedTools() {
         assertTrue(Assistant().useAssistantAvatar)
 
         val assistant = Assistant(
-            localTools = listOf(LocalToolOption.TimeInfo),
+            localTools = listOf(LocalToolOption.TimeInfo, LocalToolOption.RpEnhanced),
             quickMessageIds = setOf(kotlin.uuid.Uuid.random()),
             enabledSkills = setOf("skill-a"),
         ).withRpCardDefaults()
@@ -21,25 +21,31 @@ class AssistantDefaultsTest {
         assertTrue(LocalToolOption.RpGrep in assistant.localTools)
         assertTrue(LocalToolOption.RpRandom in assistant.localTools)
         assertFalse(LocalToolOption.RpEnhanced in assistant.localTools)
-        assertTrue(assistant.modeInjectionIds.containsAll(LuzzyRpPresets.allIds))
-        assertTrue(LuzzyExtraPresets.luzzyId in assistant.modeInjectionIds)
+        assertEquals(LuzzyRpPresets.allIds, assistant.modeInjectionIds)
         assertTrue(assistant.quickMessageIds.isEmpty())
         assertTrue(assistant.enabledSkills.isEmpty())
         assertEquals(1, assistant.rpToolsDefaultVersion)
-        assertEquals(1, assistant.luzzyPresetVersion)
+        assertEquals(RP_HUB_PRESET_VERSION, assistant.luzzyPresetVersion)
         assertTrue(assistant.enableWebSearch)
         assertFalse(assistant.useGlobalMemory)
     }
 
     @Test
-    fun refreshingExistingCardKeepsManualRpEnhancedChoice() {
-        val enabled = Assistant(localTools = listOf(LocalToolOption.RpEnhanced))
+    fun refreshingExistingCardDropsRemovedRpEnhancedAndKeepsManualPresetChoice() {
+        val migrated = Assistant(localTools = listOf(LocalToolOption.RpEnhanced))
             .withRpCardDefaults(clearUserFeatures = false)
-        assertTrue(LocalToolOption.RpEnhanced in enabled.localTools)
+        assertFalse(LocalToolOption.RpEnhanced in migrated.localTools)
+        assertEquals(LuzzyRpPresets.allIds, migrated.modeInjectionIds)
 
-        val disabled = Assistant(localTools = listOf(LocalToolOption.TimeInfo))
-            .withRpCardDefaults(clearUserFeatures = false)
-        assertFalse(LocalToolOption.RpEnhanced in disabled.localTools)
+        val manuallyDisabled = Assistant(
+            memoryMode = AssistantMemoryMode.RP,
+            localTools = listOf(LocalToolOption.TimeInfo),
+            modeInjectionIds = LuzzyRpPresets.allIds - LuzzyRpPresets.core0Id,
+            luzzyPresetVersion = RP_HUB_PRESET_VERSION,
+        ).withRpCardDefaults(clearUserFeatures = false)
+        assertFalse(LuzzyRpPresets.core0Id in manuallyDisabled.modeInjectionIds)
+        assertEquals(LuzzyRpPresets.allIds - LuzzyRpPresets.core0Id, manuallyDisabled.modeInjectionIds)
+        assertTrue(LocalToolOption.TimeInfo in manuallyDisabled.localTools)
     }
 
     @Test
@@ -48,18 +54,5 @@ class AssistantDefaultsTest {
             .withRpCardDefaults(clearUserFeatures = false)
 
         assertFalse(assistant.enableWebSearch)
-    }
-
-    @Test
-    fun rpDedupDefaultsOffAndNeverEnabledByCardDefaults() {
-        assertFalse(Assistant().rpDedup.enabled)
-
-        val imported = Assistant(localTools = listOf(LocalToolOption.RpEnhanced)).withRpCardDefaults()
-        assertTrue(LocalToolOption.RpEnhanced in imported.localTools)
-        assertFalse(imported.rpDedup.enabled)
-
-        val custom = imported.copy(rpDedup = imported.rpDedup.copy(enabled = true))
-            .withRpCardDefaults(clearUserFeatures = false)
-        assertTrue(custom.rpDedup.enabled)
     }
 }

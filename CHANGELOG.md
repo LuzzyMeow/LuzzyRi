@@ -2,6 +2,57 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.5.2 — 2026-12-23 · RP-Hub 全面对齐，技能交给助手（构建 209）
+
+### 概览
+- 预设体系完全迁移 RP-Hub（commit `639b1309`）：删除全部旧预设，逐字迁移 18 条静态预设与 1 条动态 COT；绑定 RP 记忆的角色默认启用全部 19 条，第二/第三人称互斥仍由用户手动切换。
+- 删除 RP 增强与 RP 回复去重整条链路，不再注册入口、设置、节点或字符串。
+- 记忆召回不再生成前端节点，改为每次请求写 `MemoryRecall` 日志。
+- 快速/后台模型支持多 Key 失败自动切换；新增 Gemini 抗截断开关，仅主模型为 Gemini 时出现在聊天“+”抽屉。
+- 模型列表按聊天/图像/嵌入分组，图像与嵌入模型隐藏模态与能力标签；新增聊天模型默认文本+图片输入、文本输出、工具、推理与 1M 上下文。
+- 计价编辑器改为竖屏纵向卡片；技能列表移除手动新增与导入入口，创建/导入/管理交给助手工具。
+- 版本升至 `2.5.2` / `209`；只构建 GitHub debug APK，不生成 release APK 或 AAB。
+
+### 1. RP-Hub 预设整体迁移
+- `LuzzyRpPresets.kt` 由 RP-Hub `639b1309` 一次性生成，禁止手工改写；删除 `LuzzyExtraPresets.kt` 与全部旧预设内容，运行时不再合并 Luzzy 独立预设。
+- 18 条静态预设 + 动态 COT 共 19 条；第二人称/第三人称预设互斥，只由用户在预设页切换，导入角色卡不覆盖用户选择。
+- `RP_HUB_PRESET_VERSION = 2`：旧数据首次归一化时整体重置全局预设，RP 角色绑定全部 19 条；已有角色重复同步保留用户手动关闭的项，非 RP 角色只清理旧预设 ID。
+- 角色卡导入选择 RP 记忆时默认绑定全部 RP-Hub 预设（`withRpCardDefaults`），NORMAL 或普通图片不绑定。
+
+### 2. 移除 RP 增强与 RP 回复去重
+- 删除 `data/ai/dedup/`（7 个文件）、`RpDedup.kt`、`LuzzyExtraPresets.kt` 及相关测试；`rp_dedup` 不再出现在工具目录、设置、字符串或请求管线。
+- `rp_enhanced` 仅保留反序列化兼容，归一化时移除；RP 分析（14 项字段）与去重重写逻辑一并删除，不再产生「RP增强」「RP分析」「RP去重」节点。
+- 历史消息中的 RP 增强/分析/去重与 `rp_memory_embedding` 审计节点继续从聊天与导出中过滤，且不发给模型。
+
+### 3. 记忆召回日志化
+- `ChatRequestFactory` 不再创建记忆召回 Notice 节点；新增 `logMemoryRecall`，每次请求写 `Logging.log("MemoryRecall", …)`，记录模式、状态、候选/命中数、模型、耗时与错误，不包含 query 原文。
+- 前端与导出不再出现记忆召回节点，Logs 页仍可检索召回记录。
+
+### 4. 快速模型多 Key 轮换
+- `TextGenerationParams.rotateKeysOnFailure` 控制后台请求换钥；标题生成、建议、记忆整理、翻译、OCR 与 UI 变量等快速模型调用全部开启。
+- OpenAI Chat Completions 流式与非流式在尚未输出任何内容前失败时自动切换下一 Key；已输出后不重试，避免重复内容。
+
+### 5. Gemini 抗截断
+- 对照 RP-Hub 实现：注入 `output_reply` 工具，正文作为 JSON `content` 参数提交；有真实工具时使用 `toolChoice=REQUIRED` 并限定 `forcedToolName`。
+- `GeminiAntiTruncationProvider` 增量解析流式 JSON，恢复真实流式正文；容忍截断的 JSON、混用工具拒绝、完全空回最多重试 3 次。
+- 仅当全局开关开启且主模型 ID 为 Gemini 时启用；启用期间临时移除 COT 注入并在最后一条用户消息追加提醒。“+”抽屉按主模型显示开关，状态持久化。
+
+### 6. 模型列表分组与默认值
+- 供应商模型列表分为聊天、图像、嵌入三组，组内拖拽排序，计数与筛选保持；图像/嵌入模型不再显示输入/输出模态与工具/推理 ICON。
+- 新增模型选择聊天类型时默认输入 TEXT+IMAGE、输出 TEXT、启用工具与推理、上下文 1M；编辑已有模型不覆盖用户配置。
+
+### 7. 计价编辑器竖屏
+- `ModelPricingEditor` 改为纵向卡片结构：≥260dp 双列、窄屏单列，缓存写入按 TTL 全宽展示，无横向滚动；开关、层级、TTL 增删与校验保持。
+
+### 8. 技能列表与助手技能工具
+- 技能列表移除新增/导入 FAB 与旧 origin 分组标签，按 SKILL.md frontmatter 的 `category` 分组并保留未分类；标签来自 frontmatter `tags`，卡片显示分类、内置标记、版本与标签。
+- 内置 `luzzy-distill-skill` 2.1.0 的 SKILL.md 增加 `category: 技能工坊` 与三个标签，ZIP 与 manifest（SHA-256/文件数/大小）同步重建。
+- 新增 `skill_import_local` 与 `skill_import_github` 工具：dry_run 预览、覆盖开关、绑定与回滚；助手启用技能工具后可编写新技能、导入 GitHub 或本地技能包并管理绑定。
+
+### 9. 验证与范围
+- `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug`：BUILD SUCCESSFUL；app 1,810 项、ai 453 项，0 失败、0 errors、1 skip（`DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置）。
+- 最终通用 Debug APK 为 155,606,853 bytes，SHA-256 为 c5a1d5747bf666cb75fb4818ba6231fe1328e63f7d3590e058a52839b19bff43；aapt2 核对 versionCode 209、versionName 2.5.2、minSdk 26、targetSdk 37。
+- 设备验收与 NOT_RUN 明细见 `docs/releases/luzzyri-2.5.2.md`。
 ## 2.5.1 — 2026-12-22 · 群聊对齐，音频可选（构建 208）
 
 ### 概览

@@ -65,10 +65,7 @@ import me.rerere.rikkahub.data.ai.tools.local.FIXED_SYSTEM_TOOLS
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolCategory
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolCatalog
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolSpec
-import me.rerere.rikkahub.data.ai.dedup.resolveRpDedupEmbedding
 import me.rerere.rikkahub.data.model.effectiveLocalTools
-import me.rerere.rikkahub.data.model.RP_DEDUP_CAPABILITY_ID
-import me.rerere.rikkahub.data.model.RpDedupMode
 import me.rerere.hugeicons.stroke.ChartLineData01
 import me.rerere.hugeicons.stroke.ClipboardPaste
 import me.rerere.hugeicons.stroke.Clock01
@@ -479,7 +476,7 @@ private fun AssistantLocalToolContent(
         val spec = LocalToolCatalog.spec(option) ?: error("Not a code tool")
         option to (spec.titleText() to spec.descriptionText())
     }
-    val rpOptions = listOf(LocalToolOption.RpGrep, LocalToolOption.RpRandom, LocalToolOption.RpEnhanced)
+    val rpOptions = listOf(LocalToolOption.RpGrep, LocalToolOption.RpRandom)
     val rpEnabled = rpOptions.count { it in assistant.localTools }
     val visiblePresetCount = LuzzyPresetRules.visible(settings.modeInjections)
         .count { it.id in assistant.modeInjectionIds }
@@ -584,17 +581,11 @@ private fun AssistantLocalToolContent(
             )
         val showWorldbook = groupAllowed("Code") && LocalToolOption.Worldbook in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
-        val rpDedupCapability = LocalToolCatalog.capability(RP_DEDUP_CAPABILITY_ID)
-        val rpDedupTitle = rpDedupCapability?.let { stringResource(it.titleRes) }
-            ?: stringResource(R.string.assistant_page_tool_rp_dedup_title)
-        val rpDedupDescription = rpDedupCapability?.let { stringResource(it.descriptionRes) }
-            ?: stringResource(R.string.assistant_page_tool_rp_dedup_desc)
-        val rpDedupMatch = matches(rpDedupTitle, rpDedupDescription)
         val rpMatches = rpOptions.filter { option ->
             val title = LocalToolCatalog.spec(option)?.titleText().orEmpty()
             matches(title, null)
         }.toSet()
-        val showRp = groupAllowed("RP") && (rpMatches.isNotEmpty() || rpDedupMatch)
+        val showRp = groupAllowed("RP") && rpMatches.isNotEmpty()
         val anyResults = showStrategy || showSearch || showBilibili || showCode || showCraft || showRp || showSystem ||
             showPresets || showQuickMessages || showSkills
         if ((searchFilter.isNotBlank() || selectedToolGroup != null) && !anyResults) {
@@ -939,308 +930,8 @@ private fun AssistantLocalToolContent(
             title = stringResource(R.string.assistant_page_tool_group_rp),
             summary = stringResource(R.string.assistant_page_tool_group_rp_summary, rpEnabled, rpOptions.size),
         ) {
-            val rpEnhancedSpec = LocalToolCatalog.spec(LocalToolOption.RpEnhanced)
             val rpGrepSpec = LocalToolCatalog.spec(LocalToolOption.RpGrep)
             val rpRandomSpec = LocalToolCatalog.spec(LocalToolOption.RpRandom)
-            val rpEnhancedOn = LocalToolOption.RpEnhanced in assistant.localTools
-            val rpDedup = assistant.rpDedup.normalized()
-            val rpDedupEmbedding = resolveRpDedupEmbedding(settings)
-            val showRpDedupRow = rpDedupMatch || searchFilter.isBlank()
-            val rpModeActive = assistant.memoryMode == AssistantMemoryMode.RP
-            var rpDedupSettingsExpanded by rememberSaveable(assistant.id) { mutableStateOf(false) }
-            val onDedupEnabledChange: (Boolean) -> Unit = { checked ->
-                onUpdate(
-                    assistant.copy(
-                        rpDedup = assistant.rpDedup.copy(enabled = checked).normalized(),
-                    )
-                )
-            }
-            val rpDedupModeLabels = mapOf(
-                RpDedupMode.SMART to stringResource(R.string.assistant_page_tool_rp_dedup_mode_smart),
-                RpDedupMode.LIGHT to stringResource(R.string.assistant_page_tool_rp_dedup_mode_light),
-                RpDedupMode.FULL to stringResource(R.string.assistant_page_tool_rp_dedup_mode_full),
-            )
-            val rpDedupModeDescriptions = mapOf(
-                RpDedupMode.SMART to stringResource(R.string.assistant_page_tool_rp_dedup_mode_smart_desc),
-                RpDedupMode.LIGHT to stringResource(R.string.assistant_page_tool_rp_dedup_mode_light_desc),
-                RpDedupMode.FULL to stringResource(R.string.assistant_page_tool_rp_dedup_mode_full_desc),
-            )
-            ToolSwitchRow(
-                icon = HugeIcons.AiMagic,
-                title = rpEnhancedSpec?.titleText() ?: stringResource(R.string.assistant_page_tool_rp_enhanced_title),
-                checked = LocalToolOption.RpEnhanced in assistant.localTools,
-                enabled = !assistant.isBuiltIn,
-                onCheckedChange = { setLocalTool(LocalToolOption.RpEnhanced, it) },
-                dividerBefore = false,
-                description = {
-                    Text(rpEnhancedSpec?.descriptionText() ?: stringResource(R.string.assistant_page_tool_rp_enhanced_desc))
-                },
-                visible = LocalToolOption.RpEnhanced in rpMatches || rpDedupMatch,
-            )
-            Column(modifier = Modifier.padding(start = 14.dp)) {
-                ToolSwitchRow(
-                    icon = HugeIcons.Sparkles,
-                    title = rpDedupTitle,
-                    checked = rpDedup.enabled,
-                    enabled = !assistant.isBuiltIn && rpEnhancedOn,
-                    onCheckedChange = onDedupEnabledChange,
-                    dividerBefore = true,
-                    visible = showRpDedupRow,
-                    trailing = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (rpEnhancedOn) {
-                                IconButton(
-                                    onClick = { rpDedupSettingsExpanded = !rpDedupSettingsExpanded },
-                                ) {
-                                    Icon(
-                                        imageVector = HugeIcons.ArrowDown01,
-                                        contentDescription = stringResource(
-                                            if (rpDedupSettingsExpanded) {
-                                                R.string.assistant_page_tool_rp_dedup_settings_collapse
-                                            } else {
-                                                R.string.assistant_page_tool_rp_dedup_settings_expand
-                                            }
-                                        ),
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .rotate(if (rpDedupSettingsExpanded) 180f else 0f),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = rpDedup.enabled,
-                                enabled = !assistant.isBuiltIn && rpEnhancedOn,
-                                onCheckedChange = onDedupEnabledChange,
-                            )
-                        }
-                    },
-                    description = {
-                        val descriptionText = when {
-                            !rpEnhancedOn -> stringResource(R.string.assistant_page_tool_rp_dedup_requires_parent)
-                            !rpModeActive -> stringResource(R.string.assistant_page_tool_rp_dedup_requires_rp_mode)
-                            !rpDedup.enabled -> rpDedupDescription
-                            !settings.rpMemory.enabled ->
-                                stringResource(R.string.assistant_page_tool_rp_dedup_embedding_memory_off)
-
-                            !rpDedupEmbedding.available ->
-                                stringResource(R.string.assistant_page_tool_rp_dedup_embedding_model_missing)
-
-                            rpDedupEmbedding.autoSelected -> stringResource(
-                                R.string.assistant_page_tool_rp_dedup_embedding_auto,
-                                rpDedupEmbedding.modelName.orEmpty(),
-                            )
-
-                            else -> stringResource(
-                                R.string.assistant_page_tool_rp_dedup_embedding_ready,
-                                rpDedupEmbedding.modelName.orEmpty(),
-                            )
-                        }
-                        Text(
-                            text = descriptionText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-                AnimatedVisibility(
-                    visible = rpEnhancedOn && rpDedupSettingsExpanded && showRpDedupRow,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        ToolFormRow(
-                            icon = HugeIcons.Sparkles,
-                            title = stringResource(R.string.assistant_page_tool_rp_dedup_mode_title),
-                            description = {
-                                Text(
-                                    text = rpDedupModeDescriptions.getValue(rpDedup.mode),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        ) {
-                            val modes = RpDedupMode.entries
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                modes.forEachIndexed { index, mode ->
-                                    SegmentedButton(
-                                        selected = rpDedup.mode == mode,
-                                        enabled = !assistant.isBuiltIn,
-                                        onClick = {
-                                            onUpdate(
-                                                assistant.copy(
-                                                    rpDedup = rpDedup.copy(mode = mode).normalized(),
-                                                )
-                                            )
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                                    ) {
-                                        Text(rpDedupModeLabels.getValue(mode))
-                                    }
-                                }
-                            }
-                        }
-                        ToolFormRow(
-                            icon = HugeIcons.Sparkles,
-                            title = stringResource(R.string.assistant_page_tool_rp_dedup_threshold_title),
-                            description = {
-                                Text(
-                                    text = stringResource(
-                                        R.string.assistant_page_tool_rp_dedup_threshold_value,
-                                        rpDedup.threshold,
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        ) {
-                            Slider(
-                                value = rpDedup.threshold,
-                                enabled = !assistant.isBuiltIn,
-                                onValueChange = { value ->
-                                    val snapped = (value * 100f).roundToInt() / 100f
-                                    onUpdate(
-                                        assistant.copy(
-                                            rpDedup = rpDedup.copy(threshold = snapped).normalized(),
-                                        )
-                                    )
-                                },
-                                valueRange = 0.35f..0.95f,
-                                steps = 11,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        ToolFormRow(
-                            icon = HugeIcons.Sparkles,
-                            title = stringResource(R.string.assistant_page_tool_rp_dedup_retries_title),
-                            description = {
-                                Text(
-                                    text = stringResource(
-                                        R.string.assistant_page_tool_rp_dedup_retries_value,
-                                        rpDedup.maxRetries,
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        ) {
-                            val retries = listOf(0, 1, 2)
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                retries.forEachIndexed { index, value ->
-                                    SegmentedButton(
-                                        selected = rpDedup.maxRetries == value,
-                                        enabled = !assistant.isBuiltIn,
-                                        onClick = {
-                                            onUpdate(
-                                                assistant.copy(
-                                                    rpDedup = rpDedup.copy(maxRetries = value).normalized(),
-                                                )
-                                            )
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index, retries.size),
-                                    ) {
-                                        Text(value.toString())
-                                    }
-                                }
-                            }
-                        }
-                        ToolFormRow(
-                            icon = HugeIcons.Sparkles,
-                            title = stringResource(R.string.assistant_page_tool_rp_dedup_history_title),
-                            description = {
-                                Text(
-                                    text = stringResource(
-                                        R.string.assistant_page_tool_rp_dedup_history_value,
-                                        rpDedup.historyWindow,
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        ) {
-                            Slider(
-                                value = rpDedup.historyWindow.toFloat(),
-                                enabled = !assistant.isBuiltIn,
-                                onValueChange = { value ->
-                                    onUpdate(
-                                        assistant.copy(
-                                            rpDedup = rpDedup.copy(
-                                                historyWindow = value.roundToInt().coerceIn(1, 8),
-                                            ).normalized(),
-                                        )
-                                    )
-                                },
-                                valueRange = 1f..8f,
-                                steps = 6,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        ToolFormRow(
-                            icon = HugeIcons.Sparkles,
-                            title = stringResource(R.string.assistant_page_tool_rp_dedup_embedding_limit_title),
-                            description = {
-                                Text(
-                                    text = stringResource(
-                                        R.string.assistant_page_tool_rp_dedup_embedding_limit_value,
-                                        rpDedup.embeddingCallLimit,
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        ) {
-                            Slider(
-                                value = rpDedup.embeddingCallLimit.toFloat(),
-                                enabled = !assistant.isBuiltIn,
-                                onValueChange = { value ->
-                                    onUpdate(
-                                        assistant.copy(
-                                            rpDedup = rpDedup.copy(
-                                                embeddingCallLimit = value.roundToInt().coerceIn(0, 4),
-                                            ).normalized(),
-                                        )
-                                    )
-                                },
-                                valueRange = 0f..4f,
-                                steps = 3,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        ToolSwitchRow(
-                            icon = HugeIcons.Sparkles,
-                            title = stringResource(R.string.assistant_page_tool_rp_dedup_stream_title),
-                            checked = rpDedup.streamBuffering,
-                            enabled = !assistant.isBuiltIn,
-                            onCheckedChange = { checked ->
-                                onUpdate(
-                                    assistant.copy(
-                                        rpDedup = rpDedup.copy(streamBuffering = checked).normalized(),
-                                    )
-                                )
-                            },
-                            dividerBefore = true,
-                            description = {
-                                Text(
-                                    text = stringResource(R.string.assistant_page_tool_rp_dedup_stream_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                        )
-                        if (!rpDedup.streamBuffering) {
-                            Text(
-                                text = stringResource(R.string.assistant_page_tool_rp_dedup_stream_off_hint),
-                                modifier = Modifier.padding(start = 50.dp, bottom = 10.dp, end = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
             val grepEnabled = LocalToolOption.RpGrep in assistant.localTools
             ToolSwitchRow(
                 icon = HugeIcons.Search01,

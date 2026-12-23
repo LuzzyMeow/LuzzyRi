@@ -58,8 +58,6 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.SHOW_IMAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.RP_DEDUP_TITLE
-import me.rerere.rikkahub.data.model.rpDedupNoticeSummary
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
@@ -118,9 +116,6 @@ fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice, stre
             )
         },
         label = {
-            val dedupSummary = remember(notice.text, notice.title) {
-                if (notice.title == RP_DEDUP_TITLE) rpDedupNoticeSummary(notice.text) else ""
-            }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = notice.title,
@@ -129,15 +124,6 @@ fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice, stre
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (dedupSummary.isNotBlank()) {
-                    Text(
-                        text = dedupSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         },
         content = {

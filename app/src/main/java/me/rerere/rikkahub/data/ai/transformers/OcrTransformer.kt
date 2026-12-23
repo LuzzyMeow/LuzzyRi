@@ -110,6 +110,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                 customHeaders = model.customHeaders,
                 customBody = model.customBodies,
                 sessionId = model.id.toString(),
+                rotateKeysOnFailure = true,
             ),
         )
         val content = result.message.toText().ifBlank { "[ERROR, OCR failed]" }

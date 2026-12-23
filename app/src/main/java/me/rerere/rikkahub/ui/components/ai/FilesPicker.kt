@@ -45,6 +45,7 @@ import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,6 +78,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Camera01
@@ -102,11 +104,13 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FileUtils
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
+import me.rerere.rikkahub.data.ai.isGeminiModelId
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.effectiveWorkspaceId
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.components.message.tools.fileEditIconFor
 import me.rerere.rikkahub.ui.components.message.tools.formatFileSize
@@ -137,7 +141,13 @@ internal fun filesPickerEntryCount(
     showBrowseWorkspaceFiles: Boolean,
     showMcpServers: Boolean,
     showCompressContext: Boolean,
-): Int = 1 + listOf(showBrowseWorkspaceFiles, showMcpServers, showCompressContext).count { it }
+    showGeminiAntiTruncation: Boolean = false,
+): Int = 1 + listOf(
+    showBrowseWorkspaceFiles,
+    showMcpServers,
+    showCompressContext,
+    showGeminiAntiTruncation,
+).count { it }
 
 @Composable
 internal fun FilesPicker(
@@ -167,6 +177,7 @@ internal fun FilesPicker(
     val settings = LocalSettings.current
     val scope = rememberCoroutineScope()
     val provider = chatModel?.findProvider(providers = settings.providers)
+    val settingsStore: SettingsStore = koinInject()
     val navController = LocalNavController.current
     val workspaceRepository: WorkspaceRepository = koinInject()
     val workspaces by workspaceRepository.listFlow().collectAsState(initial = emptyList())
@@ -259,10 +270,13 @@ internal fun FilesPicker(
                 // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
                 val showCompress = assistant.contextMessageLimit <= 0 &&
                     CompactionProfiles.weaveEnabled(assistant.memoryMode)
+                val showGeminiAntiTruncation = chatModel != null &&
+                    isGeminiModelId(chatModel.modelId)
                 val itemCount = filesPickerEntryCount(
                     showWorkspaceFiles,
                     showMcp,
                     showCompress,
+                    showGeminiAntiTruncation,
                 )
                 var itemIndex = 0
                 Column(
@@ -308,6 +322,48 @@ internal fun FilesPicker(
                         },
                     ) {
                         Text(stringResource(R.string.assistant_page_tab_extensions))
+                    }
+
+                    if (showGeminiAntiTruncation) {
+                        SegmentedListItem(
+                            onClick = {
+                                scope.launch {
+                                    settingsStore.update { latest ->
+                                        latest.copy(
+                                            geminiAntiTruncationEnabled = !latest.geminiAntiTruncationEnabled,
+                                        )
+                                    }
+                                }
+                            },
+                            shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
+                            leadingContent = {
+                                Icon(
+                                    imageVector = HugeIcons.AiMagic,
+                                    contentDescription = null,
+                                )
+                            },
+                            trailingContent = {
+                                Switch(
+                                    checked = settings.geminiAntiTruncationEnabled,
+                                    onCheckedChange = { checked ->
+                                        scope.launch {
+                                            settingsStore.update { latest ->
+                                                latest.copy(geminiAntiTruncationEnabled = checked)
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.gemini_anti_truncation_title))
+                                Text(
+                                    text = stringResource(R.string.gemini_anti_truncation_desc),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
 
                     // Compress History Button

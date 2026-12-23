@@ -111,6 +111,7 @@ sealed class LocalToolOption {
     @SerialName("rp_random")
     data object RpRandom : LocalToolOption()
 
+    /** 旧的 RP 增强工具标识，仅保留反序列化兼容；归一化时直接移除。 */
     @Serializable
     @SerialName("rp_enhanced")
     data object RpEnhanced : LocalToolOption()

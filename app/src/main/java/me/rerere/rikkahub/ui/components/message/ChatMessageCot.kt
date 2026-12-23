@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.MEMORY_RECALL_TITLE
+import me.rerere.rikkahub.data.model.isUiOnlyMemoryEmbedding
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.splitCotText
 
@@ -69,7 +71,9 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Tool -> {
-                if (part.isSuccessfulChartDisplay()) {
+                if (part.isUiOnlyMemoryEmbedding()) {
+                    Unit
+                } else if (part.isSuccessfulChartDisplay()) {
                     flushThinkingSteps()
                     result.add(MessagePartBlock.ChartBlock(part, index))
                 } else {
@@ -82,7 +86,13 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Notice -> {
-                if (part.title != "RP增强" && part.title != "RP字段") {
+                if (
+                    part.title != "RP增强" &&
+                    part.title != "RP字段" &&
+                    part.title != "RP分析" &&
+                    part.title != "RP去重" &&
+                    part.title != MEMORY_RECALL_TITLE
+                ) {
                     currentThinkingSteps.add(ThinkingStep.NoticeStep(part))
                 }
             }

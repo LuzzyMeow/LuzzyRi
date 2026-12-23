@@ -75,6 +75,25 @@ class GoogleToolCombinationTest {
     }
 
     @Test
+    fun `forced tool name emits function calling config with allowed name`() {
+        val body = invokeBuildRequestBody(
+            messages = listOf(UIMessage.user("hello")),
+            params = TextGenerationParams(
+                model = toolModel(),
+                tools = listOf(testTool()),
+                forcedToolName = "output_reply",
+            ),
+        )
+
+        val config = body["toolConfig"]!!.jsonObject["functionCallingConfig"]!!.jsonObject
+        assertEquals("ANY", config["mode"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf("output_reply"),
+            config["allowedFunctionNames"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun `server tool context and function id survive streaming and history replay`() {
         val toolCallPart = buildJsonObject {
             put("thoughtSignature", "search-call-signature")

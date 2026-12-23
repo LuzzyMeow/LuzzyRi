@@ -5,7 +5,8 @@ import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.ai.applyRpRequestPrompt
+import me.rerere.ai.provider.OutputReplyTool
+import me.rerere.rikkahub.data.ai.applyRequestPrompts
 import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.NarrativePerspective
@@ -189,7 +190,7 @@ class UserProfileTransformerTest {
     }
 
     @Test
-    fun avatarStaysBeforeHistoryWhileRpAnalysisDirectiveStaysOnLastRealUser() {
+    fun avatarStaysBeforeHistoryWhileReplyReminderStaysOnLastRealUser() {
         val display = DisplaySetting(
             userAvatar = Avatar.Image(localAvatarUrl),
             injectUserAvatar = true,
@@ -211,32 +212,18 @@ class UserProfileTransformerTest {
         assertEquals(avatarIndex + 1, firstRealUserIndex)
         assertTrue(transformed[avatarIndex].parts.any { it is UIMessagePart.Image })
 
-        val analysis = applyRpRequestPrompt(
+        val withReminder = applyRequestPrompts(
             messages = transformed,
-            rpEnhancementPrompt = "RP 分析阶段提示",
-            rpAnalysisPhase = true,
+            lastUserSuffix = OutputReplyTool.REMINDER,
         )
-        val lastUser = analysis.last { it.role == MessageRole.USER }
+        val lastUser = withReminder.last { it.role == MessageRole.USER }
         assertFalse(lastUser.isSynthetic)
-        assertEquals("第二轮", lastUser.toText().substringBefore("\n\n<rp_analysis_only>"))
-        assertTrue(lastUser.toText().contains("<rp_analysis_only>"))
-        val analysisAvatarIndex = analysis.indexOfFirst { message ->
+        assertEquals("第二轮${OutputReplyTool.REMINDER}", lastUser.toText())
+        val reminderAvatarIndex = withReminder.indexOfFirst { message ->
             message.isSynthetic && message.toText().contains("<user_avatar>")
         }
-        assertEquals(avatarIndex, analysisAvatarIndex)
-        assertFalse(analysis[analysisAvatarIndex].toText().contains("<rp_analysis_only>"))
-        assertTrue(analysis[analysisAvatarIndex].parts.any { it is UIMessagePart.Image })
-
-        val finalPhase = applyRpRequestPrompt(
-            messages = transformed,
-            rpEnhancementPrompt = "RP 最终正文提示",
-            rpAnalysisPhase = false,
-        )
-        val finalAvatarIndex = finalPhase.indexOfFirst { message ->
-            message.isSynthetic && message.toText().contains("<user_avatar>")
-        }
-        assertEquals(avatarIndex, finalAvatarIndex)
-        assertTrue(finalPhase[finalAvatarIndex].parts.any { it is UIMessagePart.Image })
-        assertTrue(finalPhase.none { message -> message.toText().contains("<rp_analysis_only>") })
+        assertEquals(avatarIndex, reminderAvatarIndex)
+        assertFalse(withReminder[reminderAvatarIndex].toText().contains(OutputReplyTool.REMINDER))
+        assertTrue(withReminder[reminderAvatarIndex].parts.any { it is UIMessagePart.Image })
     }
 }

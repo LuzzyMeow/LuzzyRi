@@ -106,6 +106,8 @@ data class Settings(
     val uiScriptSettings: UiScriptSettings = UiScriptSettings(),
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val requestLoggingEnabled: Boolean = true,
+    val geminiAntiTruncationEnabled: Boolean = false,
+    val rpPresetVersion: Int = 0,
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储

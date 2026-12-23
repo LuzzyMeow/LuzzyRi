@@ -1009,7 +1009,6 @@ class ChatService(
                     ensureInitialized(session)
                     val node = session.state.value.getMessageNodeByMessageId(messageId)
                         ?: return@launchGenerationJob
-                    requestFactory.invalidateRpDedupCache(conversationId)
                     session.state.value.turnNumberAtMessage(messageId)?.let { turn ->
                         rpMemoryManager.deleteFromTurn(conversationId.toString(), turn)
                     }
@@ -2229,7 +2228,6 @@ class ChatService(
             previous?.let { filesManager.deleteChatFiles(it.files) }
         }
         sessionManager.removeIfIdle(session)
-        requestFactory.invalidateRpDedupCache(conversationId)
         context.clearChatDraft(conversationId)
         val persisted = persistedFiles.orEmpty()
         val draftFilesToDelete = draftFileUrls.filterNot { it in persisted }
@@ -2324,7 +2322,6 @@ class ChatService(
         val conversation = mutate(conversationId) { current ->
             current.editMessage(messageId, parts.replaceUserRegexes(settings.getStoredAssistantOf(current)))
         }
-        requestFactory.invalidateRpDedupCache(conversationId)
         memoryRepository.invalidateStaleSources(conversation)
         if (turn != null) {
             rpMemoryManager.deleteFromTurn(conversationId.toString(), turn)
@@ -2342,8 +2339,6 @@ class ChatService(
         // 新会话直接落库，打开时再从数据库加载
         val forkConversation = conversationStore.prepareWrite()(fork)
         conversationRepo.insertConversation(forkConversation)
-        requestFactory.invalidateRpDedupCache(conversationId)
-        requestFactory.invalidateRpDedupCache(forkConversation.id)
         memoryConsolidationScheduler.onConversationForked(forkConversation)
         return forkConversation
     }
@@ -2369,7 +2364,6 @@ class ChatService(
             if (targetNode.selectIndex == selectIndex) return@mutate current
             current.selectBranch(nodeId, selectIndex)
         }
-        requestFactory.invalidateRpDedupCache(conversationId)
         memoryRepository.invalidateStaleSources(conversation)
     }
 
@@ -2391,7 +2385,6 @@ class ChatService(
             current.deleteMessage(messageId)
                 ?: if (failIfMissing) throw NotFoundException("Message not found") else current
         }
-        requestFactory.invalidateRpDedupCache(conversationId)
         memoryRepository.invalidateStaleSources(conversation)
         if (turn != null) {
             rpMemoryManager.deleteFromTurn(conversationId.toString(), turn)

@@ -52,7 +52,6 @@ data class Assistant(
     ),
     val rpGrepResultCount: Int = 5,
     val rpToolsDefaultVersion: Int = 0,
-    val rpDedup: RpDedupSettings = RpDedupSettings(),
     val luzzyPresetVersion: Int = 0,
     val enableWebSearch: Boolean = false, // 网络搜索开关(每个助手独立)
     val translateRenderHtml: Boolean? = null, // 译文 HTML 面板渲染：null 跟随全局，true/false 覆盖
@@ -131,12 +130,17 @@ fun Assistant.synchronizeTimeInfoSettings(): Assistant =
 
 fun Assistant.withRpCardDefaults(clearUserFeatures: Boolean = true): Assistant {
     if (memoryMode != AssistantMemoryMode.RP) return copy(useGlobalMemory = false)
+    val needsPresetBinding = clearUserFeatures || luzzyPresetVersion < RP_HUB_PRESET_VERSION
     return copy(
-        // RP 增强默认关闭：恢复已有角色时保留用户已经开启的状态。
-        localTools = (localTools + LocalToolOption.RpGrep + LocalToolOption.RpRandom).distinct(),
+        localTools = (localTools.filterNot { it == LocalToolOption.RpEnhanced } +
+            LocalToolOption.RpGrep + LocalToolOption.RpRandom).distinct(),
         rpToolsDefaultVersion = rpToolsDefaultVersion.coerceAtLeast(1),
-        modeInjectionIds = modeInjectionIds + LuzzyRpPresets.allIds + LuzzyExtraPresets.allIds,
-        luzzyPresetVersion = luzzyPresetVersion.coerceAtLeast(1),
+        modeInjectionIds = if (needsPresetBinding) {
+            modeInjectionIds + LuzzyRpPresets.allIds
+        } else {
+            modeInjectionIds
+        },
+        luzzyPresetVersion = luzzyPresetVersion.coerceAtLeast(RP_HUB_PRESET_VERSION),
         quickMessageIds = if (clearUserFeatures) emptySet() else quickMessageIds,
         boundSkills = if (clearUserFeatures) emptySet() else boundSkills,
         enabledSkills = if (clearUserFeatures) emptySet() else enabledSkills,
@@ -144,6 +148,8 @@ fun Assistant.withRpCardDefaults(clearUserFeatures: Boolean = true): Assistant {
         useGlobalMemory = false,
     )
 }
+
+const val RP_HUB_PRESET_VERSION = 2
 
 /** 绑定 Skill 时默认启用；解绑时同时移除启用状态。 */
 fun Assistant.withSkillBinding(skillId: String, bound: Boolean): Assistant {

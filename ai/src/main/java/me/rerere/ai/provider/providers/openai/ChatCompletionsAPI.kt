@@ -467,7 +467,14 @@ class ChatCompletionsAPI(
                         })
                     }
                 }
-                if (params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
+                if (params.forcedToolName != null) {
+                    put("tool_choice", buildJsonObject {
+                        put("type", "function")
+                        put("function", buildJsonObject {
+                            put("name", params.forcedToolName)
+                        })
+                    })
+                } else if (params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
                     put("tool_choice", "required")
                 }
                 put("parallel_tool_calls", false)

@@ -79,10 +79,11 @@
     <string name="metadata_tree_invalid_json">Enter a valid JSON array</string>
     <string name="metadata_tree_empty">No metadata fields</string>
     <string name="skill_list_filter_all">All</string>
+    <string name="skill_list_filter_uncategorized">Uncategorized</string>
     <string name="skill_list_filter_builtin">Built-in</string>
     <string name="skill_list_filter_user">User</string>
     <string name="skill_list_filter_import">Imported</string>
-    <string name="skill_list_filter_tags">Tags</string>
+    <string name="skill_list_filter_tags">All tags</string>
     <string name="skill_list_origin_builtin">Built-in</string>
     <string name="skill_list_origin_user">User</string>
     <string name="skill_list_origin_import">Imported</string>

@@ -16,8 +16,8 @@ class TransformerContext(
     val settings: Settings,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
-    /** RP 分析阶段只保留角色设定和上下文，不注入正文输出预设或工作区工具说明。 */
-    val rpAnalysisPhase: Boolean = false,
+    /** Gemini 抗截断开启时临时停用 COT，不改写用户保存的开关状态。 */
+    val antiTruncationEnabled: Boolean = false,
 )
 
 interface MessageTransformer {
@@ -70,7 +70,7 @@ suspend fun List<UIMessage>.transforms(
     settings: Settings,
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     workspaceCwd: String? = null,
-    rpAnalysisPhase: Boolean = false,
+    antiTruncationEnabled: Boolean = false,
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
@@ -79,7 +79,7 @@ suspend fun List<UIMessage>.transforms(
         settings = settings,
         processingStatus = processingStatus,
         workspaceCwd = workspaceCwd,
-        rpAnalysisPhase = rpAnalysisPhase,
+        antiTruncationEnabled = antiTruncationEnabled,
     )
     return transformers.fold(this) { acc, transformer ->
         val startedAt = PerfTrace.nowNanos()

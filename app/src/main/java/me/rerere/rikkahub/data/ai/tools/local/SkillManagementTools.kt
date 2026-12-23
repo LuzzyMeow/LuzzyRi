@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import android.content.Context
 import java.time.Instant
 import kotlin.io.encoding.Base64
 import kotlinx.coroutines.NonCancellable
@@ -33,6 +34,7 @@ import me.rerere.rikkahub.data.skills.SkillFrontmatterParser
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.skills.SkillPackageFiles
+import me.rerere.rikkahub.data.skills.SkillPackageLimits
 import me.rerere.rikkahub.data.skills.SkillOrigins
 import me.rerere.rikkahub.data.skills.SkillPackageSaveResult
 import me.rerere.rikkahub.data.skills.SkillRevisionRecord
@@ -44,9 +46,11 @@ import me.rerere.rikkahub.data.skills.normalizedSkillBindingSets
 import me.rerere.rikkahub.data.skills.withNormalizedSkillBinding
 import me.rerere.rikkahub.data.skills.withNormalizedSkillEnabled
 import me.rerere.rikkahub.data.skills.InlineSkillPackageLimits
+import me.rerere.rikkahub.data.skills.DiskSkillPackageLimits
 import me.rerere.rikkahub.data.skills.SKILL_INLINE_PACKAGE_MAX_FILES
 import me.rerere.rikkahub.data.skills.SKILL_INLINE_PACKAGE_MAX_TOTAL_BYTES
 import me.rerere.rikkahub.data.skills.sha256Hex
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 
 private const val SKILL_PACKAGE_FORMAT = "luzzyri-skill-package-v1"
 private const val MAX_SKILL_PATCH_REPORT_CHARS = 24_000
@@ -64,6 +68,27 @@ internal interface SkillToolBackend {
         reason: String,
         recordHistory: Boolean,
     ): SkillPackageSaveResult?
+    fun saveImportedPackage(
+        targetName: String,
+        files: Map<String, ByteArray>,
+        replacing: SkillMetadata?,
+        reason: String,
+        recordHistory: Boolean,
+        sourceLabel: String?,
+    ): SkillPackageSaveResult? = savePackage(
+        targetName = targetName,
+        files = files,
+        replacing = replacing,
+        reason = reason,
+        recordHistory = recordHistory,
+    )
+    suspend fun loadLocalSkillPackage(path: String, entryPath: String?): ExternalSkillPackage =
+        toolFailure("not_supported", "当前后端不支持本地 Skill 导入")
+    suspend fun loadGitHubSkillPackage(
+        url: String,
+        branch: String?,
+        entryPath: String?,
+    ): ExternalSkillPackage = toolFailure("not_supported", "当前后端不支持 GitHub Skill 导入")
     suspend fun deleteSkill(skill: SkillMetadata): Boolean
     fun listHistory(name: String, limit: Int): List<SkillRevisionRecord>
     fun readRevision(name: String, revision: String): Map<String, ByteArray>?
@@ -161,7 +186,14 @@ internal interface SkillToolBackend {
 
 internal class ManagerSkillToolBackend(
     private val manager: SkillManager,
+    private val context: Context? = null,
+    private val workspaceRepository: WorkspaceRepository? = null,
+    private val preferredWorkspaceId: String? = null,
 ) : SkillToolBackend {
+    private val sourceLoader: SkillPackageSourceLoader? by lazy {
+        context?.let { SkillPackageSourceLoader(it, workspaceRepository, preferredWorkspaceId) }
+    }
+
     override fun listInstalled(): List<SkillMetadata> = manager.listSkills()
 
     override fun findSkill(name: String): SkillMetadata? = manager.findSkill(name)
@@ -189,6 +221,36 @@ internal class ManagerSkillToolBackend(
         reason = reason,
         recordHistory = recordHistory,
     )
+
+    override fun saveImportedPackage(
+        targetName: String,
+        files: Map<String, ByteArray>,
+        replacing: SkillMetadata?,
+        reason: String,
+        recordHistory: Boolean,
+        sourceLabel: String?,
+    ): SkillPackageSaveResult? = manager.saveSkillPackage(
+        targetName = targetName,
+        files = files,
+        replacing = replacing,
+        reason = reason,
+        recordHistory = recordHistory,
+        origin = SkillOrigins.IMPORT,
+        source = sourceLabel,
+    )
+
+    override suspend fun loadLocalSkillPackage(
+        path: String,
+        entryPath: String?,
+    ): ExternalSkillPackage = sourceLoader?.loadLocal(path, entryPath)
+        ?: toolFailure("not_supported", "当前运行环境不支持本地 Skill 导入")
+
+    override suspend fun loadGitHubSkillPackage(
+        url: String,
+        branch: String?,
+        entryPath: String?,
+    ): ExternalSkillPackage = sourceLoader?.loadGitHub(url, branch, entryPath)
+        ?: toolFailure("not_supported", "当前运行环境不支持 GitHub Skill 导入")
 
     override suspend fun deleteSkill(skill: SkillMetadata): Boolean = manager.deleteSkill(skill)
 
@@ -1075,6 +1137,78 @@ internal fun skillTools(
         required = listOf("package"),
     ) { args ->
         importSkill(scope, backend, args)
+    },
+    jsonTool(
+        name = "skill_import_github",
+        description = "从 GitHub 公共仓库或其子目录导入 Skill（支持仓库 URL 与 /tree/<分支>/<目录> 链接）。" +
+            "自动下载仓库归档，校验全部相对路径、文件数/大小、frontmatter 与必需字段后原子写入用户 Skill 目录，并可绑定到当前角色。" +
+            "多技能仓库需通过 entry_path 指定目录；仅访问 github.com / codeload.github.com，不读取仓库外的地址。",
+        properties = mapOf(
+            "url" to strField("GitHub 仓库链接，例如 https://github.com/owner/repo 或 /tree/main/skills/my-skill"),
+            "entry_path" to strField("可选：仓库内的 Skill 目录（多技能仓库时必填）"),
+            "branch" to strField("可选：分支、标签或提交；默认使用仓库默认分支"),
+            "target_name" to strField("可选，导入时重命名的目标 Skill 名称"),
+            "license" to strField("可选，导入时覆盖 license"),
+            "compatibility" to strField("可选，导入时覆盖 compatibility"),
+            "category" to strField("可选，导入时覆盖 category"),
+            "tags" to arrayField("可选，导入时覆盖 tags", strField("标签")),
+            "metadata" to objectField("可选，导入时深度合并 metadata；null 删除键"),
+            "replace_metadata" to objectField("可选，导入时整块替换 metadata"),
+            "overwrite" to boolField("已存在同名用户 Skill 时是否覆盖，默认 false"),
+            "bind" to boolField("导入后是否绑定到当前角色，默认 true"),
+            "dry_run" to boolField("仅校验并预览，默认 false"),
+        ),
+        required = listOf("url"),
+    ) { args ->
+        val url = args.nonBlankStringField("url")
+            ?: toolFailure("invalid_argument", "url 必填", "field" to "url")
+        val packageResult = backend.loadGitHubSkillPackage(
+            url = url,
+            branch = args.nonBlankStringField("branch"),
+            entryPath = args.nonBlankStringField("entry_path"),
+        )
+        importExternalSkill(
+            scope = scope,
+            backend = backend,
+            args = args,
+            packageResult = packageResult,
+            sourceKind = "github",
+        )
+    },
+    jsonTool(
+        name = "skill_import_local",
+        description = "从当前聊天上传文件、可用工作区、本地 file:// 或 content:// 路径导入 Skill 包。" +
+            "支持单个 SKILL.md 与 ZIP（含多技能 ZIP，需用 entry_path 指定目录）；校验全部相对路径、文件数/大小、" +
+            "frontmatter 与必需字段后原子写入用户 Skill 目录，并可绑定到当前角色。",
+        properties = mapOf(
+            "path" to strField("本地 SKILL.md 或 ZIP 路径：工作区相对路径、/workspace/...、上传文件名、file:// 或 content://"),
+            "entry_path" to strField("可选：ZIP 内 Skill 目录（多技能包时必填）"),
+            "target_name" to strField("可选，导入时重命名的目标 Skill 名称"),
+            "license" to strField("可选，导入时覆盖 license"),
+            "compatibility" to strField("可选，导入时覆盖 compatibility"),
+            "category" to strField("可选，导入时覆盖 category"),
+            "tags" to arrayField("可选，导入时覆盖 tags", strField("标签")),
+            "metadata" to objectField("可选，导入时深度合并 metadata；null 删除键"),
+            "replace_metadata" to objectField("可选，导入时整块替换 metadata"),
+            "overwrite" to boolField("已存在同名用户 Skill 时是否覆盖，默认 false"),
+            "bind" to boolField("导入后是否绑定到当前角色，默认 true"),
+            "dry_run" to boolField("仅校验并预览，默认 false"),
+        ),
+        required = listOf("path"),
+    ) { args ->
+        val path = args.nonBlankStringField("path")
+            ?: toolFailure("invalid_argument", "path 必填", "field" to "path")
+        val packageResult = backend.loadLocalSkillPackage(
+            path = path,
+            entryPath = args.nonBlankStringField("entry_path"),
+        )
+        importExternalSkill(
+            scope = scope,
+            backend = backend,
+            args = args,
+            packageResult = packageResult,
+            sourceKind = "local",
+        )
     },
     jsonTool(
         name = "skill_archive",
@@ -2228,37 +2362,8 @@ private suspend fun importSkillLocked(
     val skillMd = packageObject.stringField("skill_md")
         ?: packageObject.stringField("content")
         ?: toolFailure("invalid_argument", "package.skill_md 必填", "field" to "package.skill_md")
-    val metadataPatch = args.jsonMapField("metadata")
-    val replaceMetadata = args.jsonMapField("replace_metadata")
-    if (metadataPatch != null && replaceMetadata != null) {
-        toolFailure("invalid_argument", "metadata 与 replace_metadata 不能同时使用")
-    }
-    val patchedSkillMd = if (
-        args.stringField("license") != null ||
-        args.stringField("compatibility") != null ||
-        args.stringField("category") != null ||
-        args.stringListField("tags") != null ||
-        metadataPatch != null ||
-        replaceMetadata != null
-    ) {
-        runCatching {
-            SkillDocumentEditor.patch(
-                content = skillMd,
-                license = args.stringField("license"),
-                compatibility = args.stringField("compatibility"),
-                category = args.stringField("category"),
-                tags = args.stringListField("tags"),
-                metadataPatch = metadataPatch,
-                replaceMetadata = replaceMetadata,
-            )
-        }.getOrElse {
-            toolFailure("validation_failed", "无法把元数据覆盖应用到 SKILL.md：${it.message}")
-        }
-    } else {
-        skillMd
-    }
     val files = linkedMapOf<String, ByteArray>()
-    files["SKILL.md"] = patchedSkillMd.toByteArray()
+    files["SKILL.md"] = skillMd.toByteArray(Charsets.UTF_8)
     val seenPaths = mutableSetOf("SKILL.md")
     val rawFiles = packageObject["files"]
     if (rawFiles != null && rawFiles !is JsonNull) {
@@ -2309,10 +2414,87 @@ private suspend fun importSkillLocked(
             files[path] = bytes
         }
     }
-    val normalized = runCatching { SkillPackageFiles.normalizeAndValidate(files) }.getOrElse {
+    return importSkillFilesLocked(
+        scope = scope,
+        backend = backend,
+        args = args,
+        rawFiles = files,
+        sourceLabel = null,
+        sourceKind = "inline",
+        limits = InlineSkillPackageLimits,
+    )
+}
+
+private suspend fun importExternalSkill(
+    scope: SelfResourceStore,
+    backend: SkillToolBackend,
+    args: JsonObject,
+    packageResult: ExternalSkillPackage,
+    sourceKind: String,
+): JsonObject = withSkillMutation {
+    importSkillFilesLocked(
+        scope = scope,
+        backend = backend,
+        args = args,
+        rawFiles = packageResult.files,
+        sourceLabel = packageResult.sourceLabel,
+        sourceKind = sourceKind,
+        limits = DiskSkillPackageLimits,
+    )
+}
+
+private fun applySkillImportOverrides(content: String, args: JsonObject): String {
+    val metadataPatch = args.jsonMapField("metadata")
+    val replaceMetadata = args.jsonMapField("replace_metadata")
+    if (metadataPatch != null && replaceMetadata != null) {
+        toolFailure("invalid_argument", "metadata 与 replace_metadata 不能同时使用")
+    }
+    if (
+        args.stringField("license") == null &&
+        args.stringField("compatibility") == null &&
+        args.stringField("category") == null &&
+        args.stringListField("tags") == null &&
+        metadataPatch == null &&
+        replaceMetadata == null
+    ) {
+        return content
+    }
+    return runCatching {
+        SkillDocumentEditor.patch(
+            content = content,
+            license = args.stringField("license"),
+            compatibility = args.stringField("compatibility"),
+            category = args.stringField("category"),
+            tags = args.stringListField("tags"),
+            metadataPatch = metadataPatch,
+            replaceMetadata = replaceMetadata,
+        )
+    }.getOrElse {
+        toolFailure("validation_failed", "无法把元数据覆盖应用到 SKILL.md：${it.message}")
+    }
+}
+
+private suspend fun importSkillFilesLocked(
+    scope: SelfResourceStore,
+    backend: SkillToolBackend,
+    args: JsonObject,
+    rawFiles: Map<String, ByteArray>,
+    sourceLabel: String?,
+    sourceKind: String,
+    limits: SkillPackageLimits,
+): JsonObject {
+    val suppliedSkillMd = rawFiles["SKILL.md"]?.toString(Charsets.UTF_8)
+        ?: toolFailure("invalid_argument", "Skill 包缺少 SKILL.md")
+    val patchedSkillMd = applySkillImportOverrides(suppliedSkillMd, args)
+    val files = rawFiles.toMutableMap().apply {
+        put("SKILL.md", patchedSkillMd.toByteArray(Charsets.UTF_8))
+    }
+    val normalized = runCatching {
+        SkillPackageFiles.normalizeAndValidate(files, limits = limits)
+    }.getOrElse {
         toolFailure("invalid_argument", it.message ?: "Skill 包路径或大小不合法")
     }
-    val providedName = packageObject.stringField("name")
+    val providedName = (args["package"] as? JsonObject)?.stringField("name")
     val inspection = SkillDocumentValidator.inspect(patchedSkillMd)
     val targetName = args.nonBlankStringField("target_name")
         ?: inspection.name
@@ -2388,6 +2570,8 @@ private suspend fun importSkillLocked(
         return obj(
             "dry_run" to true,
             "imported" to false,
+            "source" to sourceLabel,
+            "source_kind" to sourceKind,
             "valid" to validation.valid,
             "would_import" to validation.valid,
             "target_name" to targetName,
@@ -2416,13 +2600,24 @@ private suspend fun importSkillLocked(
     var saved: SkillPackageSaveResult? = null
     var settingsChanged = false
     try {
-        saved = backend.savePackage(
-            targetName = targetName,
-            files = filesWithName,
-            replacing = replacing,
-            reason = if (replacing == null) "import" else "import_overwrite",
-            recordHistory = replacing != null,
-        ) ?: toolFailure("operation_failed", "Skill 导入失败")
+        saved = if (sourceLabel != null) {
+            backend.saveImportedPackage(
+                targetName = targetName,
+                files = filesWithName,
+                replacing = replacing,
+                reason = if (replacing == null) "import" else "import_overwrite",
+                recordHistory = replacing != null,
+                sourceLabel = sourceLabel,
+            )
+        } else {
+            backend.savePackage(
+                targetName = targetName,
+                files = filesWithName,
+                replacing = replacing,
+                reason = if (replacing == null) "import" else "import_overwrite",
+                recordHistory = replacing != null,
+            )
+        } ?: toolFailure("operation_failed", "Skill 导入失败")
         // bind=false 不新增绑定，也不擅自解绑已有绑定；返回体报告最终实际状态。
         if (bind) {
             scope.update { current, currentOwner ->
@@ -2492,6 +2687,8 @@ private suspend fun importSkillLocked(
     return obj(
         "dry_run" to false,
         "imported" to true,
+        "source" to sourceLabel,
+        "source_kind" to sourceKind,
         "overwrote" to (existing != null),
         "overwrote_builtin_shadow" to (existing?.builtin == true),
         "name" to targetName,

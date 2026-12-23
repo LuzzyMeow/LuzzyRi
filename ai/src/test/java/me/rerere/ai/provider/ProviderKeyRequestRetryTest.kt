@@ -230,6 +230,78 @@ class ProviderKeyRequestRetryTest {
     }
 
     @Test
+    fun `fast model rotation retries server error with the next key`() = runBlocking {
+        val fake = RecordingClient { request ->
+            when (request.header("Authorization")) {
+                "Bearer ${firstKey.key}" -> FakeResponse(500, """{"error":{"message":"temporary provider failure"}}""")
+                "Bearer ${secondKey.key}" -> chatSuccess()
+                else -> FakeResponse(401, """{"error":"invalid api key"}""")
+            }
+        }
+        val provider = me.rerere.ai.provider.providers.openai.OpenAIProvider(
+            client = fake.client,
+            keyRuntime = runtime(fake.client),
+        )
+        val chatEntries = listOf(
+            firstKey.copy(protocol = ProviderProtocol.OPENAI_CHAT),
+            secondKey.copy(protocol = ProviderProtocol.OPENAI_CHAT),
+        )
+
+        val result = provider.generateText(
+            setting(*chatEntries.toTypedArray()),
+            emptyList(),
+            params().copy(rotateKeysOnFailure = true),
+        )
+
+        assertEquals("ok", result.message.toText())
+        assertEquals(
+            listOf("Bearer ${firstKey.key}", "Bearer ${secondKey.key}"),
+            fake.requests.map { it.first },
+        )
+    }
+
+    @Test
+    fun `fast model rotation retries streaming server error before any output`() = runBlocking {
+        val fake = RecordingClient { request ->
+            when (request.header("Authorization")) {
+                "Bearer ${firstKey.key}" -> FakeResponse(500, """{"error":{"message":"temporary provider failure"}}""")
+                "Bearer ${secondKey.key}" -> FakeResponse(
+                    code = 200,
+                    contentType = "text/event-stream",
+                    body = """data: {"id":"chat-1","model":"restricted-model","choices":[{"index":0,"delta":{"role":"assistant","content":"hello"},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+""",
+                )
+                else -> FakeResponse(401, """{"error":"invalid api key"}""")
+            }
+        }
+        val provider = me.rerere.ai.provider.providers.openai.OpenAIProvider(
+            client = fake.client,
+            keyRuntime = runtime(fake.client),
+        )
+        val chatEntries = listOf(
+            firstKey.copy(protocol = ProviderProtocol.OPENAI_CHAT),
+            secondKey.copy(protocol = ProviderProtocol.OPENAI_CHAT),
+        )
+
+        val chunks = provider.streamText(
+            setting(*chatEntries.toTypedArray()),
+            emptyList(),
+            params().copy(rotateKeysOnFailure = true),
+        ).toList()
+
+        assertEquals("hello", chunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
+        assertEquals(
+            listOf("Bearer ${firstKey.key}", "Bearer ${secondKey.key}"),
+            fake.requests.map { it.first },
+        )
+    }
+
+    @Test
     fun `stream retries before output and emits only the successful key chunks`() = runBlocking {
         val fake = RecordingClient { request ->
             if (request.header("Authorization") == "Bearer ${firstKey.key}") {

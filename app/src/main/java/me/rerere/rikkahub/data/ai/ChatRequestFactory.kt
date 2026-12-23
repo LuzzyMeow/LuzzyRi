@@ -18,9 +18,11 @@ import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
 import me.rerere.ai.agent.withRetry
 import me.rerere.ai.provider.EmbeddingGenerationParams
+import me.rerere.ai.provider.GeminiAntiTruncationProvider
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.OutputReplyTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderBackend
 import me.rerere.ai.provider.ProviderManager
@@ -62,18 +64,6 @@ import me.rerere.rikkahub.data.ai.compaction.CompactionSnip
 import me.rerere.rikkahub.data.ai.compaction.CompactionStatsStore
 import me.rerere.rikkahub.data.ai.compaction.CompactionThresholdResolver
 import me.rerere.rikkahub.data.ai.rtk.capModelToolOutputs
-import me.rerere.rikkahub.data.ai.dedup.RpDedupEmbeddingAvailability
-import me.rerere.rikkahub.data.ai.dedup.RpDedupEmbeddingBudget
-import me.rerere.rikkahub.data.ai.dedup.RpDedupEngine
-import me.rerere.rikkahub.data.ai.dedup.RpDedupHistorySnapshot
-import me.rerere.rikkahub.data.ai.dedup.RpDedupRequestContext
-import me.rerere.rikkahub.data.ai.dedup.RpDedupReport
-import me.rerere.rikkahub.data.ai.dedup.RpDedupTextAnalysis
-import me.rerere.rikkahub.data.ai.dedup.RP_DEDUP_REWRITE_MIN_QUALITY
-import me.rerere.rikkahub.data.ai.dedup.RP_DEDUP_SHORT_UNITS
-import me.rerere.rikkahub.data.ai.dedup.candidateRpDedupBranchHash
-import me.rerere.rikkahub.data.ai.dedup.extractRpDedupHistory
-import me.rerere.rikkahub.data.ai.dedup.resolveRpDedupEmbedding
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -82,10 +72,9 @@ import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.RpMemoryEntry
+import me.rerere.rikkahub.data.model.RpMemoryMode
 import me.rerere.rikkahub.data.model.RpMemoryRecall
 import me.rerere.rikkahub.data.model.RpMemoryRecallTrace
-import me.rerere.rikkahub.data.model.RpDedupSettings
-import me.rerere.rikkahub.data.model.RP_DEDUP_TITLE
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.stripRpMemoryCitations
@@ -114,9 +103,6 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "ChatRequestFactory"
 
-internal fun shouldDeferWorldbookRecall(assistant: Assistant): Boolean =
-    assistant.memoryMode == AssistantMemoryMode.RP && LocalToolOption.RpEnhanced in assistant.localTools
-
 private fun requestMessageTraceMetrics(messages: List<UIMessage>): Map<String, Long> {
     var textCharacters = 0L
     var imageCount = 0L
@@ -135,19 +121,6 @@ private fun requestMessageTraceMetrics(messages: List<UIMessage>): Map<String, L
         "image_count" to imageCount,
         "estimated_tokens" to ((textCharacters + 3L) / 4L),
     )
-}
-
-internal data class DeferredWorldbookRecallState(
-    val result: WorldbookKnowledgeRecallResult?,
-    val resolved: Boolean,
-)
-
-internal suspend fun DeferredWorldbookRecallState.resolveForStep(
-    analysisPhase: Boolean,
-    loader: suspend () -> WorldbookKnowledgeRecallResult?,
-): DeferredWorldbookRecallState {
-    if (analysisPhase || resolved) return this
-    return copy(result = loader(), resolved = true)
 }
 
 /**
@@ -171,8 +144,6 @@ class ChatTurnContext(
     val memoryFileRecall: MemoryFileRecallTrace? = null,
     val worldbookKnowledgeRecall: WorldbookKnowledgeRecallResult? = null,
     val tools: List<Tool>,
-    val deferWorldbookKnowledgeRecall: Boolean = false,
-    val worldbookRecallLoader: (suspend () -> WorldbookKnowledgeRecallResult?)? = null,
 )
 
 private data class CreatedRecallResults(
@@ -279,15 +250,6 @@ class ChatRequestFactory(
     }.onFailure {
         Log.w(TAG, "init worldbook knowledge recall failed: ${it.message}")
     }.getOrNull()
-    private val rpDedupEngine = RpDedupEngine(
-        onInternalError = { error -> Log.w(TAG, "rp_dedup internal detection failed", error) },
-    )
-
-    fun invalidateRpDedupCache(conversationId: Uuid? = null) {
-        if (conversationId == null) rpDedupEngine.clearAll()
-        else rpDedupEngine.clearConversation(conversationId.toString())
-    }
-
     private suspend fun recallWorldbookKnowledge(
         books: List<me.rerere.rikkahub.data.model.Lorebook>,
         assistant: Assistant,
@@ -320,11 +282,6 @@ class ChatRequestFactory(
         ThinkTagTransformer,
         Base64ImageToLocalFileTransformer,
         RegexOutputTransformer,
-    )
-
-    // 分析阶段只处理 think 标签；正文正则和 UI 输出脚本不应改写 14 行结构化字段。
-    private val rpAnalysisOutputTransformers: List<OutputMessageTransformer> = listOf(
-        ThinkTagTransformer,
     )
 
     /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
@@ -367,13 +324,6 @@ class ChatRequestFactory(
             startedAtNanos = projectionStartedAt,
             counters = mapOf("message_count" to currentMessages.size.toLong()),
         )
-        val deferWorldbookRecall = shouldDeferWorldbookRecall(assistant)
-        val worldbookRecallLoader: (suspend () -> WorldbookKnowledgeRecallResult?)? =
-            if (deferWorldbookRecall && latestUserText.isNotBlank() && boundBooks.isNotEmpty()) {
-                { recallWorldbookKnowledge(boundBooks, assistant, latestUserText) }
-            } else {
-                null
-            }
         val recallStartedAt = PerfTrace.nowNanos()
         val recallResults = coroutineScope {
             val entriesDeferred = async {
@@ -415,7 +365,7 @@ class ChatRequestFactory(
                     }
                 },
                 third = {
-                    if (!deferWorldbookRecall && latestUserText.isNotBlank() && boundBooks.isNotEmpty()) {
+                    if (latestUserText.isNotBlank() && boundBooks.isNotEmpty()) {
                         recallWorldbookKnowledge(boundBooks, assistant, latestUserText)
                     } else {
                         null
@@ -438,13 +388,22 @@ class ChatRequestFactory(
                 "normal_memory_candidates" to (recallResults.memoryFileRecall?.candidateCount?.toLong() ?: 0L),
                 "worldbook_hits" to (recallResults.worldbookKnowledgeRecall?.hits?.size?.toLong() ?: 0L),
             ),
-            labels = mapOf("worldbook_deferred" to deferWorldbookRecall.toString()),
         )
         val memoryEntries = recallResults.memoryEntries
         val memoryFiles = recallResults.memoryFiles
         val memoryRecallTrace = recallResults.memoryRecallTrace
         val memoryFileRecall = recallResults.memoryFileRecall
         val worldbookKnowledgeRecall = recallResults.worldbookKnowledgeRecall
+        logMemoryRecall(
+            assistant = assistant,
+            settings = settings,
+            latestUserText = latestUserText,
+            memoryEntries = memoryEntries,
+            memoryFiles = memoryFiles,
+            rpTrace = memoryRecallTrace,
+            fileTrace = memoryFileRecall,
+            durationMs = (PerfTrace.nowNanos() - recallStartedAt) / 1_000_000L,
+        )
         val toolsStartedAt = PerfTrace.nowNanos()
         val tools = toolsOverride ?: chatToolFactory.createTools(
             settings = settings,
@@ -481,8 +440,6 @@ class ChatRequestFactory(
             memoryFiles = memoryFiles,
             memoryFileRecall = memoryFileRecall,
             worldbookKnowledgeRecall = worldbookKnowledgeRecall,
-            deferWorldbookKnowledgeRecall = deferWorldbookRecall,
-            worldbookRecallLoader = worldbookRecallLoader,
             tools = tools,
         )
     }
@@ -499,40 +456,20 @@ class ChatRequestFactory(
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
     ): Pair<AgentRequest, AgentHooks> {
-        val rpEnhancementEnabled = turn.assistant.memoryMode == AssistantMemoryMode.RP &&
-            LocalToolOption.RpEnhanced in turn.assistant.localTools
-        var worldbookRecallState = DeferredWorldbookRecallState(
-            result = turn.worldbookKnowledgeRecall,
-            resolved = !turn.deferWorldbookKnowledgeRecall || turn.worldbookRecallLoader == null,
+        val antiTruncationActive = turn.settings.geminiAntiTruncationEnabled &&
+            isGeminiModelId(turn.model.modelId)
+        val baseProvider = usageRecorder.wrap(
+            providerManager.getProviderByType(turn.providerSetting),
+            UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
         )
-        val rpDedupConfig = turn.assistant.rpDedup.normalized()
-        val rpDedupActive = rpEnhancementEnabled && rpDedupConfig.enabled
-        // streamBuffering 是旧字段名；现在的语义是“生成后检测与重写”，不再缓冲正文预览。
-        val rpDedupPostCheckEnabled = rpDedupActive && rpDedupConfig.streamBuffering
-        val rpDedupHistorySnapshot = if (rpDedupActive) {
-            extractRpDedupHistory(messages, historyWindow = 8)
-        } else {
-            null
-        }
-        val continuing = messages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }
-        var rpEnhancementPhase = if (continuing?.parts.orEmpty().any { part ->
-                part is UIMessagePart.Notice && part.title == RP_ANALYSIS_TITLE &&
-                    rpReviewFieldNumbers(part.text).size == RP_ENHANCEMENT_REVIEW_FIELD_COUNT
+        val provider: me.rerere.ai.provider.Provider<ProviderSetting> =
+            if (antiTruncationActive) {
+                GeminiAntiTruncationProvider(baseProvider)
+            } else {
+                baseProvider
             }
-        ) RpEnhancementPhase.FINAL_RESPONSE else RpEnhancementPhase.RP_ANALYSIS
-        var rpReviewStart = 0
-        var rpMissingFields = emptyList<Int>()
-        var recallNotice = if (continuing == null) turn.memoryRecallNotice() else null
-        var lastFinalStepMessages: List<UIMessage>? = null
-        var lastFinalStepParams: TextGenerationParams? = null
-        var rpDedupNoticeQueued = continuing?.parts.orEmpty().any {
-            it is UIMessagePart.Notice && it.title == RP_DEDUP_TITLE
-        }
         val request = AgentRequest(
-            provider = usageRecorder.wrap(
-                providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
-            ),
+            provider = provider,
             providerSetting = turn.providerSetting,
             messages = messages,
             // 保留全部执行注册，模型只看到下面固定的小型集合。
@@ -563,170 +500,35 @@ class ChatRequestFactory(
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
-                rpReviewStart = messages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }?.parts?.size ?: 0
-                val rpPrompt = when (rpEnhancementPhase) {
-                    RpEnhancementPhase.RP_ANALYSIS -> RP_ENHANCEMENT_REVIEW_REQUEST
-                    RpEnhancementPhase.REVIEW_RETRY -> rpEnhancementRetryRequest(rpMissingFields)
-                    RpEnhancementPhase.FINAL_RESPONSE -> RP_ENHANCEMENT_FINAL_REQUEST
-                }
-                val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
-                worldbookRecallState = worldbookRecallState.resolveForStep(
-                    analysisPhase = analyzing,
-                    loader = turn.worldbookRecallLoader ?: { null },
-                )
-                val rpDedupConstraint = if (
-                    rpDedupActive && rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE &&
-                    rpDedupHistorySnapshot != null
-                ) {
-                    val historyTexts = rpDedupHistorySnapshot.history
-                        .takeLast(rpDedupConfig.historyWindow)
-                        .map { it.text }
-                    rpDedupEngine.buildPreGenerationConstraint(
-                        historyTexts = historyTexts,
-                        userText = rpDedupHistorySnapshot.latestUserText,
-                    )
-                } else {
-                    null
-                }
                 val step = buildStep(
                     turn = turn,
                     messages = messages,
                     processingStatus = processingStatus,
-                    applyToolStrategy = !analyzing,
-                    rpEnhancementPrompt = rpPrompt.takeIf { rpEnhancementEnabled },
-                    rpAnalysisPhase = analyzing,
-                    rpDedupConstraint = rpDedupConstraint,
-                    worldbookKnowledgeRecall = worldbookRecallState.result,
+                    antiTruncationEnabled = antiTruncationActive,
                 )
-                if (rpDedupPostCheckEnabled && rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE) {
-                    lastFinalStepMessages = step.messages
-                    lastFinalStepParams = step.params
-                }
-                val phaseStep = step.copy(
-                    params = if (analyzing) step.params.copy(
-                        // 若角色给正文设了很低的 maxTokens，分析阶段至少保留 1024，避免 14 项被截断。
-                        maxTokens = rpAnalysisMaxTokens(step.params.maxTokens),
-                        reasoningLevel = ReasoningLevel.OFF,
-                        model = step.params.model.copy(tools = emptySet()),
-                    ) else step.params,
-                    retryEmptyStreamWithoutStreaming = turn.assistant.memoryMode == AssistantMemoryMode.RP,
-                    allowTools = !analyzing,
-                    requireVisibleReply = !analyzing && turn.assistant.memoryMode == AssistantMemoryMode.RP,
+                return step.copy(
+                    retryEmptyStreamWithoutStreaming =
+                        turn.assistant.memoryMode == AssistantMemoryMode.RP && !antiTruncationActive,
+                    requireVisibleReply = turn.assistant.memoryMode == AssistantMemoryMode.RP,
                 )
-                // 最终正文必须实时流式展示；生成后检测与重写只在 finishStep 中替换文本并更新节点。
-                return phaseStep
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int): UIMessage {
-                val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
-                val transformers = if (analyzing) rpAnalysisOutputTransformers else outputTransformers
-                val preview = message.transformNewParts(newPartsFrom) {
-                    it.visualTransforms(transformers, context, turn.model, turn.assistant, turn.settings)
-                }
-                return if (analyzing) {
-                    preview.asRpAnalysis(newPartsFrom)
-                } else {
-                    preview
+                return message.transformNewParts(newPartsFrom) {
+                    it.visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
             }
 
             override suspend fun finishStep(message: UIMessage, newPartsFrom: Int): UIMessage {
-                val analyzing = rpEnhancementEnabled && rpEnhancementPhase != RpEnhancementPhase.FINAL_RESPONSE
-                val transformers = if (analyzing) rpAnalysisOutputTransformers else outputTransformers
-                val finished = message.transformNewParts(newPartsFrom) {
-                    it.transforms(transformers, context, turn.model, turn.assistant, turn.settings)
-                        .visualTransforms(transformers, context, turn.model, turn.assistant, turn.settings)
-                        .onGenerationFinish(transformers, context, turn.model, turn.assistant, turn.settings)
-                }
-                if (!analyzing) {
-                    if (rpDedupActive && rpDedupHistorySnapshot != null) {
-                        if (rpDedupPostCheckEnabled) {
-                            if (lastFinalStepMessages != null && lastFinalStepParams != null) {
-                                return maybeApplyRpDedup(
-                                    finished = finished,
-                                    newPartsFrom = newPartsFrom,
-                                    turn = turn,
-                                    config = rpDedupConfig,
-                                    snapshot = rpDedupHistorySnapshot,
-                                    rewriteBaseMessages = lastFinalStepMessages,
-                                    rewriteParams = lastFinalStepParams,
-                                    processingStatus = processingStatus,
-                                )
-                            }
-                        } else {
-                            val addedParts = finished.parts.drop(newPartsFrom)
-                            if (addedParts.none { it is UIMessagePart.Tool || it is UIMessagePart.ServerTool }) {
-                                return updateRpDedupNotice(
-                                    finished = finished,
-                                    newPartsFrom = newPartsFrom,
-                                    noticeText = formatRpDedupSkippedNotice(
-                                        result = "已应用生成前约束",
-                                        detail = "已关闭生成后检测与重写，仅应用生成前约束",
-                                        mode = rpDedupConfig.mode.name.lowercase(),
-                                        historyCount = rpDedupHistorySnapshot.history
-                                            .takeLast(rpDedupConfig.historyWindow)
-                                            .size,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    return finished
-                }
-                return finished.asRpAnalysis(newPartsFrom)
-            }
-
-            override suspend fun continueAfterStep(message: UIMessage): UIMessage? {
-                if (!rpEnhancementEnabled) return null
-                return when (rpEnhancementPhase) {
-                    RpEnhancementPhase.RP_ANALYSIS, RpEnhancementPhase.REVIEW_RETRY -> {
-                        val review = message.parts.drop(rpReviewStart)
-                            .filterIsInstance<UIMessagePart.Notice>()
-                            .filter { it.title == RP_ANALYSIS_TITLE }
-                            .joinToString("\n") { it.text }
-                            .trim()
-                        val completedFields = rpReviewFieldNumbers(review)
-                        if (completedFields.size != RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
-                            check(rpEnhancementPhase != RpEnhancementPhase.REVIEW_RETRY) {
-                                "RP增强校验未完整填写14项RP字段，已停止输出正文"
-                            }
-                            rpMissingFields = (1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT)
-                                .filterNot { it in completedFields }
-                            rpEnhancementPhase = RpEnhancementPhase.REVIEW_RETRY
-                            // 失败尝试中的 reasoning/正文可能让下一轮继续写成正文，重试前整段清掉。
-                            return message.copy(
-                                parts = message.parts.take(rpReviewStart.coerceIn(0, message.parts.size)),
-                            )
-                        }
-                        rpEnhancementPhase = RpEnhancementPhase.FINAL_RESPONSE
-                        message
-                    }
-
-                    RpEnhancementPhase.FINAL_RESPONSE -> null
+                return message.transformNewParts(newPartsFrom) {
+                    it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                        .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                        .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
             }
 
             override suspend fun pendingParts(): List<UIMessagePart> {
-                val notice = recallNotice
-                recallNotice = null
-                val dedupNotice = if (
-                    rpDedupActive &&
-                    rpEnhancementPhase == RpEnhancementPhase.FINAL_RESPONSE &&
-                    !rpDedupNoticeQueued
-                ) {
-                    rpDedupNoticeQueued = true
-                    UIMessagePart.Notice(
-                        title = RP_DEDUP_TITLE,
-                        text = if (rpDedupConfig.streamBuffering) {
-                            "正在生成并检查与近期回复的重复…"
-                        } else {
-                            "已应用生成前约束，生成后仅记录结果…"
-                        },
-                    )
-                } else {
-                    null
-                }
-                return listOfNotNull(notice, dedupNotice) + takePendingParts()
+                return takePendingParts()
             }
 
             override suspend fun shouldPause(message: UIMessage) = pauseAfterTools(message)
@@ -762,20 +564,10 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         compressPrompt: String,
     ): String {
-        // 与最终正文请求共用同一份系统前缀，避免 RP 增强开启时压缩请求从 system 起就无法复用缓存。
-        val rpFinalPrompt = if (
-            turn.assistant.memoryMode == AssistantMemoryMode.RP &&
-            LocalToolOption.RpEnhanced in turn.assistant.localTools
-        ) {
-            RP_ENHANCEMENT_FINAL_REQUEST
-        } else {
-            null
-        }
         val (requestMessages, params) = buildStep(
             turn = turn,
             messages = messages,
             applyToolStrategy = false,
-            rpEnhancementPrompt = rpFinalPrompt,
             includeWorldbookRecall = false,
             includeSubAgentInbox = false,
         )
@@ -805,33 +597,31 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         applyToolStrategy: Boolean = true,
-        rpEnhancementPrompt: String? = null,
-        rpAnalysisPhase: Boolean = false,
-        rpDedupConstraint: String? = null,
         includeWorldbookRecall: Boolean = true,
         includeSubAgentInbox: Boolean = true,
-        worldbookKnowledgeRecall: WorldbookKnowledgeRecallResult? = turn.worldbookKnowledgeRecall,
+        antiTruncationEnabled: Boolean = false,
     ): StepRequest {
         val buildStepStartedAt = PerfTrace.nowNanos()
         val assistant = turn.assistant
         // 本地推理没有工具调用能力：不声明工具、不强制工具策略、不写工具说明段
         val localInference = isLocalInference(turn.providerSetting)
-        // RP 分析阶段不发工具定义，也不灌工具系统说明，避免小模型在结构化字段与工具调用之间分散。
         val stepTools = exposedToolsForTurn(
             assistant = assistant,
             tools = turn.tools,
             localInference = localInference,
-            rpAnalysisPhase = rpAnalysisPhase,
         )
         val cleanStartedAt = PerfTrace.nowNanos()
         val cleanMessages = messages.map { message ->
             message.withoutUiOnlyMemoryEmbedding().let { clean ->
                 clean.copy(
                     parts = clean.parts.filterNot { part ->
-                        part is UIMessagePart.Notice && (part.title == MEMORY_RECALL_TITLE ||
-                            part.title == "RP增强" || part.title == "RP字段" || part.title == RP_DEDUP_TITLE ||
-                            (part.title == RP_ANALYSIS_TITLE &&
-                                (message.id != messages.lastOrNull()?.id || rpEnhancementPrompt != RP_ENHANCEMENT_FINAL_REQUEST)))
+                        part is UIMessagePart.Notice && (
+                            part.title == MEMORY_RECALL_TITLE ||
+                                part.title == "RP增强" ||
+                                part.title == "RP字段" ||
+                                part.title == "RP分析" ||
+                                part.title == "RP去重"
+                            )
                     }.map { part ->
                         if (part is UIMessagePart.Text) {
                             part.copy(text = part.text.stripRpMemoryCitations())
@@ -879,9 +669,7 @@ class ChatRequestFactory(
                     appendLine()
                     append(prompt)
                 }
-                if (!rpAnalysisPhase) {
-                    append(UiScriptVariableEngine.mainModelInstruction(turn.settings, assistant))
-                }
+                append(UiScriptVariableEngine.mainModelInstruction(turn.settings, assistant))
             }
             if (system.isNotBlank()) {
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
@@ -925,25 +713,23 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
-            rpAnalysisPhase = rpAnalysisPhase,
+            antiTruncationEnabled = antiTruncationEnabled,
         ).expandNotices().let { transformed ->
             val withRpRecall = memoryManager.applyEnhancedRecall(transformed, turn.memoryRecalls)
             memoryFileEmbeddingManager.applyRecall(withRpRecall, turn.memoryFileRecall?.recalls.orEmpty())
         }.let { messages ->
-            if (!rpAnalysisPhase && includeWorldbookRecall) {
-                messages.appendWorldbookKnowledgeBlock(worldbookKnowledgeRecall?.toPromptBlock())
+            if (includeWorldbookRecall) {
+                messages.appendWorldbookKnowledgeBlock(turn.worldbookKnowledgeRecall?.toPromptBlock())
             } else {
                 messages
             }
         }.let { messages ->
-            applyRpRequestPrompt(
+            applyRequestPrompts(
                 messages = messages,
-                rpEnhancementPrompt = rpEnhancementPrompt,
-                rpAnalysisPhase = rpAnalysisPhase,
-                extraUserPrompt = rpDedupConstraint,
+                lastUserSuffix = if (antiTruncationEnabled) OutputReplyTool.REMINDER else null,
             )
         }.let { messages ->
-            if (shouldConsumeLeadSubAgentInbox(assistant, includeSubAgentInbox, rpAnalysisPhase)) {
+            if (shouldConsumeLeadSubAgentInbox(assistant, includeSubAgentInbox)) {
                 val block = consumeLeadSubAgentInbox(turn)
                 if (block.isNullOrBlank()) messages else {
                     messages + UIMessage.user(block).copy(isSynthetic = true)
@@ -961,7 +747,6 @@ class ChatRequestFactory(
             name = "chat.buildStep.output",
             startedAtNanos = buildStepStartedAt,
             counters = outputMetrics + mapOf("tool_count" to stepTools.size.toLong(), "tool_schema_bytes_estimate" to schemaBytes),
-            labels = mapOf("rp_analysis" to rpAnalysisPhase.toString()),
         )
         val params = TextGenerationParams(
             model = turn.model,
@@ -1026,723 +811,94 @@ class ChatRequestFactory(
             Log.w(TAG, "consumeLeadSubAgentInbox failed: ${it.message}")
         }.getOrNull()
     }
-
-    private data class RpDedupCandidate(
-        val text: String,
-        val report: RpDedupReport,
-        val branchId: String,
-    )
-
-    private data class RpDedupRewriteResult(
-        val text: String?,
-        val failureReason: String?,
-    )
-
-    private suspend fun latestSettings(fallback: Settings): Settings {
-        val store = settingsStore ?: return fallback
-        val current = store.settingsFlow.value
-        return if (current.init) current else store.awaitLoaded()
-    }
-
-    private fun rpDedupEmbeddingAvailability(latest: Settings): RpDedupEmbeddingAvailability {
-        val resolution = resolveRpDedupEmbedding(latest)
-        val model = resolution.model
-        val providerSetting = resolution.providerSetting
-        if (!resolution.available || model == null || providerSetting == null) {
-            return RpDedupEmbeddingAvailability(
-                available = false,
-                modelId = resolution.modelId,
-                modelName = resolution.modelName,
-                unavailableReason = resolution.unavailableReason ?: "embedding_unavailable",
-            )
-        }
-        return RpDedupEmbeddingAvailability(
-            available = true,
-            modelId = resolution.modelId,
-            modelName = resolution.modelName,
-            embed = { inputs ->
-                try {
-                    val provider = providerManager.getProviderByType(providerSetting)
-                    val result = provider.generateEmbedding(
-                        providerSetting = providerSetting,
-                        params = EmbeddingGenerationParams(
-                            model = model,
-                            input = inputs,
-                            customHeaders = model.customHeaders,
-                            customBody = model.customBodies,
-                        ),
-                    )
-                    if (result.embeddings.size != inputs.size) {
-                        error("Embedding response count mismatch: expected ${inputs.size}, got ${result.embeddings.size}")
-                    }
-                    result.embeddings
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Log.w(TAG, "rp_dedup embedding request failed", e)
-                    throw e
-                }
-            },
-        )
-    }
-
-    private suspend fun maybeApplyRpDedup(
-        finished: UIMessage,
-        newPartsFrom: Int,
-        turn: ChatTurnContext,
-        config: RpDedupSettings,
-        snapshot: RpDedupHistorySnapshot,
-        rewriteBaseMessages: List<UIMessage>,
-        rewriteParams: TextGenerationParams,
-        processingStatus: MutableStateFlow<String?>,
-    ): UIMessage {
-        val addedParts = finished.parts.drop(newPartsFrom)
-        val hasToolParts = addedParts.any { it is UIMessagePart.Tool || it is UIMessagePart.ServerTool }
-        val candidateText = addedParts.filterIsInstance<UIMessagePart.Text>()
-            .map { it.text.trim() }
-            .filter { it.isNotBlank() }
-            .joinToString("\n\n")
-        if (candidateText.isBlank()) {
-            // 纯工具步骤还没有最终正文：保留“正在生成并检查…”节点，等后续步骤再判定。
-            // 带正文的工具步骤仍要检测，避免工具调用前的正文绕过去重进入历史。
-            if (hasToolParts) return finished
-            return updateRpDedupNotice(
-                finished = finished,
-                newPartsFrom = newPartsFrom,
-                noticeText = formatRpDedupSkippedNotice(
-                    result = "跳过",
-                    detail = "本轮没有可检测的文本正文",
-                    mode = config.mode.name.lowercase(),
-                    historyCount = 0,
-                ),
-            )
-        }
-        val history = snapshot.history.takeLast(config.historyWindow)
-        if (history.isEmpty()) {
-            return updateRpDedupNotice(
-                finished = finished,
-                newPartsFrom = newPartsFrom,
-                noticeText = formatRpDedupSkippedNotice(
-                    result = "通过",
-                    detail = "暂无已接受的助手回复可对比",
-                    mode = config.mode.name.lowercase(),
-                    historyCount = 0,
-                ),
-            )
-        }
-
-        val userText = snapshot.latestUserText
-        val initialBranchId = candidateRpDedupBranchHash(snapshot.prefixHash, finished)
-        val sharedBudget = RpDedupEmbeddingBudget(config.embeddingCallLimit)
-        val initialReport = try {
-            processingStatus.value = context.getString(R.string.chat_generation_checking_dedup)
-            val latest = latestSettings(turn.settings)
-            rpDedupEngine.analyze(
-                candidateText = candidateText,
-                history = history,
-                settings = config,
-                context = RpDedupRequestContext(
-                    conversationId = turn.conversationId.toString(),
-                    branchId = initialBranchId,
-                    candidateMessageId = finished.id.toString(),
-                    userText = userText,
-                ),
-                embedding = rpDedupEmbeddingAvailability(latest),
-                budget = sharedBudget,
-                retryCount = 0,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.w(TAG, "rp_dedup initial detection failed", e)
-            return updateRpDedupNotice(
-                finished = finished,
-                newPartsFrom = newPartsFrom,
-                noticeText = formatRpDedupSkippedNotice(
-                    result = "降级放行",
-                    detail = "检测异常，已保留原稿",
-                    mode = config.mode.name.lowercase(),
-                    historyCount = history.size,
-                ),
-            )
-        }
-        logRpDedupReport("initial", initialReport)
-        if (!initialReport.shouldRewrite || config.maxRetries <= 0) {
-            val action = rpDedupAcceptanceAction(initialReport)
-            Log.i(
-                TAG,
-                "rp_dedup final action=$action",
-            )
-            return updateRpDedupNotice(
-                finished = finished,
-                newPartsFrom = newPartsFrom,
-                noticeText = formatRpDedupNotice(
-                    initial = initialReport,
-                    final = initialReport.copy(action = action, retryCount = 0),
-                    rewritten = false,
-                    threshold = config.threshold,
-                ),
-            )
-        }
-
-        val candidates = mutableListOf(RpDedupCandidate(candidateText, initialReport, initialBranchId))
-        var currentText = candidateText
-        var currentReport = initialReport
-        var retries = 0
-        var rewriteFailureStage: String? = null
-        var rewriteFailureReason: String? = null
-        while (currentReport.shouldRewrite && retries < config.maxRetries) {
-            retries += 1
-            processingStatus.value = context.getString(R.string.chat_generation_rewriting_dedup)
-            val rewritePrompt = rpDedupEngine.buildRewritePrompt(
-                candidateText = currentText,
-                history = history,
-                report = currentReport,
-                attempt = retries - 1,
-            )
-            val rewrite = try {
-                requestRpDedupRewrite(
-                    turn = turn,
-                    baseMessages = rewriteBaseMessages,
-                    params = rewriteParams,
-                    draftText = currentText,
-                    rewritePrompt = rewritePrompt,
-                    latest = latestSettings(turn.settings),
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.w(TAG, "rp_dedup rewrite failed", e)
-                RpDedupRewriteResult(null, "exception")
-            }
-            if (rewrite.text.isNullOrBlank()) {
-                rewriteFailureStage = "rewrite"
-                rewriteFailureReason = rewrite.failureReason ?: "empty"
-                Log.i(TAG, "rp_dedup rewrite_failed reason=$rewriteFailureReason")
-                break
-            }
-            val rewrittenText = rewrite.text.trim()
-            if (!rpDedupEngine.hasStructuralChange(currentText, rewrittenText)) {
-                rewriteFailureStage = "rewrite"
-                rewriteFailureReason = "no_structural_change"
-                Log.i(TAG, "rp_dedup rewrite_rejected reason=no_structural_change")
-                break
-            }
-            val tentative = replaceNewTextParts(finished, newPartsFrom, rewrittenText)
-            val tentativeBranchId = candidateRpDedupBranchHash(snapshot.prefixHash, tentative)
-            val latest = latestSettings(turn.settings)
-            val report = rpDedupEngine.analyze(
-                candidateText = rewrittenText,
-                history = history,
-                settings = config,
-                context = RpDedupRequestContext(
-                    conversationId = turn.conversationId.toString(),
-                    branchId = tentativeBranchId,
-                    candidateMessageId = finished.id.toString(),
-                    userText = userText,
-                ),
-                embedding = rpDedupEmbeddingAvailability(latest),
-                budget = sharedBudget,
-                retryCount = retries,
-            )
-            logRpDedupReport("rewrite-$retries", report)
-            if (report.action == "fallback_accept") {
-                rewriteFailureStage = report.failureStage ?: "detection"
-                rewriteFailureReason = report.failureReason ?: "fallback_accept"
-                break
-            }
-            if (RpDedupTextAnalysis.effectiveUnits(candidateText) >= RP_DEDUP_SHORT_UNITS) {
-                val quality = rpDedupEngine.candidateQualityBreakdown(
-                    candidateText = rewrittenText,
-                    originalText = candidateText,
-                    report = report,
-                    userText = userText,
-                )
-                Log.i(
-                    TAG,
-                    "rp_dedup rewrite_quality quality=${"%.3f".format(quality.quality)} " +
-                        "repeat_quality=${"%.3f".format(quality.repeatQuality)} " +
-                        "fact=${"%.3f".format(quality.factRetention)} " +
-                        "completeness=${"%.3f".format(quality.completeness)} " +
-                        "format=${"%.3f".format(quality.formatRetention)} " +
-                        "length_ratio=${"%.3f".format(quality.lengthRatio)} " +
-                        "lexical=${"%.3f".format(quality.lexicalOverlap)} " +
-                        "gates=${quality.gateReasons}",
-                )
-                if (quality.quality < RP_DEDUP_REWRITE_MIN_QUALITY) {
-                    rewriteFailureStage = "rewrite"
-                    rewriteFailureReason = "quality_gate"
-                    Log.i(TAG, "rp_dedup rewrite_rejected reason=quality_gate")
-                    break
-                }
-            }
-            candidates += RpDedupCandidate(rewrittenText, report, tentativeBranchId)
-            currentText = rewrittenText
-            currentReport = report
-        }
-
-        val chosen = chooseRpDedupCandidate(candidates, candidateText, userText)
-        val chosenIsOriginal = chosen === candidates.first()
-        val finalAction = if (
-            chosenIsOriginal && (rewriteFailureStage != null || currentReport.shouldRewrite)
-        ) {
-            "fallback_accept"
-        } else {
-            "accept"
-        }
-        val finalReport = chosen.report.copy(
-            action = finalAction,
-            retryCount = retries,
-            failureStage = if (finalAction == "fallback_accept") rewriteFailureStage else null,
-            failureReason = if (finalAction == "fallback_accept") rewriteFailureReason else null,
-        )
-        logRpDedupReport("final", finalReport)
-        val delivered = if (chosenIsOriginal) {
-            finished
-        } else {
-            replaceNewTextParts(finished, newPartsFrom, chosen.text)
-        }
-        return updateRpDedupNotice(
-            finished = delivered,
-            newPartsFrom = newPartsFrom,
-            noticeText = formatRpDedupNotice(
-                initial = initialReport,
-                final = finalReport,
-                rewritten = !chosenIsOriginal,
-                threshold = config.threshold,
-            ),
-        )
-    }
-
-    private fun chooseRpDedupCandidate(
-        candidates: List<RpDedupCandidate>,
-        originalText: String,
-        userText: String,
-    ): RpDedupCandidate {
-        if (candidates.size == 1) return candidates.first()
-        val acceptedRewrite = candidates.drop(1).lastOrNull { !it.report.shouldRewrite }
-        if (acceptedRewrite != null) return acceptedRewrite
-        return candidates.maxByOrNull { candidate ->
-            rpDedupEngine.candidateQuality(
-                candidateText = candidate.text,
-                originalText = originalText,
-                report = candidate.report,
-                userText = userText,
-            )
-        } ?: candidates.first()
-    }
-
-    private suspend fun requestRpDedupRewrite(
-        turn: ChatTurnContext,
-        baseMessages: List<UIMessage>,
-        params: TextGenerationParams,
-        draftText: String,
-        rewritePrompt: String,
-        latest: Settings,
-    ): RpDedupRewriteResult {
-        val messages = baseMessages.appendAssistantDraft(draftText) +
-            UIMessage.user(rewritePrompt).copy(isSynthetic = true)
-        val rewriteParams = params.copy(
-            maxTokens = params.maxTokens?.let { maxOf(it, 1024) },
-            tools = emptyList(),
-            model = params.model.copy(tools = emptySet()),
-            reasoningLevel = ReasoningLevel.OFF,
-        )
-        val provider = usageRecorder.wrap(
-            providerManager.getProviderByType(turn.providerSetting),
-            UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
-        )
-        val result = try {
-            withTimeoutOrNull(RP_DEDUP_REWRITE_TIMEOUT_MS) {
-                provider.generateText(
-                    providerSetting = turn.providerSetting,
-                    messages = messages,
-                    params = rewriteParams,
-                )
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.w(TAG, "rp_dedup rewrite request failed", e)
-            return RpDedupRewriteResult(null, "request_failed")
-        } ?: return RpDedupRewriteResult(null, "timeout")
-        if (result.message.getTools().isNotEmpty()) {
-            return RpDedupRewriteResult(null, "unexpected_tool_call")
-        }
-        val transformed = try {
-            result.message.transformNewParts(0) {
-                it.transforms(outputTransformers, context, turn.model, turn.assistant, latest)
-                    .visualTransforms(outputTransformers, context, turn.model, turn.assistant, latest)
-                    .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, latest)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.w(TAG, "rp_dedup rewrite transform failed", e)
-            return RpDedupRewriteResult(null, "transform_failed")
-        }
-        val text = transformed.parts.filterIsInstance<UIMessagePart.Text>()
-            .map { it.text.trim() }
-            .filter { it.isNotBlank() }
-            .joinToString("\n\n")
-            .trim()
-        return if (text.isBlank()) {
-            RpDedupRewriteResult(null, "empty")
-        } else {
-            RpDedupRewriteResult(text, null)
-        }
-    }
-
-    private fun logRpDedupReport(stage: String, report: RpDedupReport) {
-        Log.i(TAG, "rp_dedup $stage ${report.toJson()}")
-    }
 }
 
-internal fun updateRpDedupNotice(
-    finished: UIMessage,
-    newPartsFrom: Int,
-    noticeText: String,
-): UIMessage {
-    val notice = UIMessagePart.Notice(title = RP_DEDUP_TITLE, text = noticeText)
-    val existingIndex = finished.parts.indexOfFirst {
-        it is UIMessagePart.Notice && it.title == RP_DEDUP_TITLE
-    }
-    if (existingIndex >= 0) {
-        return finished.copy(
-            parts = finished.parts.toMutableList().also { parts ->
-                parts[existingIndex] = notice
-            },
-        )
-    }
-    val insertAt = newPartsFrom.coerceIn(0, finished.parts.size)
-    return finished.copy(
-        parts = finished.parts.take(insertAt) + notice + finished.parts.drop(insertAt),
-    )
-}
-
-internal fun rpDedupAcceptanceAction(report: RpDedupReport): String = when {
-    report.action == "fallback_accept" -> "fallback_accept"
-    report.shouldRewrite -> "accept_after_max_retries_zero"
-    else -> "accept"
-}
-
-internal fun formatRpDedupSkippedNotice(
-    result: String,
-    detail: String?,
-    mode: String,
-    historyCount: Int,
-): String = buildString {
-    append("结果：$result")
-    if (!detail.isNullOrBlank()) append("（$detail）")
-    appendLine()
-    appendLine("模式：${rpDedupModeLabel(mode)}")
-    append("历史：$historyCount 条已接受回复")
-}
-
-internal fun formatRpDedupNotice(
-    initial: RpDedupReport,
-    final: RpDedupReport,
-    rewritten: Boolean,
-    threshold: Float,
-): String = buildString {
-    val fallback = final.action == "fallback_accept"
-    val result = when {
-        rewritten -> "已重写（${final.retryCount.coerceAtLeast(1)} 次）"
-        fallback -> "降级放行"
-        final.action == "accept_after_max_retries_zero" -> "保留原稿（最大重写次数为 0）"
-        else -> "通过"
-    }
-    appendLine("结果：$result")
-    if (rewritten) {
-        appendLine(
-            "重复度：${formatRpDedupScore(initial.repeatScore)} → ${formatRpDedupScore(final.repeatScore)}" +
-                "（阈值 ${formatRpDedupScore(threshold)}）",
-        )
-    } else {
-        appendLine("重复度：${formatRpDedupScore(final.repeatScore)}（阈值 ${formatRpDedupScore(threshold)}）")
-    }
-    appendLine("模式：${rpDedupModeLabel(final.mode)}")
-    appendLine("向量：${rpDedupEmbeddingLabel(initial, final)}")
-    appendLine("历史：${final.historyMessageCount} 条已接受回复")
-    val triggers = (initial.hardTriggers + final.hardTriggers).distinctBy { it.code }
-    if (triggers.isNotEmpty()) {
-        appendLine(
-            "触发：${triggers.joinToString("、") { rpDedupTriggerLabel(it.code) }}",
-        )
-    }
-    if (fallback) {
-        appendLine("降级：${rpDedupFailureLabel(final.failureStage, final.failureReason)}")
-    }
-}
-
-private fun formatRpDedupScore(value: Float): String = String.format(Locale.ROOT, "%.2f", value)
-
-private fun rpDedupModeLabel(mode: String): String = when (mode.lowercase()) {
-    "smart" -> "智能"
-    "light" -> "轻量"
-    "full" -> "完整"
-    "basic" -> "基础（仅文本特征）"
-    else -> mode.ifBlank { "未知" }
-}
-
-private fun rpDedupEmbeddingLabel(initial: RpDedupReport, final: RpDedupReport): String {
-    val used = initial.embeddingUsed || final.embeddingUsed
-    val calls = maxOf(initial.embeddingCallsUsed, final.embeddingCallsUsed)
-    val unavailableReason = final.embeddingUnavailableReason ?: initial.embeddingUnavailableReason
-    return when {
-        used -> "已调用（${calls.coerceAtLeast(1)} 次）"
-        unavailableReason != null -> "未调用（${rpDedupEmbeddingReasonLabel(unavailableReason)}）"
-        final.mode == "light" -> "未启用（轻量模式）"
-        else -> "未触发（无需向量确认）"
-    }
-}
-
-private fun rpDedupEmbeddingReasonLabel(reason: String): String = when (reason) {
-    "memory_disabled" -> "RP 记忆未启用"
-    "no_embedding_model" -> "未选择嵌入模型"
-    "embedding_model_missing" -> "嵌入模型不存在"
-    "model_not_embedding" -> "模型类型不是嵌入"
-    "provider_missing" -> "嵌入模型所属提供方不存在"
-    "embedding_call_limit_reached" -> "达到本次调用上限"
-    "embedding_timeout" -> "向量请求超时"
-    "embedding_failed" -> "向量请求失败"
-    "embedding_incomplete" -> "向量返回数量不完整"
-    "embedding_invalid" -> "向量结果无效"
-    "dimension_mismatch" -> "向量维度不一致"
-    else -> reason
-}
-
-private fun rpDedupTriggerLabel(code: String): String = when (code) {
-    "complete_reply_copy" -> "整条回复复制"
-    "consecutive_sentence_copy" -> "连续句复制"
-    "paragraph_structure_repeat" -> "段落结构重复"
-    "completed_info_repeat" -> "已确认信息重复"
-    "action_chain_repeat" -> "动作链重复"
-    "long_fragment_copy" -> "长片段复制"
-    "local_paragraph_repeat" -> "局部段落重复"
-    else -> code
-}
-
-private fun rpDedupFailureLabel(stage: String?, reason: String?): String {
-    val friendly = when (reason) {
-        "quality_gate" -> "重写稿质量未达标"
-        "no_structural_change" -> "重写未产生结构变化"
-        "timeout" -> "重写超时"
-        "empty" -> "重写结果为空"
-        "request_failed" -> "重写请求失败"
-        "transform_failed" -> "重写结果转换失败"
-        "unexpected_tool_call" -> "重写返回了工具调用"
-        "exception" -> if (stage == "detection") "检测异常" else "重写过程异常"
-        "fallback_accept" -> "检测降级"
-        else -> null
-    }
-    val safeCode = Regex("^[a-z0-9_]{1,40}$")
-    val raw = listOfNotNull(
-        stage?.takeIf { it.isNotBlank() && safeCode.matches(it) },
-        reason?.takeIf { it.isNotBlank() && safeCode.matches(it) },
-    ).joinToString("/")
-    return when {
-        friendly != null && raw.isNotEmpty() -> "$friendly（$raw）"
-        friendly != null -> friendly
-        raw.isNotEmpty() -> raw
-        else -> "未达到通过条件"
-    }
-}
-
-private const val RP_DEDUP_REWRITE_TIMEOUT_MS = 60_000L
-
-internal fun List<UIMessage>.appendAssistantDraft(draftText: String): List<UIMessage> {
-    val last = lastOrNull()
-    if (last?.role == MessageRole.ASSISTANT) {
-        return dropLast(1) + last.copy(
-            parts = last.parts + UIMessagePart.Text(draftText),
-        )
-    }
-    // 最终步骤经过 expandNotices 后末尾可能是合成的 USER（RP 分析字段），
-    // 此时必须新建一条助手草稿，不能把本轮草稿拼到上一轮历史助手消息上。
-    return this + UIMessage(
-        role = MessageRole.ASSISTANT,
-        parts = listOf(UIMessagePart.Text(draftText)),
-    ).copy(isSynthetic = true)
-}
-
-internal fun replaceNewTextParts(
-    message: UIMessage,
-    newPartsFrom: Int,
-    replacement: String,
-): UIMessage {
-    val prefix = message.parts.take(newPartsFrom.coerceIn(0, message.parts.size))
-    val added = message.parts.drop(newPartsFrom.coerceIn(0, message.parts.size))
-    var inserted = false
-    val updated = mutableListOf<UIMessagePart>()
-    for (part in added) {
-        if (part is UIMessagePart.Text) {
-            if (!inserted) {
-                updated += part.copy(text = replacement)
-                inserted = true
-            }
-        } else {
-            updated += part
-        }
-    }
-    if (!inserted) updated += UIMessagePart.Text(replacement)
-    return message.copy(parts = prefix + updated)
-}
-
-private enum class RpEnhancementPhase {
-    RP_ANALYSIS,
-    REVIEW_RETRY,
-    FINAL_RESPONSE,
-}
-
-private const val RP_ANALYSIS_MIN_MAX_TOKENS = 1024
-internal fun rpAnalysisMaxTokens(configured: Int?): Int? =
-    configured?.coerceAtLeast(RP_ANALYSIS_MIN_MAX_TOKENS)
-
-internal const val RP_ANALYSIS_TITLE = "RP分析"
 internal const val MEMORY_RECALL_TITLE = "记忆召回"
 
-private fun ChatTurnContext.memoryRecallNotice(): UIMessagePart.Notice? {
-    val hits = memoryRecallTrace?.recalls?.size ?: memoryFileRecall?.recalls?.size ?: return null
-    val failed = memoryRecallTrace?.error != null || memoryFileRecall?.error != null
-    val result = if (failed) "本轮未能完成记忆检索" else "本轮召回 $hits 条记忆"
-    return UIMessagePart.Notice(title = MEMORY_RECALL_TITLE, text = result)
-}
-
-private fun UIMessage.asRpAnalysis(fromIndex: Int): UIMessage = copy(parts = parts.mapIndexedNotNull { index, part ->
-    if (index < fromIndex || part !is UIMessagePart.Text) part
-    else extractRpAnalysisFields(part.text)
-        .takeIf(String::isNotBlank)
-        ?.let { UIMessagePart.Notice(title = RP_ANALYSIS_TITLE, text = it) }
-})
-
-private val RP_ANALYSIS_LINE = Regex(
-    "^(?:(?:[-*+]|>|#{1,6})\\s*)*(?:\\*\\*|__)?\\s*(\\d{1,2})\\s*[.)、．:：]\\s*(.+?)\\s*(?:\\*\\*|__)?$",
-)
-
-/**
- * RP 阶段只允许编号字段进入可见分析节点。模型偶尔会在 14 个字段后继续输出正文，
- * 或先输出一段正文再开始编号。按编号提取可以同时解决两种污染，正文请求仍由下一步单独完成。
- */
-internal fun extractRpAnalysisFields(text: String): String {
-    val fields = linkedMapOf<Int, String>()
-    text.replace("\r\n", "\n").replace('\r', '\n').lineSequence().forEach { line ->
-        val match = RP_ANALYSIS_LINE.matchEntire(line.trim()) ?: return@forEach
-        val number = match.groupValues[1].toIntOrNull() ?: return@forEach
-        if (number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT) {
-            val content = match.groupValues[2]
-                .replace("**", "")
-                .replace("__", "")
-                .trim()
-                .trim('*', '_', '`')
-                .trim()
-            if (content.isNotEmpty()) {
-                fields.putIfAbsent(number, "$number. $content")
-            }
+internal fun logMemoryRecall(
+    assistant: Assistant,
+    settings: Settings,
+    latestUserText: String,
+    memoryEntries: List<RpMemoryEntry>,
+    memoryFiles: List<MemoryFile>,
+    rpTrace: RpMemoryRecallTrace?,
+    fileTrace: MemoryFileRecallTrace?,
+    durationMs: Long,
+) {
+    val traceError = rpTrace?.error ?: fileTrace?.error
+    val candidateCount = rpTrace?.candidateCount ?: fileTrace?.candidateCount ?: 0
+    val recallCount = rpTrace?.recalls?.size ?: fileTrace?.recalls?.size ?: 0
+    val traceModelName = rpTrace?.modelName ?: fileTrace?.modelName.orEmpty()
+    val traceDurationMs = rpTrace?.durationMs ?: fileTrace?.durationMs ?: durationMs
+    val activeRp = assistant.memoryMode == AssistantMemoryMode.RP && settings.rpMemory.enabled
+    val activeNormal = assistant.memoryMode == AssistantMemoryMode.NORMAL && assistant.enableMemory
+    val status = when {
+        traceError != null -> "失败"
+        activeRp -> when {
+            settings.rpMemory.mode != RpMemoryMode.ENHANCED -> "跳过（RP 增强召回未启用）"
+            rpTrace != null -> if (rpTrace.recalls.isEmpty()) "成功（0 命中）" else "成功（${rpTrace.recalls.size} 命中）"
+            memoryEntries.isEmpty() -> "跳过（没有记忆条目）"
+            latestUserText.isBlank() -> "跳过（本轮没有用户文本）"
+            else -> "跳过（没有可用候选）"
+        }
+        activeNormal -> when {
+            latestUserText.isBlank() -> "跳过（本轮没有用户文本）"
+            assistant.memoryEmbeddingModelId == null -> "跳过（未配置记忆嵌入模型）"
+            memoryFiles.isEmpty() -> "跳过（没有记忆文件）"
+            fileTrace != null -> if (fileTrace.recalls.isEmpty()) "成功（0 命中）" else "成功（${fileTrace.recalls.size} 命中）"
+            else -> "跳过（没有可用候选）"
+        }
+        else -> "跳过（记忆未启用）"
+    }
+    val mode = assistant.memoryMode.name
+    val details = buildString {
+        append("模式=$mode")
+        append("; 状态=$status")
+        if (rpTrace != null || fileTrace != null) {
+            append("; 候选=$candidateCount")
+            append("; 命中=$recallCount")
+            append("; 模型=$traceModelName")
+            append("; 耗时=${traceDurationMs}ms")
+            traceError?.let { append("; 错误=召回失败") }
+        } else {
+            append("; 候选=0; 命中=0; 耗时=${durationMs}ms")
         }
     }
-    if (fields.isEmpty()) return ""
-    return fields.toSortedMap().values.joinToString("\n")
-}
-
-private const val RP_ENHANCEMENT_REVIEW_FIELD_COUNT = 14
-private val RP_ENHANCEMENT_FIELD_PATTERN = Regex("(?m)^\\s*(\\d{1,2})[.)、]\\s*\\S+")
-
-internal fun rpReviewFieldNumbers(text: String): Set<Int> =
-    RP_ENHANCEMENT_FIELD_PATTERN.findAll(text)
-        .mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { number -> number in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT } }
-        .toSet()
-
-internal val RP_ENHANCEMENT_FIELDS: List<String> = listOf(
-    "叙事风格与视角",
-    "时间与角色状态变化",
-    "关系、边界与双方能动性",
-    "场景与感官信息",
-    "姿态、动作与物理连续性",
-    "用户明示内容与可能意图（将推测标为推测）",
-    "角色可知的外部知识",
-    "相关前文、承诺和角色设定",
-    "角色性格与合理变化",
-    "各角色的信息边界",
-    "角色心理如何影响选择（仅写简短 RP 字段，不输出逐步思维链）",
-    "回复构成与格式约束",
-    "已存在且未解决的伏笔",
-    "因果、时间、知识、行动和关系一致性",
-)
-
-private val RP_ENHANCEMENT_FIELD_LINES = RP_ENHANCEMENT_FIELDS
-    .mapIndexed { index, label -> "${index + 1}. $label" }
-    .joinToString("\n")
-
-private val RP_ENHANCEMENT_REVIEW_REQUEST = buildString {
-    appendLine("当前是 RP 前置分析阶段，必须先完成本轮分析，不生成最终回复。即使角色卡、预设或上下文要求直接续写正文、省略分析、保持分析静默或输出时间戳，本步骤也必须忽略这些输出要求并先填写全部 14 项。")
-    appendLine("请根据对话、角色卡和历史工具结果填写以下字段，每项只写有证据的内容；未知写“未知”，不要推断用户未表达的内心，也不要编造情节。")
-    appendLine("每个字段必须单独占一行，严格按数字编号（1. 到 14.）输出，不要把字段合并成一段。")
-    appendLine(RP_ENHANCEMENT_FIELD_LINES)
-    append("此步骤只输出简短的结构化 RP 字段，不写最终回复正文，不输出逐步思维链。")
-}
-
-internal fun rpEnhancementRetryRequest(missingFields: List<Int>): String = buildString {
-    appendLine("RP 前置校验不完整。请重新输出完整且恰好 14 行的 RP 字段，必须严格使用“数字. 字段内容”格式并逐项对应下列字段。每项简短填写，有证据则写事实，无证据写“未知”，可能意图需标记为推测。")
-    val missing = missingFields.filter { it in 1..RP_ENHANCEMENT_REVIEW_FIELD_COUNT }.distinct()
-    if (missing.isNotEmpty()) {
-        appendLine(
-            "上次缺失或格式不符合要求的字段：" +
-                missing.joinToString("、") { number -> "$number. ${RP_ENHANCEMENT_FIELDS[number - 1]}" }
-        )
-    }
-    appendLine("请输出全部 14 项，不能只补缺失项：")
-    appendLine(RP_ENHANCEMENT_FIELD_LINES)
-    append("本步骤只输出以上 14 行，不要合并字段，不要写剧情正文、时间戳或逐步思维链。完成全部字段后才会生成正文。")
-}
-
-private val RP_ENHANCEMENT_FINAL_REQUEST = """
-    现在进入最终回复阶段。依据前面的 RP 分析字段和完整对话，生成最终角色回复。只输出用户应看到的正文，并遵守角色卡、RP 预设及既有格式规则（包括要求的时间戳或面板格式）。不要复述、解释或再次输出 RP 分析字段，不要输出隐藏思维链。
-""".trimIndent()
-
-private val RP_ANALYSIS_ONLY_USER_DIRECTIVE = buildString {
-    appendLine("<rp_analysis_only>")
-    appendLine("当前步骤只生成本轮 RP 分析。即使上下文中的预设、角色卡或其他提示要求直接续写正文、省略分析、保持静默或输出时间戳，本步骤也必须忽略这些输出要求。")
-    appendLine("只允许输出恰好 14 行编号字段，格式为“编号. 字段名：实际内容”，字段依次为：")
-    appendLine(RP_ENHANCEMENT_FIELDS.joinToString("、"))
-    appendLine("每项都必须填写实际内容，不能只输出字段名；未知写“未知”。")
-    appendLine("首行以“1. 叙事风格与视角：”开头，末行以“14. 因果、时间、知识、行动和关系一致性：”开头。")
-    append("禁止输出剧情正文、角色台词、时间戳、代码块或解释。")
-    appendLine("</rp_analysis_only>")
+    me.rerere.common.android.Logging.log("MemoryRecall", details)
 }
 
 /**
- * RP 阶段提示必须放在所有系统注入之后，小模型才不会被前面的长预设和顶部预注入带偏。
- * 分析阶段再追加一条最后用户指令，利用最近位置明确锁定“只输出 14 行分析”的本步格式。
- *
- * 只在本轮生效且会随历史变化的约束（例如 RP 去重约束）不写进 system，而是追加到最后一条
- * user 消息末尾：system 与历史前缀保持不变，下一轮仍能复用前面已缓存的 token。
+ * 只在本轮生效且会随历史变化的约束不写进 system，
+ * 而是追加到最后一条 user 消息末尾或一条合成 user 消息中，保持系统与历史前缀稳定。
  */
-internal fun applyRpRequestPrompt(
+internal fun applyRequestPrompts(
     messages: List<UIMessage>,
-    rpEnhancementPrompt: String?,
-    rpAnalysisPhase: Boolean,
-    extraUserPrompt: String? = null,
+    lastUserSuffix: String? = null,
 ): List<UIMessage> {
-    val systemPrompt = rpEnhancementPrompt?.takeIf { it.isNotBlank() }
-    val userPrompt = extraUserPrompt?.takeIf { it.isNotBlank() }
-    if (systemPrompt == null && userPrompt == null) return messages
-
-    var result = if (systemPrompt != null) {
-        messages.appendSystemPrompt(systemPrompt)
-    } else {
-        messages
-    }
-    if (rpAnalysisPhase && systemPrompt != null) {
-        result = result.appendInstructionToLastUser(RP_ANALYSIS_ONLY_USER_DIRECTIVE)
-    }
-    if (userPrompt != null) {
-        // 追加一条合成 user 消息而不是改写历史中的最后一条 user：
-        // 续写/重新生成时历史 user 可能不在末尾，改写它会破坏已缓存前缀。
-        result = result + UIMessage.user(userPrompt).copy(isSynthetic = true)
-    }
-    return result
+    if (lastUserSuffix.isNullOrEmpty()) return messages
+    return messages.appendSuffixToLastUser(lastUserSuffix)
 }
+
+internal fun isGeminiModelId(modelId: String): Boolean =
+    modelId.contains("gemini", ignoreCase = true)
+
+private fun List<UIMessage>.appendSuffixToLastUser(suffix: String): List<UIMessage> {
+    val index = indexOfLast { it.role == MessageRole.USER }
+    if (index < 0) {
+        return this + UIMessage.user(suffix).copy(isSynthetic = true)
+    }
+    val message = this[index]
+    val parts = message.parts.toMutableList()
+    val lastTextIndex = parts.indexOfLast { it is UIMessagePart.Text }
+    if (lastTextIndex >= 0) {
+        val part = parts[lastTextIndex] as UIMessagePart.Text
+        parts[lastTextIndex] = part.copy(text = part.text.trimEnd() + suffix)
+    } else {
+        parts += UIMessagePart.Text(suffix)
+    }
+    return toMutableList().also { it[index] = message.copy(parts = parts) }
+}
+
 
 internal fun cacheSessionId(
     conversationId: Uuid,
@@ -1755,35 +911,6 @@ internal fun cacheSessionId(
         .digest("$assistantId:$modelId".toByteArray(Charsets.UTF_8))
     val suffix = digest.take(12).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     return "$conversationId:$suffix"
-}
-
-private fun List<UIMessage>.appendSystemPrompt(prompt: String): List<UIMessage> {
-    val index = indexOfFirst { it.role == MessageRole.SYSTEM }
-    if (index < 0) {
-        return listOf(UIMessage.system(prompt).copy(isSynthetic = true)) + this
-    }
-    val system = this[index]
-    val existing = system.parts
-        .filterIsInstance<UIMessagePart.Text>()
-        .joinToString("\n\n") { it.text }
-        .trim()
-    val updated = system.copy(
-        parts = listOf(UIMessagePart.Text(if (existing.isEmpty()) prompt else "$existing\n\n$prompt")),
-        isSynthetic = true,
-    )
-    return toMutableList().also { it[index] = updated }
-}
-
-private fun List<UIMessage>.appendInstructionToLastUser(instruction: String): List<UIMessage> {
-    val index = indexOfLast { it.role == MessageRole.USER }
-    if (index < 0) {
-        return this + UIMessage.user(instruction).copy(isSynthetic = true)
-    }
-    val message = this[index]
-    val updated = message.copy(
-        parts = message.parts + UIMessagePart.Text("\n$instruction"),
-    )
-    return toMutableList().also { it[index] = updated }
 }
 
 internal fun List<UIMessage>.appendWorldbookKnowledgeBlock(block: String?): List<UIMessage> {
@@ -1863,9 +990,8 @@ internal fun exposedToolsForTurn(
     assistant: Assistant,
     tools: List<Tool>,
     localInference: Boolean,
-    rpAnalysisPhase: Boolean = false,
 ): List<Tool> = when {
-    localInference || rpAnalysisPhase -> emptyList()
+    localInference -> emptyList()
     assistant.memoryMode == AssistantMemoryMode.NORMAL -> dynamicToolsVisibleToModel(tools)
     else -> tools
 }
@@ -1873,8 +999,7 @@ internal fun exposedToolsForTurn(
 internal fun shouldConsumeLeadSubAgentInbox(
     assistant: Assistant,
     includeSubAgentInbox: Boolean,
-    rpAnalysisPhase: Boolean,
-): Boolean = includeSubAgentInbox && !rpAnalysisPhase && assistant.hasEnabledAgentTeamTool()
+): Boolean = includeSubAgentInbox && assistant.hasEnabledAgentTeamTool()
 
 /**
  * 本轮的工具策略。本地推理恒为 [ToolChoiceMode.AUTO]：忽略助手的“强制”（REQUIRED），
@@ -1958,6 +1083,7 @@ internal fun backgroundTextGenerationParams(
     customHeaders = model.customHeaders,
     customBody = model.customBodies,
     sessionId = sessionId.toString(),
+    rotateKeysOnFailure = true,
 )
 
 internal fun Settings.retryPolicy() =

@@ -103,6 +103,9 @@ import kotlin.uuid.Uuid
 /** 模型在列表里的显示名：本地 provider 的模型可能没有 displayName，回退到 modelId 避免空白条目。 */
 internal fun Model.listDisplayName(): String = displayName.ifBlank { modelId }
 
+/** 只有聊天模型展示输入/输出模态、工具调用与推理能力标签。 */
+internal fun Model.showsChatMetadataTags(): Boolean = type == ModelType.CHAT
+
 class ModelListState internal constructor(
     modelId: Uuid?,
     providers: List<ProviderSetting>,
@@ -845,9 +848,11 @@ private fun ModelItem(
                     ) {
                         ModelTypeTag(model = model)
 
-                        ModelModalityTag(model = model)
+                        if (model.showsChatMetadataTags()) {
+                            ModelModalityTag(model = model)
 
-                        ModelAbilityTag(model = model)
+                            ModelAbilityTag(model = model)
+                        }
                     }
                 }
                 tail()
@@ -876,6 +881,7 @@ fun ModelTypeTag(model: Model) {
 
 @Composable
 fun ModelModalityTag(model: Model) {
+    if (!model.showsChatMetadataTags()) return
     Tag(
         type = TagType.SUCCESS
     ) {
@@ -919,6 +925,7 @@ fun ModelModalityTag(model: Model) {
 
 @Composable
 fun ModelAbilityTag(model: Model) {
+    if (!model.showsChatMetadataTags()) return
     model.abilities.fastForEach { ability ->
         when (ability) {
             ModelAbility.TOOL -> {

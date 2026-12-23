@@ -7,12 +7,12 @@ import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.LuzzyExtraPresets
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.Tag
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -85,10 +85,15 @@ class RikkaHubMigrationTest {
         assertNull(migratedAssistant.chatModelId)
         assertTrue(LocalToolOption.RpGrep in migratedAssistant.localTools)
         assertTrue(LocalToolOption.RpRandom in migratedAssistant.localTools)
-        assertTrue(migratedAssistant.modeInjectionIds.none { it in LuzzyRpPresets.allIds })
-        assertTrue(LuzzyExtraPresets.luzzyId !in migratedAssistant.modeInjectionIds)
+        assertEquals(LuzzyRpPresets.allIds, migratedAssistant.modeInjectionIds)
+        assertTrue(
+            migratedAssistant.modeInjectionIds.none {
+                it in me.rerere.rikkahub.data.model.LuzzyPresetRules.legacyPresetIds - LuzzyRpPresets.allIds
+            }
+        )
         assertEquals(false, migratedAssistant.useGlobalMemory)
-        assertTrue(merged.modeInjections.any { it.id == importedInjection.id })
+        assertTrue(merged.modeInjections.any { it.id == LuzzyRpPresets.cotId })
+        assertFalse(merged.modeInjections.any { it.id == importedInjection.id })
         assertTrue(merged.lorebooks.any { it.id == importedLorebook.id })
         assertTrue(merged.mcpServers.any { it.id == importedMcp.id })
         assertTrue(merged.assistantTags.any { it.id == importedTag.id })

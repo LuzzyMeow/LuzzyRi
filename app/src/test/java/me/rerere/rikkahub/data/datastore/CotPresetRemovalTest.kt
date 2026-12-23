@@ -1,9 +1,11 @@
 package me.rerere.rikkahub.data.datastore
 
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.LuzzyExtraPresets
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
+import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.PromptInjection
+import me.rerere.rikkahub.data.model.RP_HUB_PRESET_VERSION
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +15,7 @@ class CotPresetRemovalTest {
     private val oldCotId = Uuid.parse("10000000-0000-4000-8000-000000000030")
 
     @Test
-    fun `old COT preset is removed for existing users and unbound from assistants`() {
+    fun `first launch replaces all old presets with the complete RP-Hub set`() {
         val oldCot = PromptInjection.ModeInjection(
             id = oldCotId,
             name = "COT",
@@ -26,8 +28,8 @@ class CotPresetRemovalTest {
         )
         val custom = PromptInjection.ModeInjection(
             id = Uuid.random(),
-            name = "Custom Keep",
-            content = "保留",
+            name = "Custom Remove On Reset",
+            content = "旧自定义",
         )
         val assistantId = Uuid.random()
         val settings = Settings(
@@ -36,7 +38,8 @@ class CotPresetRemovalTest {
             assistants = listOf(
                 Assistant(
                     id = assistantId,
-                    name = "旧角色",
+                    name = "旧 RP 角色",
+                    memoryMode = me.rerere.rikkahub.data.model.AssistantMemoryMode.RP,
                     modeInjectionIds = setOf(oldCot.id, legacyNamed.id, custom.id),
                 )
             ),
@@ -44,26 +47,60 @@ class CotPresetRemovalTest {
 
         val normalized = settings.normalized(phoneUseSupported = false)
 
-        assertTrue(normalized.modeInjections.none { it.id == oldCotId })
-        assertTrue(normalized.modeInjections.none { it.id == legacyNamed.id })
-        assertTrue(normalized.modeInjections.none { it.name.equals("cot", ignoreCase = true) })
+        assertEquals(LuzzyRpPresets.all.map { it.id }, normalized.modeInjections.map { it.id })
+        assertTrue(normalized.modeInjections.any { it.id == LuzzyRpPresets.cotId })
         assertTrue(normalized.modeInjections.none { LuzzyPresetRules.isRemoved(it) })
         val assistant = normalized.assistants.first { it.id == assistantId }
-        assertFalse(oldCotId in assistant.modeInjectionIds)
-        assertFalse(legacyNamed.id in assistant.modeInjectionIds)
-        assertTrue(custom.id in assistant.modeInjectionIds)
-        assertTrue(normalized.modeInjections.any { it.id == custom.id })
-        assertTrue(normalized.modeInjections.any { it.id == LuzzyExtraPresets.luzzyId })
+        assertEquals(LuzzyRpPresets.allIds, assistant.modeInjectionIds)
+        assertEquals(RP_HUB_PRESET_VERSION, normalized.rpPresetVersion)
+        assertEquals(RP_HUB_PRESET_VERSION, assistant.luzzyPresetVersion)
     }
 
     @Test
-    fun `built in preset merge never reintroduces COT`() {
+    fun `after migration old COT is still rejected while custom presets are preserved`() {
         val oldCot = PromptInjection.ModeInjection(
             id = oldCotId,
             name = "COT Learning Mode",
             content = "旧版",
         )
-        val merged = LuzzyExtraPresets.merge(listOf(oldCot))
-        assertTrue(merged.none { it.id == oldCotId || it.name.equals("cot", ignoreCase = true) })
+        val custom = PromptInjection.ModeInjection(
+            id = Uuid.random(),
+            name = "Custom Keep",
+            content = "保留",
+        )
+        val normalized = Settings(
+            rpPresetVersion = RP_HUB_PRESET_VERSION,
+            modeInjections = listOf(oldCot, custom),
+        ).normalized(phoneUseSupported = false)
+
+        assertFalse(normalized.modeInjections.any { it.id == oldCotId })
+        assertTrue(normalized.modeInjections.any { it.id == custom.id })
+        assertTrue(normalized.modeInjections.any { it.id == LuzzyRpPresets.cotId })
+        assertTrue(normalized.modeInjections.none { LuzzyPresetRules.isRemoved(it) })
+    }
+
+    @Test
+    fun `later normalization keeps the full RP-Hub binding and manual disable`() {
+        val first = Settings(
+            assistants = listOf(
+                Assistant(
+                    id = Uuid.random(),
+                    name = "RP",
+                    memoryMode = me.rerere.rikkahub.data.model.AssistantMemoryMode.RP,
+                )
+            )
+        ).normalized(phoneUseSupported = false)
+        val rp = first.assistants.single()
+        assertEquals(LuzzyRpPresets.allIds, rp.modeInjectionIds)
+
+        val manuallyDisabled = first.copy(
+            assistants = first.assistants.map {
+                it.copy(modeInjectionIds = it.modeInjectionIds - LuzzyRpPresets.core0Id)
+            }
+        ).normalized(phoneUseSupported = false)
+
+        val after = manuallyDisabled.assistants.single()
+        assertEquals(LuzzyRpPresets.allIds - LuzzyRpPresets.core0Id, after.modeInjectionIds)
+        assertTrue(LuzzyRpPresets.core1Id in after.modeInjectionIds)
     }
 }

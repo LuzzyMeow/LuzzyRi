@@ -50,7 +50,19 @@ class ChatCompletionsToolSchemaTest {
         assertFalse(parameters.containsKey("required"))
     }
 
-    private fun buildRequest(tool: Tool): JsonObject {
+    @Test
+    fun `forced tool name overrides tool choice with a named function`() {
+        val tool = Tool(
+            name = "output_reply",
+            description = "reply",
+            execute = { emptyList() },
+        )
+        val toolChoice = buildRequest(tool, forcedToolName = "output_reply")["tool_choice"]!!.jsonObject
+        assertEquals("function", toolChoice["type"]?.jsonPrimitive?.content)
+        assertEquals("output_reply", toolChoice["function"]?.jsonObject?.get("name")?.jsonPrimitive?.content)
+    }
+
+    private fun buildRequest(tool: Tool, forcedToolName: String? = null): JsonObject {
         val method = ChatCompletionsAPI::class.java.getDeclaredMethod(
             "buildChatCompletionRequest",
             List::class.java,
@@ -69,6 +81,7 @@ class ChatCompletionsToolSchemaTest {
                     abilities = listOf(ModelAbility.TOOL),
                 ),
                 tools = listOf(tool),
+                forcedToolName = forcedToolName,
             ),
             ProviderSetting.OpenAI(),
             false,

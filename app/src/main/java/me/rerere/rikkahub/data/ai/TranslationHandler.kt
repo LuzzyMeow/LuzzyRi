@@ -114,6 +114,7 @@ class TranslationHandler(
                     temperature = 0.3f,
                     topP = 0.95f,
                     sessionId = model.id.toString(),
+                    rotateKeysOnFailure = true,
                     customBody = listOf(
                         CustomBody(
                             key = "translation_options",
@@ -174,6 +175,7 @@ class TranslationHandler(
                 model = model,
                 reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
                 sessionId = model.id.toString(),
+                rotateKeysOnFailure = true,
             ),
         ).collect { chunk ->
             messages = streamChunkHandler.handle(messages, chunk)

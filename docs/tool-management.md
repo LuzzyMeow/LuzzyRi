@@ -198,7 +198,6 @@
 - `assistant_delete` 默认拒绝删除仍有关联会话的角色；`force=true` 时保留会话并返回影响数量；默认保存可恢复快照。
 - `assistant_history` 返回每次更新/解绑/恢复前的快照元数据；`assistant_restore_revision` 恢复配置并自动记录当前版本，恢复时自动移除失效绑定并返回警告。
 - 本地工具展示名映射：`assistant_get`、`assistant_list`、`assistant_create`、`assistant_update` 等保留兼容的 `local_tools`（内部 key 列表），并返回 `local_tools_resolved`（当前角色已启用项）与 `available_local_tools`（全部可选工具，含 `enabled: false`）。每项至少包含 `id`、`key`、`display_name`、`subtitle`（如有）、`category`（如有）、`enabled`，数据与前端角色工具页共用 `LocalToolCatalog`。写接口继续使用内部 `id/key`；向用户提及工具开关名称时使用 `display_name`。
-- 能力注册表中的子能力：`LocalToolCatalog.capabilities` 与 `assistant_get` 的 `rp_dedup` 字段描述 RP 增强内部的「RP回复去重」（内部 ID `rp_dedup`，父级 `rp_enhanced`）。该子能力不加入 `local_tools` / `available_local_tools` 顶层列表，不新增 `LocalToolOption` 或独立绑定；返回 `parent_enabled`、`enabled`、`effective_enabled` 及 `mode`、`threshold`、`max_retries`、`history_window`、`embedding_call_limit`、`stream_buffering`（兼容字段名，当前语义为启用生成后检测与重写；正文始终实时流式输出）。现有角色与导入角色默认关闭，父级关闭或角色非 RP 模式时 `effective_enabled` 恒为 false。
 - `assistant_binding_options` 支持 `assistant_id`；其 `local_tools` 保持对象数组（`key`、`name`、`id`、`display_name`、`subtitle`、`category`、`enabled`），并补充 `local_tools_resolved`（已启用项）与 `available_local_tools`（全部项）；`kind="local_tools"` 时只返回这三个字段。
 
 ## 5. 主题构建工具

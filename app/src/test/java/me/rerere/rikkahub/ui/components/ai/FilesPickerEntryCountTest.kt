@@ -11,5 +11,7 @@ class FilesPickerEntryCountTest {
         assertEquals(2, filesPickerEntryCount(false, true, false))
         assertEquals(2, filesPickerEntryCount(false, false, true))
         assertEquals(4, filesPickerEntryCount(true, true, true))
+        assertEquals(2, filesPickerEntryCount(false, false, false, showGeminiAntiTruncation = true))
+        assertEquals(5, filesPickerEntryCount(true, true, true, showGeminiAntiTruncation = true))
     }
 }

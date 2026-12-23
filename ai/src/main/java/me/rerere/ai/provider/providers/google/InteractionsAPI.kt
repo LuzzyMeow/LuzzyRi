@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -284,10 +285,17 @@ internal class InteractionsAPI(
                     add(buildJsonObject { put("type", type) })
                 }
             }
-            if (useFunctionTools && params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
+            if (useFunctionTools && (params.forcedToolName != null ||
+                    params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED)
+            ) {
                 put("tool_config", buildJsonObject {
                     put("function_calling_config", buildJsonObject {
                         put("mode", "ANY")
+                        params.forcedToolName?.let { name ->
+                            putJsonArray("allowed_function_names") {
+                                add(JsonPrimitive(name))
+                            }
+                        }
                     })
                 })
             }

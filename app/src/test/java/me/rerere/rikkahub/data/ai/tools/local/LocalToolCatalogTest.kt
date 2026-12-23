@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.craft.CraftAdapter
 import me.rerere.rikkahub.data.craft.CraftApp
 import me.rerere.rikkahub.data.craft.CraftScriptMode
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.normalized
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.DefaultAssistant
@@ -19,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 class LocalToolCatalogTest {
 
@@ -128,14 +130,23 @@ class LocalToolCatalogTest {
     }
 
     @Test
-    fun rpDedupIsACapabilityUnderRpEnhancedNotANewTopLevelTool() {
-        val capability = LocalToolCatalog.capability("rp_dedup")
-        assertNotNull(capability)
-        assertEquals(LocalToolOption.RpEnhanced, capability!!.parent)
-        assertEquals(R.string.assistant_page_tool_rp_dedup_title, capability.titleRes)
-        assertEquals(R.string.assistant_page_tool_rp_dedup_desc, capability.descriptionRes)
+    fun rpEnhancedAndDedupToolsAreRemovedFromCatalogAndNormalizedSettings() {
+        assertTrue(LocalToolCatalog.specs.none { it.option == LocalToolOption.RpEnhanced })
+        assertTrue(assistantAllToolOptions.none { it == LocalToolOption.RpEnhanced })
         assertTrue(LocalToolCatalog.specs.none { it.option.assistantToolKey().contains("dedup", ignoreCase = true) })
         assertTrue(assistantAllToolOptions.none { it.assistantToolKey().contains("dedup", ignoreCase = true) })
+
+        val normalized = Settings(
+            assistants = listOf(
+                Assistant(
+                    id = Uuid.random(),
+                    name = "legacy",
+                    localTools = listOf(LocalToolOption.RpEnhanced, LocalToolOption.RpGrep),
+                )
+            )
+        ).normalized().assistants.single()
+        assertFalse(LocalToolOption.RpEnhanced in normalized.localTools)
+        assertTrue(LocalToolOption.RpGrep in normalized.localTools)
 
         val json = Assistant(localTools = listOf(LocalToolOption.RpEnhanced)).toFullJson(
             settings = Settings(),
@@ -150,12 +161,8 @@ class LocalToolCatalogTest {
                 )
             },
         )
-        val dedup = json["rp_dedup"]!!.jsonObject
-        assertEquals("rp_dedup", dedup["id"]!!.jsonPrimitive.content)
-        assertEquals("rp_enhanced", dedup["parent"]!!.jsonPrimitive.content)
-        assertTrue(dedup["parent_enabled"]!!.jsonPrimitive.content.toBoolean())
-        assertFalse(dedup["enabled"]!!.jsonPrimitive.content.toBoolean())
-        assertFalse(dedup["effective_enabled"]!!.jsonPrimitive.content.toBoolean())
+        assertTrue("rp_dedup" !in json)
+        assertTrue("rp_enhanced" !in json)
     }
 
     @Test

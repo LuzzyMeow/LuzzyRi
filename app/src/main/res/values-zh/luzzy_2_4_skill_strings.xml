@@ -79,10 +79,11 @@
     <string name="metadata_tree_invalid_json">请输入有效的 JSON 数组</string>
     <string name="metadata_tree_empty">暂无 metadata 字段</string>
     <string name="skill_list_filter_all">全部</string>
+    <string name="skill_list_filter_uncategorized">未分类</string>
     <string name="skill_list_filter_builtin">内置</string>
     <string name="skill_list_filter_user">用户</string>
     <string name="skill_list_filter_import">导入</string>
-    <string name="skill_list_filter_tags">标签</string>
+    <string name="skill_list_filter_tags">全部标签</string>
     <string name="skill_list_origin_builtin">内置</string>
     <string name="skill_list_origin_user">用户</string>
     <string name="skill_list_origin_import">导入</string>

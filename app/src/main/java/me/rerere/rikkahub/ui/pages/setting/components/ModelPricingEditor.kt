@@ -1,22 +1,21 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -32,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,9 +42,15 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.rikkahub.R
 import kotlin.uuid.Uuid
 
-private val PricingTierColumnWidth = 148.dp
-private val PricingPriceColumnWidth = 112.dp
-private val PricingTtlColumnWidth = 156.dp
+private val PricingTwoColumnMinWidth = 260.dp
+
+private data class PricingPriceFieldSpec(
+    val key: String,
+    val label: String,
+    val value: String,
+    val error: PriceInputError?,
+    val onValueChange: (String) -> Unit,
+)
 
 @Composable
 internal fun ModelPricingEditor(
@@ -77,99 +83,57 @@ internal fun ModelPricingEditor(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.model_pricing_title),
                         style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = stringResource(R.string.model_pricing_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.model_pricing_enabled),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Switch(
+                            checked = currentDraft?.enabled == true,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    applyDraft(
+                                        currentDraft?.copy(enabled = true) ?: defaultModelPricingDraft()
+                                    )
+                                } else {
+                                    currentDraft?.let { applyDraft(it.copy(enabled = false)) }
+                                }
+                            },
+                        )
+                    }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.model_pricing_enabled),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                    Switch(
-                        checked = currentDraft?.enabled == true,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                applyDraft(
-                                    currentDraft?.copy(enabled = true) ?: defaultModelPricingDraft()
-                                )
-                            } else {
-                                currentDraft?.let { applyDraft(it.copy(enabled = false)) }
-                            }
-                        },
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.model_pricing_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             if (currentDraft != null && errors != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    OutlinedTextField(
-                        value = currentDraft.multiplier,
-                        onValueChange = { value ->
-                            applyDraft(currentDraft.copy(multiplier = value.take(16)))
-                        },
-                        modifier = Modifier.weight(1f),
-                        label = { Text(stringResource(R.string.model_pricing_multiplier)) },
-                        suffix = { Text("x") },
-                        singleLine = true,
-                        isError = errors.multiplier != null,
-                        supportingText = errors.multiplier?.let { error ->
-                            {
-                                Text(
-                                    text = multiplierErrorText(error),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    )
-                    OutlinedTextField(
-                        value = currentDraft.fallbackTtl,
-                        onValueChange = { value ->
-                            applyDraft(currentDraft.copy(fallbackTtl = value.take(10)))
-                        },
-                        modifier = Modifier.weight(1f),
-                        label = { Text(stringResource(R.string.model_pricing_fallback_ttl)) },
-                        suffix = { Text(stringResource(R.string.model_pricing_minutes_suffix)) },
-                        singleLine = true,
-                        isError = errors.fallbackTtl != null,
-                        supportingText = errors.fallbackTtl?.let { error ->
-                            {
-                                Text(
-                                    text = ttlErrorText(error),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    )
-                }
+                PricingBasicFields(
+                    draft = currentDraft,
+                    errors = errors,
+                    onDraftChange = { next -> applyDraft(next) },
+                )
 
                 Text(
                     text = stringResource(R.string.model_pricing_unit),
@@ -177,268 +141,32 @@ internal fun ModelPricingEditor(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.model_pricing_tier),
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier
-                                    .width(PricingTierColumnWidth)
-                                    .padding(top = 4.dp),
-                            )
-                            BoxedHeader(
-                                text = stringResource(R.string.model_pricing_input),
-                                width = PricingPriceColumnWidth,
-                            )
-                            BoxedHeader(
-                                text = stringResource(R.string.model_pricing_output),
-                                width = PricingPriceColumnWidth,
-                            )
-                            BoxedHeader(
-                                text = stringResource(R.string.model_pricing_cache_read),
-                                width = PricingPriceColumnWidth,
-                            )
-                            currentDraft.ttlColumns.forEach { column ->
-                                key(column.key) {
-                                    Column(modifier = Modifier.width(PricingTtlColumnWidth)) {
-                                        Text(
-                                            text = stringResource(R.string.model_pricing_cache_write),
-                                            style = MaterialTheme.typography.labelMedium,
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.Top,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            OutlinedTextField(
-                                                value = column.minutes,
-                                                onValueChange = { value ->
-                                                    val columns = currentDraft.ttlColumns.map {
-                                                        if (it.key == column.key) {
-                                                            it.copy(minutes = value.take(10))
-                                                        } else {
-                                                            it
-                                                        }
-                                                    }
-                                                    applyDraft(currentDraft.copy(ttlColumns = columns))
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                                suffix = {
-                                                    Text(stringResource(R.string.model_pricing_minutes_suffix))
-                                                },
-                                                singleLine = true,
-                                                isError = errors.ttlColumns[column.key] != null,
-                                                supportingText = errors.ttlColumns[column.key]?.let { error ->
-                                                    {
-                                                        Text(
-                                                            text = ttlErrorText(error),
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
-                                                },
-                                                textStyle = MaterialTheme.typography.bodySmall,
-                                                keyboardOptions = KeyboardOptions(
-                                                    keyboardType = KeyboardType.Number,
-                                                ),
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    applyDraft(
-                                                        currentDraft.removeTtlColumn(column.key)
-                                                    )
-                                                },
-                                                modifier = Modifier.size(32.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = HugeIcons.Delete01,
-                                                    contentDescription = stringResource(
-                                                        R.string.model_pricing_delete_ttl
-                                                    ),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = formatTtlColumn(column.minutes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(top = 2.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                if (currentDraft.ttlColumns.isNotEmpty()) {
+                    PricingTtlSection(
+                        draft = currentDraft,
+                        errors = errors,
+                        onDraftChange = { next -> applyDraft(next) },
+                    )
+                }
 
-                        currentDraft.tiers.forEachIndexed { index, tier ->
-                            key(tier.key) {
-                                val tierErrors = errors.tiers.getOrNull(index) ?: PricingTierErrors()
-                                Row(
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Column(modifier = Modifier.width(PricingTierColumnWidth)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = pricingTierLabelText(
-                                                    index = index,
-                                                    tiers = currentDraft.tiers,
-                                                ),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            if (currentDraft.tiers.size > 1) {
-                                                IconButton(
-                                                    onClick = { applyDraft(currentDraft.removeTier(index)) },
-                                                    modifier = Modifier.size(28.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = HugeIcons.Delete01,
-                                                        contentDescription = stringResource(
-                                                            R.string.model_pricing_delete_tier
-                                                        ),
-                                                        modifier = Modifier.size(15.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        OutlinedTextField(
-                                            value = tier.maxInputTokens,
-                                            onValueChange = { value ->
-                                                applyDraft(
-                                                    currentDraft.copy(
-                                                        tiers = currentDraft.tiers.map {
-                                                            if (it.key == tier.key) {
-                                                                it.copy(maxInputTokens = value.take(12))
-                                                            } else {
-                                                                it
-                                                            }
-                                                        }
-                                                    )
-                                                )
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            label = { Text(stringResource(R.string.model_pricing_input_limit)) },
-                                            placeholder = {
-                                                Text(stringResource(R.string.model_pricing_unlimited))
-                                            },
-                                            singleLine = true,
-                                            isError = tierErrors.maxInputTokens != null,
-                                            supportingText = tierErrors.maxInputTokens?.let { error ->
-                                                {
-                                                    Text(
-                                                        text = tierLimitErrorText(error),
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                }
-                                            },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        )
-                                    }
-                                    PricingPriceField(
-                                        value = tier.inputPrice,
-                                        error = tierErrors.inputPrice,
-                                        width = PricingPriceColumnWidth,
-                                        onValueChange = { value ->
-                                            applyDraft(
-                                                currentDraft.copy(
-                                                    tiers = currentDraft.tiers.map {
-                                                        if (it.key == tier.key) {
-                                                            it.copy(inputPrice = value.take(24))
-                                                        } else {
-                                                            it
-                                                        }
-                                                    }
-                                                )
-                                            )
-                                        },
-                                    )
-                                    PricingPriceField(
-                                        value = tier.outputPrice,
-                                        error = tierErrors.outputPrice,
-                                        width = PricingPriceColumnWidth,
-                                        onValueChange = { value ->
-                                            applyDraft(
-                                                currentDraft.copy(
-                                                    tiers = currentDraft.tiers.map {
-                                                        if (it.key == tier.key) {
-                                                            it.copy(outputPrice = value.take(24))
-                                                        } else {
-                                                            it
-                                                        }
-                                                    }
-                                                )
-                                            )
-                                        },
-                                    )
-                                    PricingPriceField(
-                                        value = tier.cacheReadPrice,
-                                        error = tierErrors.cacheReadPrice,
-                                        width = PricingPriceColumnWidth,
-                                        onValueChange = { value ->
-                                            applyDraft(
-                                                currentDraft.copy(
-                                                    tiers = currentDraft.tiers.map {
-                                                        if (it.key == tier.key) {
-                                                            it.copy(cacheReadPrice = value.take(24))
-                                                        } else {
-                                                            it
-                                                        }
-                                                    }
-                                                )
-                                            )
-                                        },
-                                    )
-                                    currentDraft.ttlColumns.forEach { column ->
-                                        key(column.key) {
-                                            PricingPriceField(
-                                                value = tier.cacheWritePrices[column.key].orEmpty(),
-                                                error = tierErrors.cacheWritePrices[column.key],
-                                                width = PricingTtlColumnWidth,
-                                                onValueChange = { value ->
-                                                    applyDraft(
-                                                        currentDraft.copy(
-                                                            tiers = currentDraft.tiers.map {
-                                                                if (it.key == tier.key) {
-                                                                    it.copy(
-                                                                        cacheWritePrices = it.cacheWritePrices +
-                                                                            (column.key to value.take(24)),
-                                                                    )
-                                                                } else {
-                                                                    it
-                                                                }
-                                                            }
-                                                        )
-                                                    )
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.model_pricing_tier),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    currentDraft.tiers.forEachIndexed { index, tier ->
+                        key(tier.key) {
+                            PricingTierCard(
+                                index = index,
+                                draft = currentDraft,
+                                tier = tier,
+                                errors = errors,
+                                onDraftChange = { next -> applyDraft(next) },
+                            )
                         }
                     }
                 }
@@ -480,46 +208,390 @@ internal fun ModelPricingEditor(
 }
 
 @Composable
-private fun BoxedHeader(
-    text: String,
-    width: androidx.compose.ui.unit.Dp,
+private fun PricingBasicFields(
+    draft: ModelPricingDraft,
+    errors: ModelPricingErrors,
+    onDraftChange: (ModelPricingDraft) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        modifier = Modifier
-            .width(width)
-            .padding(top = 4.dp),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    val multiplier = errors.multiplier
+    val fallbackTtl = errors.fallbackTtl
+    val multiplierError = if (multiplier != null) multiplierErrorText(multiplier) else null
+    val fallbackTtlError = if (fallbackTtl != null) ttlErrorText(fallbackTtl) else null
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PricingTextField(
+            value = draft.multiplier,
+            onValueChange = { value ->
+                onDraftChange(draft.copy(multiplier = value.take(16)))
+            },
+            label = stringResource(R.string.model_pricing_multiplier),
+            errorText = multiplierError,
+            suffix = "x",
+            keyboardType = KeyboardType.Decimal,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        PricingTextField(
+            value = draft.fallbackTtl,
+            onValueChange = { value ->
+                onDraftChange(draft.copy(fallbackTtl = value.take(10)))
+            },
+            label = stringResource(R.string.model_pricing_fallback_ttl),
+            errorText = fallbackTtlError,
+            suffix = stringResource(R.string.model_pricing_minutes_suffix),
+            keyboardType = KeyboardType.Number,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun PricingTtlSection(
+    draft: ModelPricingDraft,
+    errors: ModelPricingErrors,
+    onDraftChange: (ModelPricingDraft) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cacheWriteLabel = stringResource(R.string.model_pricing_cache_write)
+    val minutesSuffix = stringResource(R.string.model_pricing_minutes_suffix)
+    val deleteTtlDescription = stringResource(R.string.model_pricing_delete_ttl)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = cacheWriteLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            draft.ttlColumns.forEach { column ->
+                key(column.key) {
+                    val error = errors.ttlColumns[column.key]
+                    val errorText = if (error != null) ttlErrorText(error) else null
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        PricingTextField(
+                            value = column.minutes,
+                            onValueChange = { value ->
+                                val columns = draft.ttlColumns.map {
+                                    if (it.key == column.key) {
+                                        it.copy(minutes = value.take(10))
+                                    } else {
+                                        it
+                                    }
+                                }
+                                onDraftChange(draft.copy(ttlColumns = columns))
+                            },
+                            label = formatTtlColumn(column.minutes),
+                            errorText = errorText,
+                            suffix = minutesSuffix,
+                            keyboardType = KeyboardType.Number,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = { onDraftChange(draft.removeTtlColumn(column.key)) },
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.Delete01,
+                                contentDescription = deleteTtlDescription,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PricingTierCard(
+    index: Int,
+    draft: ModelPricingDraft,
+    tier: PricingTierDraft,
+    errors: ModelPricingErrors,
+    onDraftChange: (ModelPricingDraft) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tierErrors = errors.tiers.getOrNull(index) ?: PricingTierErrors()
+    val inputLimit = tierErrors.maxInputTokens
+    val inputLimitError = if (inputLimit != null) tierLimitErrorText(inputLimit) else null
+    val deleteTierDescription = stringResource(R.string.model_pricing_delete_tier)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = pricingTierLabelText(index = index, tiers = draft.tiers),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (draft.tiers.size > 1) {
+                    IconButton(
+                        onClick = { onDraftChange(draft.removeTier(index)) },
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Delete01,
+                            contentDescription = deleteTierDescription,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+            PricingTextField(
+                value = tier.maxInputTokens,
+                onValueChange = { value ->
+                    onDraftChange(
+                        draft.copy(
+                            tiers = draft.tiers.map {
+                                if (it.key == tier.key) {
+                                    it.copy(maxInputTokens = value.take(12))
+                                } else {
+                                    it
+                                }
+                            }
+                        )
+                    )
+                },
+                label = stringResource(R.string.model_pricing_input_limit),
+                errorText = inputLimitError,
+                placeholder = stringResource(R.string.model_pricing_unlimited),
+                keyboardType = KeyboardType.Number,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            PricingTierPriceFields(
+                tier = tier,
+                ttlColumns = draft.ttlColumns,
+                tierErrors = tierErrors,
+                onTierChange = { updatedTier ->
+                    onDraftChange(
+                        draft.copy(
+                            tiers = draft.tiers.map {
+                                if (it.key == tier.key) updatedTier else it
+                            }
+                        )
+                    )
+                },
+            )
+        }
+    }
+}
+
+private fun pricingPriceFieldRows(fields: List<PricingPriceFieldSpec>): List<List<PricingPriceFieldSpec>> {
+    val paired = fields.filterNot { it.key.startsWith("cache_write_") }
+    val cacheWrite = fields.filter { it.key.startsWith("cache_write_") }
+    return paired.chunked(2) + cacheWrite.map { listOf(it) }
+}
+
+@Composable
+private fun PricingTierPriceFields(
+    tier: PricingTierDraft,
+    ttlColumns: List<PricingTtlDraft>,
+    tierErrors: PricingTierErrors,
+    onTierChange: (PricingTierDraft) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val inputLabel = stringResource(R.string.model_pricing_input)
+    val outputLabel = stringResource(R.string.model_pricing_output)
+    val cacheReadLabel = stringResource(R.string.model_pricing_cache_read)
+    val cacheWriteLabel = stringResource(R.string.model_pricing_cache_write)
+
+    val priceFields = buildList {
+        add(
+            PricingPriceFieldSpec(
+                key = "input",
+                label = inputLabel,
+                value = tier.inputPrice,
+                error = tierErrors.inputPrice,
+                onValueChange = { value ->
+                    onTierChange(tier.copy(inputPrice = value.take(24)))
+                },
+            )
+        )
+        add(
+            PricingPriceFieldSpec(
+                key = "output",
+                label = outputLabel,
+                value = tier.outputPrice,
+                error = tierErrors.outputPrice,
+                onValueChange = { value ->
+                    onTierChange(tier.copy(outputPrice = value.take(24)))
+                },
+            )
+        )
+        add(
+            PricingPriceFieldSpec(
+                key = "cache_read",
+                label = cacheReadLabel,
+                value = tier.cacheReadPrice,
+                error = tierErrors.cacheReadPrice,
+                onValueChange = { value ->
+                    onTierChange(tier.copy(cacheReadPrice = value.take(24)))
+                },
+            )
+        )
+        ttlColumns.forEach { column ->
+            add(
+                PricingPriceFieldSpec(
+                    key = "cache_write_${column.key}",
+                    label = "$cacheWriteLabel · ${formatTtlColumn(column.minutes)}",
+                    value = tier.cacheWritePrices[column.key].orEmpty(),
+                    error = tierErrors.cacheWritePrices[column.key],
+                    onValueChange = { value ->
+                        onTierChange(
+                            tier.copy(
+                                cacheWritePrices = tier.cacheWritePrices + (column.key to value.take(24))
+                            )
+                        )
+                    },
+                )
+            )
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val twoColumns = maxWidth >= PricingTwoColumnMinWidth
+        if (twoColumns) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pricingPriceFieldRows(priceFields).forEach { rowFields ->
+                    key(rowFields.first().key) {
+                        if (rowFields.size == 1) {
+                            val field = rowFields.first()
+                            PricingPriceField(
+                                label = field.label,
+                                value = field.value,
+                                error = field.error,
+                                onValueChange = field.onValueChange,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                rowFields.forEach { field ->
+                                    key(field.key) {
+                                        PricingPriceField(
+                                            label = field.label,
+                                            value = field.value,
+                                            error = field.error,
+                                            onValueChange = field.onValueChange,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                priceFields.forEach { field ->
+                    key(field.key) {
+                        PricingPriceField(
+                            label = field.label,
+                            value = field.value,
+                            error = field.error,
+                            onValueChange = field.onValueChange,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PricingTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    errorText: String?,
+    keyboardType: KeyboardType,
+    modifier: Modifier = Modifier,
+    suffix: String? = null,
+    placeholder: String? = null,
+    textStyle: TextStyle? = null,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        placeholder = placeholder?.let { text -> { Text(text) } },
+        suffix = suffix?.let { text -> { Text(text) } },
+        singleLine = true,
+        isError = errorText != null,
+        supportingText = errorText?.let { error ->
+            {
+                Text(text = error)
+            }
+        },
+        textStyle = textStyle ?: LocalTextStyle.current,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
     )
 }
 
 @Composable
 private fun PricingPriceField(
+    label: String,
     value: String,
     error: PriceInputError?,
-    width: androidx.compose.ui.unit.Dp,
     onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    val errorText = if (error != null) priceErrorText(error) else null
+    PricingTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = Modifier.width(width),
-        placeholder = { Text("—") },
-        singleLine = true,
-        isError = error != null,
-        supportingText = error?.let {
-            {
-                Text(
-                    text = priceErrorText(it),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
+        label = label,
+        errorText = errorText,
+        placeholder = "—",
+        keyboardType = KeyboardType.Decimal,
         textStyle = MaterialTheme.typography.bodySmall,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier,
     )
 }
 

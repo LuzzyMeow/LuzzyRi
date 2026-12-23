@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -27,19 +28,28 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.effectiveLocalTools
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.skills.SkillManager
 import kotlin.uuid.Uuid
 
 internal fun buildSelfResourceTools(
+    context: Context,
     store: SettingsStore,
     conversations: ConversationRepository,
     skills: SkillManager,
     mcp: McpManager,
     ownerId: String,
+    workspaceRepository: WorkspaceRepository? = null,
+    preferredWorkspaceId: String? = null,
     onWorldbookDeleted: suspend (String) -> Unit = {},
 ): List<Tool> {
     val scope = SelfResourceScope(store, conversations, mcp, Uuid.parse(ownerId), onWorldbookDeleted)
-    val skillBackend = ManagerSkillToolBackend(skills)
+    val skillBackend = ManagerSkillToolBackend(
+        manager = skills,
+        context = context,
+        workspaceRepository = workspaceRepository,
+        preferredWorkspaceId = preferredWorkspaceId,
+    )
     val mcpBackend = ManagerMcpToolBackend(scope, mcp)
     return worldbookTools(scope) +
         skillTools(scope, skillBackend) +

@@ -11,7 +11,7 @@
 - 设备验收默认只用 `medium_phone` Android 35 x86_64（`emulator-5554`），先 `adb devices -l`；真机需当轮授权。禁止对 Pico/VR 设备执行 ADB（含 `PA921BMGL3190210G`）。覆盖安装 `adb install -r` 保留数据，动数据先备份。不可用/未运行标 `NOT_RUN`，编译通过不等于设备验证。
 - 发布门禁：版本更新须同步 `CHANGELOG.md`、`README.md` 与 Release 草稿；发布前向 owner 汇报并等明确许可。Release 用图文格式并附 `LuzzyRi-<versionName>.apk`，正文单独保留 `versionCode: <n>` 与 `SHA-256: <hex>` 行，图片只引用本仓库 `releases/download/` 资产；发布后用旧版核对更新检测、弹窗与 APK 校验。README 自主撰写并用 `docs/readme/` 素材。
 - 协作：主代理拆分并行任务并确保子代理写入范围不冲突，各用独立任务临时目录；最终验收须 Sol 与 DeepSeek 两个独立子代理并行只读验收同一目标，验收期间不并行修复，由主代理汇总裁决并统一修复。
-- 已移除且不得恢复：本地大模型推理/下载/JNI；专属媒体设置与创建页；流光吐字（`luminaStreamingEnabled` 仅兼容）；隐藏 Debug/Extensions 页；本地 Markdown 笔记与 `note_*` 表；独立知识库入口；Web 服务器服务/路由/权限/入口/文案及 baseline 符号；关于页分享；快速入门与赞助（`QuickStart`/`SettingDonate`/`Sponsor*`）；旧 COT/Learning Mode/思维链预设。`knowledge_note` 属世界书知识内容表。
+- 已移除且不得恢复：本地大模型推理/下载/JNI；专属媒体设置与创建页；流光吐字（`luminaStreamingEnabled` 仅兼容）；隐藏 Debug/Extensions 页；本地 Markdown 笔记与 `note_*` 表；独立知识库入口；Web 服务器服务/路由/权限/入口/文案及 baseline 符号；关于页分享；快速入门与赞助（`QuickStart`/`SettingDonate`/`Sponsor*`）；旧 COT/Learning Mode/思维链预设；RP 增强与 RP 回复去重（`rp_enhanced`/`rp_dedup`）；技能页手动新增与 GitHub/文件导入入口、origin 分组标签。`knowledge_note` 属世界书知识内容表。
 
 ## 界面、附件与媒体
 
@@ -37,8 +37,9 @@
 - 译文区复用原文 RichTextContent、UI 脚本样式与 baseUrl；translateRenderHtml 默认开启、可按角色覆盖；结构化提示词带版本号，校验失败重试一次后必须降级为原文 HTML + 纯文本，禁止坏 HTML 进渲染器。
 - 系统分组含 ui_script_manage，只读写当前角色绑定脚本，写操作需 dry_run/expected_revision、快照与回滚，拒绝跨角色/只读脚本。LocalToolOption.Location（get_location）在系统分组、默认关闭且不强制鹿溪开启；授权后自动写回开启；Android 8–10 用 legacy 定位、11+ 用 getCurrentLocation，缺权限/定位服务须明确报错，不得伪造坐标。
 - chat_send_mode 默认 QUEUE 可切 INTERJECT；插话只取消当前生成轮次、保留已生成内容并把新输入放队首。request_logging_enabled 默认 true，关闭后持久化；入口在设置 → 偏好设置 → 常规。
-- 内置 luzzy-distill-skill 2.1.0 随 APK 发布，经 manifest SHA-256/文件数/大小校验后解压，仅供鹿溪默认启用且解绑后不重复加回；手工导入 ZIP 时根 SKILL.md 优先为单技能包；Skill catalog 只存运行期记录，可移植元数据只以 SKILL.md 为真源。
+- 内置 luzzy-distill-skill 2.1.0 随 APK 发布，经 manifest SHA-256/文件数/大小校验后解压，仅供鹿溪默认启用且解绑后不重复加回；助手导入 ZIP 时根 SKILL.md 优先为单技能包，多技能需 `entry_path`；Skill catalog 只存运行期记录，可移植元数据只以 SKILL.md 为真源。
 - Skill 绑定以 boundSkills 为真值，enabledSkills 是绑定项中的工具开关集合；绑定默认启用，关闭后仍在扩展分组显示并可重开，解绑同步清除启用项。Skills 页用缓存显示，首载 loading，仅真实空目录显示空态。
+- Skills 页只读：无 FAB、手动新增与 GitHub/文件导入；按 `category` 分组、支持“未分类”与标签筛选，卡片显示分类、内置标记、版本与 tags；内置技能 frontmatter 带 `category: 技能工坊` 与元技能标签。新建/导入/管理统一走助手工具：`skill_create`、`skill_update`、`skill_import_local`（工作区/上传/file/content URI）、`skill_import_github`（仅 github.com 与 codeload 归档，128 MiB 上限）。
 - semantic_search 按记忆模式绑定：NORMAL 读 assistant.memoryEmbeddingModelId，RP 读 settings.rpMemory.embeddingModelId；不绑定/失效/类型不符/供应商禁用时不注册也不回退；向量仅内存缓存。
 - 关键词搜索用 FTS5 + message_fts_rowid 映射，中文单字 NEAR（容差 2）、英文/数字 simple_query；搜索页 50 条分页，索引为空启动重建。
 - MCP stdio 用 ProcessBuilder 参数数组启动、禁 shell 拼接；env 敏感值加密落盘；启动/传输失败须销毁进程并写 McpStatus.Error。模型侧 MCP 仅允许 stdio dry_run=true 预览，写操作及 mcp_test_connection 返回 manual_configuration_required；stdio 仅用户在设置 → MCP 配置与测试。传输选择器短标签 HTTP/SSE/Stdio 单行适配窄屏；主题页两列网格。
@@ -68,12 +69,12 @@
 - 缓存：同会话跨步骤保持稳定 system、工具 schema 与顺序，历史只追加；易变提醒（时间、工作区目录、目录级 AGENTS.md）放后缀并按需去重，不写 system 前缀。缓存键绑 conversation/角色/模型：OpenAI Chat 用 prompt_cache_key 与 X-Session-ID（≤64 字符），Claude 在稳定断点写 cache_control，Responses 的 prompt_cache_key 只发官方 OpenAI/xAI/ChatGPT Codex，Gemini 用自身字段；不得每轮随机或写敏感内容到日志。Claude 断点只落真实用户消息，排除合成提醒与 tool_result，合并 cacheWriteTokens。
 - NORMAL 可设全局绝对 token 压缩阈值，模型阈值优先；解析顺序为模型 > 全局 > 旧比例 > 0.8，作用于自动摘要、工具中途压缩与 Weave，遵守上下文与硬预算；RP 不启用 RTK/Weave 语义压缩。工具文本超 32 KiB 保留头尾预览，可回读时落盘 `/tool_outputs` 并给指针。RTK 只压指定工具的纯文本，不改命令；有损转换须先存完整原文。
 - UserProfileTransformer：姓名、视角、偏好、详细设定注入 <user_profile>，只设视角也发送。正文/译文/思考中的 {{user}}、{{char}} 仅显示替换，不改存储原文；括号高亮只作用普通文本并按对比度切换。
-- 角色卡与记忆模式：仅导入真角色卡且选 RP 记忆时走 `withRpCardDefaults(clearUserFeatures=true)`：默认开联网搜索、RP 工具（`rp_grep`、`rp_random`）及 Luzzy/RP-Hub 预设；`rp_enhanced` 默认关闭，副标题“仅推荐指令遵循强/参数量大的模型开启”，已有角色重复同步用 false 保留手动状态；选 NORMAL 或普通图片不默认绑定 RP 预设。旧 COT/Learning Mode/思维链预设按旧 ID 与名称过滤删除（`modeInjections`/`modeInjectionIds`）；`character_book` 只绑导入角色自己的 Lorebook。
+- 角色卡与记忆模式：仅导入真角色卡且选 RP 记忆时走 `withRpCardDefaults(clearUserFeatures=true)`：默认开联网搜索、RP 工具（`rp_grep`、`rp_random`）并绑定全部 RP-Hub 预设（`RP_HUB_PRESET_VERSION=2`，含动态 COT）；已有角色重复同步用 false 保留手动关闭项；选 NORMAL 或普通图片不默认绑定 RP 预设。`rpPresetVersion<2` 首次归一化把全局预设整体重置为 RP-Hub 19 条；旧 COT/Learning Mode/思维链按旧 ID 与名称清除；`character_book` 只绑导入角色自己的 Lorebook。
 - 角色卡 PNG 支持 chara v2 Base64 与 ccv3 原始 JSON；data.assets 对应 chara-ext-asset_:N，只解析消息实际引用的 <img="名称">，按需解 WebP；周边图像转 UIMessagePart.Image，无匹配才回退角色卡图；跳过 CRC 且避免大卡整体载入。
 - 角色卡导入只提供图片卡入口，不提供顶层酒馆 JSON 导入；PNG/JPEG 支持多选混合导入，每个有效角色原子持久化，失败项不阻塞其它有效项，每个角色独立选 RP/NORMAL；PNG 内嵌 `chara`/`ccv3` 解析保留。
-- LuzzyRpPresets.kt 是 RP-Hub 迁移生成物，禁止手工改写/删减/重排；破限及 4 条预注入独立，其余为 RP-hub 预设，第二/第三人称互斥且仅用户可切换。与 Luzzy 独立预设冲突时 RP-Hub 输出格式、时间戳、反抢话优先。修改预设/世界书只同步仍沿用旧绑定的会话；关闭 Lorebook 清空角色绑定，绑定入口只在角色工具页。工具策略“强制”按首步生效，同轮带工具调用的助手续行回 AUTO。
-- RP 增强仅在 RP 模式且启用时生效：首请求带本轮输入和分析指令，流式显示“RP分析”；提取必须输出真实 数字. 字段内容，未编号正文不得进分析节点。分析/重试阶段剥离破限、RP-hub、Luzzy 等正文输出模式注入与顶部预注入，保留角色卡、世界书、记忆和自定义模式注入，跳过工具/工作区说明及输出正则/UI 脚本；14 项指令追加 system 末尾，<rp_analysis_only> 追加本轮最后 user 消息末尾锁定只输出 14 行。首次不足 14 项清除并自动重试一次，仍不足才报错；通过后恢复全套预设与输出转换。
-- `rp_dedup` 为 RP 增强内部子能力，默认关闭；`rp_enhanced` 关闭或非 RP 时不运行。启用时正文保持实时流式，生成后做低成本重复检测并按阈值 0.70 最多重写 1 次（0–2），失败/空回复/质量门失败放行原创；嵌入模型用最新 rpMemory 设置，缓存仅内存。`stream_buffering` 为兼容开关（默认开）；报告只进日志，“RP去重”节点不发模型。
+- LuzzyRpPresets.kt 为 RP-Hub（commit 639b1309）逐字迁移物，禁止手工改写/删减/重排：18 条静态预设 + 动态 COT 共 19 条；COT 与两条 prefill 由 buildRuntimeModeInjections 在请求期按记忆开关、模型、剧情面板、UI 变量与人称重建（只改请求副本）；第二/第三人称互斥且在列表隐藏，只由用户偏好切换；预设/世界书改动只同步仍沿用旧绑定的会话，Lorebook 绑定入口只在角色工具页；工具策略“强制”按首步生效。
+- 记忆召回不再生成前端节点，但每次请求都写 `Logging.log("MemoryRecall", …)`（模式、状态、候选/命中、模型、耗时、错误，不含 query），Logs 页可查；历史 RP 增强/去重与 rp_memory_embedding 审计节点继续过滤。
+- 快速/后台模型（标题、建议、记忆整理、翻译、OCR、UI 变量）启用 rotateKeysOnFailure：未输出前任意失败切下一把启用 Key；Gemini 抗截断仅主模型 ID 含 gemini 时在“+”抽屉显示，注入 output_reply 强制调用并临时停用 COT，空回最多 3 次；模型列表按聊天/图像/嵌入分组且非聊天隐藏模态与能力标签，新增聊天模型默认 TEXT+IMAGE 输入、TEXT 输出、TOOL+REASONING、1M 上下文，计价编辑器为竖屏纵向卡片。
 - 数据库 schema 变更必须同时手写迁移，禁止 Room AutoMigration；设置字段必须纳入持久化字段表。
 
 ## 世界书与知识内容

@@ -353,8 +353,15 @@ class ResponseAPI(
                         }
                     }
                 }
-                if (useFunctionTools && params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
-                    put("tool_choice", "required")
+                if (useFunctionTools) {
+                    if (params.forcedToolName != null) {
+                        put("tool_choice", buildJsonObject {
+                            put("type", "function")
+                            put("name", params.forcedToolName)
+                        })
+                    } else if (params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
+                        put("tool_choice", "required")
+                    }
                 }
             }
         }.mergeCustomBody(params.customBody)

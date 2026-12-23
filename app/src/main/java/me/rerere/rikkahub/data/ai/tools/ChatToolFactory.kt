@@ -278,11 +278,14 @@ class ChatToolFactory(
                 addAll(buildSelfBindingTools(settingsStore, conversationRepository, ownerId))
                 addAll(
                     buildSelfResourceTools(
+                        context = context,
                         store = settingsStore,
                         conversations = conversationRepository,
                         skills = skillManager,
                         mcp = mcpManager,
                         ownerId = ownerId,
+                        workspaceRepository = workspaceRepository,
+                        preferredWorkspaceId = assistant.workspaceId?.toString(),
                         onWorldbookDeleted = { id -> localTools.deleteWorldbookKnowledge(id) },
                     )
                 )

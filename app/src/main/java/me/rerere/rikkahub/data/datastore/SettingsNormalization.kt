@@ -14,10 +14,10 @@ import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.DefaultAssistant
 import me.rerere.rikkahub.data.model.effectiveLocalTools
-import me.rerere.rikkahub.data.model.LuzzyExtraPresets
 import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.NarrativePerspective
+import me.rerere.rikkahub.data.model.RP_HUB_PRESET_VERSION
 import me.rerere.rikkahub.data.model.normalized
 import me.rerere.rikkahub.data.model.synchronizeTimeInfoSettings
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
@@ -93,22 +93,20 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
     val assistants = this.assistants.filterNot {
         it.id in LEGACY_DEFAULT_ASSISTANT_IDS && !it.isBuiltIn
     }
-    val filteredModeInjections = this.modeInjections
-        .filterNot(LuzzyPresetRules::isRemoved)
-    val hasLuzzyPresets = filteredModeInjections.any {
-        it.id in LuzzyRpPresets.allIds && it.id !in LuzzyPresetRules.hiddenInLists
-    }
-    val baseModeInjections = LuzzyPresetRules.ensurePerspectiveAwarePresets(filteredModeInjections)
-    val modeInjections = if (hasLuzzyPresets) {
-        LuzzyExtraPresets.merge(
-            LuzzyRpPresets.applyPerspective(baseModeInjections, displaySetting.userNarrativePerspective)
+    val migrateRpPresets = rpPresetVersion < RP_HUB_PRESET_VERSION
+    val modeInjections = if (migrateRpPresets) {
+        LuzzyRpPresets.applyPerspective(
+            LuzzyRpPresets.all,
+            displaySetting.userNarrativePerspective,
         )
     } else {
-        LuzzyExtraPresets.merge(
-            baseModeInjections + LuzzyRpPresets.applyPerspective(
-                LuzzyRpPresets.all,
-                displaySetting.userNarrativePerspective,
-            )
+        val kept = LuzzyPresetRules.ensurePerspectiveAwarePresets(
+            this.modeInjections.filterNot(LuzzyPresetRules::isRemoved)
+        )
+        val missing = LuzzyRpPresets.all.filter { preset -> kept.none { it.id == preset.id } }
+        LuzzyRpPresets.applyPerspective(
+            if (missing.isEmpty()) kept else kept + missing,
+            displaySetting.userNarrativePerspective,
         )
     }
     val assistantsWithRoleDefaults = assistants.map { assistant ->
@@ -121,16 +119,42 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         } else {
             assistant.copy(useGlobalMemory = false)
         }
+    }.map { assistant ->
+        val migrateAssistantPresets = migrateRpPresets ||
+            assistant.luzzyPresetVersion < RP_HUB_PRESET_VERSION
+        when {
+            assistant.isBuiltIn -> assistant
+            assistant.memoryMode == AssistantMemoryMode.RP && migrateAssistantPresets -> assistant.copy(
+                modeInjectionIds = LuzzyRpPresets.allIds,
+                luzzyPresetVersion = RP_HUB_PRESET_VERSION,
+            )
+            assistant.memoryMode == AssistantMemoryMode.RP -> assistant.copy(
+                modeInjectionIds = assistant.modeInjectionIds
+                    .filterNot { it in (LuzzyPresetRules.legacyPresetIds - LuzzyRpPresets.allIds) }
+                    .toSet(),
+                luzzyPresetVersion = assistant.luzzyPresetVersion.coerceAtLeast(RP_HUB_PRESET_VERSION),
+            )
+            else -> assistant.copy(
+                modeInjectionIds = assistant.modeInjectionIds
+                    .filterNot { it in LuzzyPresetRules.legacyPresetIds }
+                    .toSet(),
+                luzzyPresetVersion = assistant.luzzyPresetVersion.coerceAtLeast(RP_HUB_PRESET_VERSION),
+            )
+        }
     }
     val defaultEmbeddingModelId = providers
         .flatMap { it.models }
         .firstOrNull { it.type == ModelType.EMBEDDING }
         ?.id
     val normalizedAssistants = assistantsWithRoleDefaults.map { assistant ->
-        // 旧 knowledge_base 工具并入世界书知识工具；保留旧值仅用于读盘兼容
+        // 旧 knowledge_base 并入世界书；已删除的 rp_enhanced 直接移除。
         assistant.copy(
-            localTools = assistant.localTools.map {
-                if (it == LocalToolOption.KnowledgeBase) LocalToolOption.Worldbook else it
+            localTools = assistant.localTools.mapNotNull { tool ->
+                when (tool) {
+                    LocalToolOption.KnowledgeBase -> LocalToolOption.Worldbook
+                    LocalToolOption.RpEnhanced -> null
+                    else -> tool
+                }
             }.distinct(),
         )
     }.map { assistant ->
@@ -173,7 +197,6 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         assistant.copy(
             chatModelId = assistant.chatModelId?.takeUnless { it in retiredModelIds },
             memoryEmbeddingModelId = assistant.memoryEmbeddingModelId?.takeUnless { it in retiredModelIds },
-            rpDedup = assistant.rpDedup.normalized(),
         ).normalizedSkillBindings()
     }.sortedByDescending { it.isBuiltIn }
     val replaceLegacyBingDefault = this.searchServices.size == 1 &&
@@ -208,6 +231,7 @@ internal fun Settings.withBuiltInDefaults(phoneUseSupported: Boolean = PhoneUseM
         modeInjections = modeInjections,
         searchServices = searchServices,
         searchServiceSelected = if (replaceLegacyBingDefault) 0 else searchServiceSelected,
+        rpPresetVersion = maxOf(rpPresetVersion, RP_HUB_PRESET_VERSION),
     )
 }
 

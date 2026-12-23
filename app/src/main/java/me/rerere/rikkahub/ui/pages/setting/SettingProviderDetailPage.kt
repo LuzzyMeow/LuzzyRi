@@ -132,6 +132,7 @@ import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.components.ai.ModelTypeTag
 import me.rerere.rikkahub.ui.components.ai.ProviderQuotaText
+import me.rerere.rikkahub.ui.components.ai.showsChatMetadataTags
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -201,6 +202,78 @@ internal fun Model.showsChatModelSettings(): Boolean = type == ModelType.CHAT
 
 internal fun Model.showsModelPricingSettings(): Boolean =
     type == ModelType.CHAT || type == ModelType.EMBEDDING
+
+private val NewChatModelInputModalities = listOf(Modality.TEXT, Modality.IMAGE)
+private val NewChatModelOutputModalities = listOf(Modality.TEXT)
+private val NewChatModelAbilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING)
+private const val NewChatModelContextLength = 1_000_000
+
+/** 新增聊天模型统一套用当前默认能力；非聊天模型保持原值。 */
+internal fun Model.withNewChatModelDefaults(): Model =
+    if (type == ModelType.CHAT) {
+        copy(
+            inputModalities = NewChatModelInputModalities,
+            outputModalities = NewChatModelOutputModalities,
+            abilities = NewChatModelAbilities,
+            contextLength = NewChatModelContextLength,
+        )
+    } else {
+        this
+    }
+
+/** 新增模型切换类型时，只有切到聊天类型才套用聊天默认值。 */
+internal fun Model.withNewModelType(type: ModelType): Model =
+    if (this.type == type) this else copy(type = type).withNewChatModelDefaults()
+
+/** 编辑已有模型时只切换类型，不覆盖用户保存的模态、能力和上下文配置。 */
+internal fun Model.withSelectedModelType(type: ModelType, isEdit: Boolean): Model =
+    if (isEdit) copy(type = type) else withNewModelType(type)
+
+internal data class ProviderModelTypeGroup(
+    val type: ModelType,
+    val models: List<Model>,
+)
+
+/** 已配置模型按聊天、图像、嵌入分组；组内保留原有顺序，空分组不展示。 */
+internal fun groupProviderModelsByType(models: List<Model>): List<ProviderModelTypeGroup> =
+    ModelType.entries.mapNotNull { type ->
+        models.filter { it.type == type }
+            .takeIf { it.isNotEmpty() }
+            ?.let { ProviderModelTypeGroup(type = type, models = it) }
+    }
+
+private const val ProviderModelReorderKeyPrefix = "model:"
+
+internal fun providerModelReorderKey(model: Model): String =
+    "$ProviderModelReorderKeyPrefix${model.id}"
+
+internal data class ProviderModelReorder(
+    val fromIndex: Int,
+    val toIndex: Int,
+)
+
+/**
+ * 把分组列表里拖拽项的 key 映射回原 [models] 下标。
+ * 仅允许同类型模型互换，避免跨分组拖动破坏分组顺序。
+ */
+internal fun resolveProviderModelReorder(
+    models: List<Model>,
+    fromKey: Any?,
+    toKey: Any?,
+): ProviderModelReorder? {
+    val fromIndex = models.indexOfFirst { providerModelReorderKey(it) == fromKey }
+    val toIndex = models.indexOfFirst { providerModelReorderKey(it) == toKey }
+    if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return null
+    if (models[fromIndex].type != models[toIndex].type) return null
+    return ProviderModelReorder(fromIndex = fromIndex, toIndex = toIndex)
+}
+
+@StringRes
+private fun modelTypeLabelRes(type: ModelType): Int = when (type) {
+    ModelType.CHAT -> R.string.setting_provider_page_chat_model
+    ModelType.IMAGE -> R.string.setting_provider_page_image_model
+    ModelType.EMBEDDING -> R.string.setting_provider_page_embedding_model
+}
 
 internal fun parsePositiveCompactionThreshold(value: String): Int? =
     value.toIntOrNull()?.takeIf { it > 0 }
@@ -590,7 +663,12 @@ private fun ModelList(
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
-        onUpdateProvider(providerSetting.moveMove(from.index, to.index))
+        resolveProviderModelReorder(providerSetting.models, from.key, to.key)?.let { reorder ->
+            onUpdateProvider(providerSetting.moveMove(reorder.fromIndex, reorder.toIndex))
+        }
+    }
+    val sections = remember(providerSetting.models) {
+        groupProviderModelsByType(providerSetting.models)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -614,22 +692,33 @@ private fun ModelList(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 state = lazyListState
             ) {
-                items(providerSetting.models, key = { it.id }) { item ->
-                    ReorderableItem(
-                        state = reorderableLazyListState,
-                        key = item.id
-                    ) { isDragging ->
-                        ModelCard(
-                            model = item,
-                            onDelete = {
-                                onUpdateProvider(providerSetting.delModel(item))
-                            },
-                            onEdit = { editedModel ->
-                                onUpdateProvider(providerSetting.editModel(editedModel))
-                            },
-                            parentProvider = providerSetting,
-                            modifier = longPressReorder(isDragging),
+                sections.forEach { section ->
+                    item(key = "group:${section.type.name}") {
+                        ProviderModelTypeHeader(
+                            type = section.type,
+                            count = section.models.size,
                         )
+                    }
+                    items(
+                        items = section.models,
+                        key = { item -> providerModelReorderKey(item) },
+                    ) { item ->
+                        ReorderableItem(
+                            state = reorderableLazyListState,
+                            key = providerModelReorderKey(item)
+                        ) { isDragging ->
+                            ModelCard(
+                                model = item,
+                                onDelete = {
+                                    onUpdateProvider(providerSetting.delModel(item))
+                                },
+                                onEdit = { editedModel ->
+                                    onUpdateProvider(providerSetting.editModel(editedModel))
+                                },
+                                parentProvider = providerSetting,
+                                modifier = longPressReorder(isDragging),
+                            )
+                        }
                     }
                 }
             }
@@ -660,6 +749,32 @@ private fun ModelList(
 }
 
 @Composable
+private fun ProviderModelTypeHeader(
+    type: ModelType,
+    count: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(modelTypeLabelRes(type)),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = stringResource(R.string.provider_models_group_count, count),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun ModelSettingsForm(
     model: Model,
     onModelChange: (Model) -> Unit,
@@ -678,18 +793,18 @@ private fun ModelSettingsForm(
     }
 
     fun setModelId(id: String) {
-        val inputModality = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id)
-        val outputModality = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id)
-        val abilities = ModelRegistry.MODEL_ABILITIES.getData(id)
-        onModelChange(
+        val updated = if (model.type == ModelType.CHAT) {
+            model.copy(modelId = id, displayName = id).withNewChatModelDefaults()
+        } else {
             model.copy(
                 modelId = id,
                 displayName = id,
-                inputModalities = inputModality,
-                outputModalities = outputModality,
-                abilities = abilities
+                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id),
+                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id),
+                abilities = ModelRegistry.MODEL_ABILITIES.getData(id),
             )
-        )
+        }
+        onModelChange(updated)
     }
 
     Column {
@@ -746,7 +861,7 @@ private fun ModelSettingsForm(
                         ModelTypeSelector(
                             selectedType = model.type,
                             onTypeSelected = {
-                                onModelChange(model.copy(type = it))
+                                onModelChange(model.withSelectedModelType(it, isEdit))
                             }
                         )
 
@@ -969,16 +1084,7 @@ private fun AddModelButton(
             onRefresh = onRefresh,
             selectedModels = selectedModels,
             onModelSelected = { model ->
-                val inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId)
-                val outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId)
-                val abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
-                onAddModel(
-                    model.copy(
-                        inputModalities = inputModalities,
-                        outputModalities = outputModalities,
-                        abilities = abilities
-                    )
-                )
+                onAddModel(model.withNewChatModelDefaults())
             },
             onModelDeselected = { model ->
                 onRemoveModel(model)
@@ -989,11 +1095,7 @@ private fun AddModelButton(
                         models = parentProvider.models + it.filter { model ->
                             parentProvider.models.none { existing -> existing.modelId == model.modelId }
                         }.map { model ->
-                            model.copy(
-                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
-                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
-                            )
+                            model.withNewChatModelDefaults()
                         }
                     )
                 )
@@ -1011,7 +1113,7 @@ private fun AddModelButton(
 
         Button(
             onClick = {
-                dialogState.open(Model())
+                dialogState.open(Model().withNewChatModelDefaults())
             }
         ) {
             Row(
@@ -1396,15 +1498,18 @@ private fun RemoteModelRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    val modelMeta = remember(model) {
-                        model.copy(
-                            inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
-                            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                            abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId),
-                        )
+                    ModelTypeTag(model = model)
+                    if (model.showsChatMetadataTags()) {
+                        val modelMeta = remember(model) {
+                            model.copy(
+                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
+                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
+                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId),
+                            )
+                        }
+                        ModelModalityTag(model = modelMeta)
+                        ModelAbilityTag(model = modelMeta)
                     }
-                    ModelModalityTag(model = modelMeta)
-                    ModelAbilityTag(model = modelMeta)
                 }
             }
             FilledTonalIconToggleButton(
@@ -1432,13 +1537,7 @@ private fun ModelTypeSelector(
         onSelect = onTypeSelected,
     ) { type, selected ->
         ConnectedChoiceLabel(
-            text = stringResource(
-                when (type) {
-                    ModelType.CHAT -> R.string.setting_provider_page_chat_model
-                    ModelType.EMBEDDING -> R.string.setting_provider_page_embedding_model
-                    ModelType.IMAGE -> R.string.setting_provider_page_image_model
-                }
-            ),
+            text = stringResource(modelTypeLabelRes(type)),
             selected = selected,
         )
     }
@@ -1811,8 +1910,10 @@ private fun ModelCard(
                         }
                     }
                     ModelTypeTag(model = model)
-                    ModelModalityTag(model = model)
-                    ModelAbilityTag(model = model)
+                    if (model.showsChatMetadataTags()) {
+                        ModelModalityTag(model = model)
+                        ModelAbilityTag(model = model)
+                    }
                 }
             }
 

@@ -161,14 +161,6 @@ class ChatRequestFactoryLocalTest {
             exposedToolsForTurn(Assistant(memoryMode = AssistantMemoryMode.NORMAL), registered, localInference = true)
                 .isEmpty()
         )
-        assertTrue(
-            exposedToolsForTurn(
-                Assistant(memoryMode = AssistantMemoryMode.NORMAL),
-                registered,
-                localInference = false,
-                rpAnalysisPhase = true,
-            ).isEmpty()
-        )
     }
 
     @Test
@@ -219,27 +211,13 @@ class ChatRequestFactoryLocalTest {
         assertTrue(enabledNormal.hasEnabledAgentTeamTool())
         assertFalse(disabledNormal.hasEnabledAgentTeamTool())
         assertFalse(enabledRp.hasEnabledAgentTeamTool())
-        assertTrue(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = true, rpAnalysisPhase = false))
-        assertFalse(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = false, rpAnalysisPhase = false))
-        assertFalse(shouldConsumeLeadSubAgentInbox(enabledRp, includeSubAgentInbox = true, rpAnalysisPhase = false))
-        assertFalse(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = true, rpAnalysisPhase = true))
+        assertTrue(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = true))
+        assertFalse(shouldConsumeLeadSubAgentInbox(enabledNormal, includeSubAgentInbox = false))
+        assertFalse(shouldConsumeLeadSubAgentInbox(enabledRp, includeSubAgentInbox = true))
     }
 
     @Test
-    fun worldbook_recall_is_deferred_only_for_rp_enhancement() {
-        assertTrue(shouldDeferWorldbookRecall(Assistant(
-            memoryMode = AssistantMemoryMode.RP,
-            localTools = listOf(LocalToolOption.RpEnhanced),
-        )))
-        assertFalse(shouldDeferWorldbookRecall(Assistant(memoryMode = AssistantMemoryMode.RP)))
-        assertFalse(shouldDeferWorldbookRecall(Assistant(
-            memoryMode = AssistantMemoryMode.NORMAL,
-            localTools = listOf(LocalToolOption.RpEnhanced),
-        )))
-    }
-
-    @Test
-    fun rp_analysis_does_not_load_worldbook_and_final_step_injects_it_once() = runTest {
+    fun worldbook_recall_appends_once_to_last_user_message() {
         val result = me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallResult(
             hits = listOf(
                 me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeHit(
@@ -253,23 +231,8 @@ class ChatRequestFactoryLocalTest {
                 ),
             ),
         )
-        var recallCalls = 0
-        val loader: suspend () -> me.rerere.rikkahub.data.knowledge.WorldbookKnowledgeRecallResult? = {
-            recallCalls++
-            result
-        }
-        var state = DeferredWorldbookRecallState(result = null, resolved = false)
-
-        state = state.resolveForStep(analysisPhase = true, loader = loader)
-        assertEquals(0, recallCalls)
-        state = state.resolveForStep(analysisPhase = false, loader = loader)
-        assertEquals(1, recallCalls)
-        assertEquals(result, state.result)
-        state = state.resolveForStep(analysisPhase = false, loader = loader)
-        assertEquals(1, recallCalls)
-
         val finalMessages = listOf(UIMessage.user("本轮问题"))
-            .appendWorldbookKnowledgeBlock(state.result?.toPromptBlock())
+            .appendWorldbookKnowledgeBlock(result.toPromptBlock())
         assertTrue(finalMessages.single().toText().contains("<worldbook_knowledge>"))
         assertTrue(finalMessages.single().toText().contains("最终正文可用的知识片段"))
     }

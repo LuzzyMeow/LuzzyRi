@@ -4,12 +4,12 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.InjectionPosition
-import me.rerere.rikkahub.data.model.LuzzyExtraPresets
-import me.rerere.rikkahub.data.model.LuzzyPresetRules
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.Lorebook
+import me.rerere.rikkahub.data.model.UiScriptVariableMode
 import me.rerere.rikkahub.data.model.extractContextForMatching
 import me.rerere.rikkahub.data.model.isTriggered
 
@@ -23,31 +23,93 @@ object PromptInjectionTransformer : InputMessageTransformer {
         ctx: TransformerContext,
         messages: List<UIMessage>,
     ): List<UIMessage> {
-        val modeInjections = if (ctx.rpAnalysisPhase) {
-            modeInjectionsForRpAnalysis(ctx.settings.modeInjections)
-        } else {
-            ctx.settings.modeInjections
-        }
         return transformMessages(
             messages = messages,
             assistant = ctx.assistant,
-            modeInjections = modeInjections,
+            modeInjections = runtimeModeInjections(ctx, messages),
             lorebooks = ctx.settings.lorebooks,
         )
     }
 }
 
+private val MEMORY_CITATION_MARKER = Regex("""\[M\d+\]|<memory_fragment""")
+private val THINKING_COT_MODEL = Regex("(?:deepseek|glm|kimi)", RegexOption.IGNORE_CASE)
+
 /**
- * RP 分析阶段需要角色/世界上下文，但不需要写给最终正文的预设。
- * 破限、RP-Hub、Luzzy 和顶部预注入都会明确要求直接续写正文或把分析保持静默，
- * 留在分析请求里会把小模型带回正文续写模式；旧 COT 也在这里一并过滤。
+ * RP-Hub 的 COT 与两条 Prefill 预注入会随记忆开关、模型、剧情面板和人称动态改写内容。
+ * 这里只改写发给模型的副本，不改写用户持久化保存的预设；抗截断开启时临时停用 COT。
  */
-internal fun modeInjectionsForRpAnalysis(
+private fun runtimeModeInjections(
+    ctx: TransformerContext,
+    messages: List<UIMessage>,
+): List<PromptInjection.ModeInjection> = buildRuntimeModeInjections(
+    modeInjections = ctx.settings.modeInjections,
+    assistant = ctx.assistant,
+    settings = ctx.settings,
+    modelId = ctx.model.modelId,
+    antiTruncationEnabled = ctx.antiTruncationEnabled,
+    messages = messages,
+)
+
+internal fun buildRuntimeModeInjections(
     modeInjections: List<PromptInjection.ModeInjection>,
+    assistant: Assistant,
+    settings: me.rerere.rikkahub.data.datastore.Settings,
+    modelId: String,
+    antiTruncationEnabled: Boolean,
+    messages: List<UIMessage>,
 ): List<PromptInjection.ModeInjection> {
-    val rpOutputPresetIds = LuzzyRpPresets.allIds + LuzzyExtraPresets.allIds
-    return modeInjections.filterNot { preset ->
-        preset.id in rpOutputPresetIds || LuzzyPresetRules.isRemoved(preset)
+    val memoryEnabled = assistant.memoryMode == AssistantMemoryMode.RP && settings.rpMemory.enabled
+    val cotPreset = modeInjections.firstOrNull { it.id == LuzzyRpPresets.cotId }
+    val cotActive = cotPreset?.enabled == true &&
+        cotPreset.id in assistant.modeInjectionIds &&
+        !antiTruncationEnabled
+    val storyPanelsEnabled = modeInjections.any { preset ->
+        preset.id == LuzzyRpPresets.storyPanelsId && preset.enabled && preset.id in assistant.modeInjectionIds
+    }
+    val uiTemplateEnabled = assistant.uiScriptIds.isNotEmpty() &&
+        settings.uiScriptSettings.enabled &&
+        settings.uiScriptSettings.variableSystemEnabled &&
+        settings.uiScriptSettings.variableMode == UiScriptVariableMode.MAIN_MODEL
+    val useThinkingOpening = THINKING_COT_MODEL.containsMatchIn(modelId)
+    val memoryCitationEnabled = messages.any { message ->
+        message.parts.any { part -> part is UIMessagePart.Text && MEMORY_CITATION_MARKER.containsMatchIn(part.text) }
+    }
+    val cotContent = LuzzyRpPresets.buildCotPresetContent(
+        memoryEnabled = memoryEnabled,
+        uiTemplateAnalysisEnabled = uiTemplateEnabled,
+        storyPanelsEnabled = storyPanelsEnabled,
+        useThinkingOpening = useThinkingOpening,
+        memoryCitationEnabled = memoryCitationEnabled,
+    )
+    return modeInjections.mapNotNull { preset ->
+        if (antiTruncationEnabled && preset.id == LuzzyRpPresets.cotId) return@mapNotNull null
+        when (preset.id) {
+            LuzzyRpPresets.cotId -> preset.copy(content = cotContent)
+            LuzzyRpPresets.core2Id -> preset.copy(
+                content = LuzzyRpPresets.buildCotPresetContent(
+                    memoryEnabled = memoryEnabled,
+                    uiTemplateAnalysisEnabled = uiTemplateEnabled,
+                    storyPanelsEnabled = storyPanelsEnabled,
+                    useThinkingOpening = useThinkingOpening,
+                    prefillPhase = 1,
+                    prefillEnabled = cotActive,
+                    prefillBaseContent = preset.content,
+                )
+            )
+            LuzzyRpPresets.core4Id -> preset.copy(
+                content = LuzzyRpPresets.buildCotPresetContent(
+                    memoryEnabled = memoryEnabled,
+                    uiTemplateAnalysisEnabled = uiTemplateEnabled,
+                    storyPanelsEnabled = storyPanelsEnabled,
+                    useThinkingOpening = useThinkingOpening,
+                    prefillPhase = 2,
+                    prefillEnabled = cotActive,
+                    prefillBaseContent = preset.content,
+                )
+            )
+            else -> preset
+        }
     }
 }
 
@@ -228,21 +290,31 @@ internal fun applyInjections(
 }
 
 /**
- * 将同一 role 的注入合并成消息列表
- * 按 role 分组后合并内容，返回合并后的消息列表
+ * 将连续同一 role 的注入合并成消息列表，保留 USER/ASSISTANT 交替的破限预注入顺序。
  */
 private fun createMergedInjectionMessages(injections: List<PromptInjection>): List<UIMessage> {
-    return injections
-        .groupBy { it.role }
-        .map { (role, grouped) ->
-            val mergedContent = grouped.joinToString("\n") { it.content }
-            when (role) {
-                MessageRole.ASSISTANT -> UIMessage.assistant(mergedContent)
-                else -> UIMessage.user(mergedContent)
-            }.copy(
-                isSynthetic = true,
-            )
+    val messages = mutableListOf<UIMessage>()
+    var currentRole: MessageRole? = null
+    val currentContents = mutableListOf<String>()
+    fun flush() {
+        val role = currentRole ?: return
+        if (currentContents.isEmpty()) return
+        val mergedContent = currentContents.joinToString("\n")
+        messages += when (role) {
+            MessageRole.ASSISTANT -> UIMessage.assistant(mergedContent)
+            else -> UIMessage.user(mergedContent)
+        }.copy(isSynthetic = true)
+        currentContents.clear()
+    }
+    injections.forEach { injection ->
+        if (currentRole != injection.role) {
+            flush()
+            currentRole = injection.role
         }
+        currentContents += injection.content
+    }
+    flush()
+    return messages
 }
 
 /**

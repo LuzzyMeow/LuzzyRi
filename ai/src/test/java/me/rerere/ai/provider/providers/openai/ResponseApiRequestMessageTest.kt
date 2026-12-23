@@ -92,6 +92,27 @@ class ResponseApiRequestMessageTest {
         return api.buildRequestBody(capabilities, listOf(UIMessage.user("hello")), params, stream)
     }
 
+    @Test
+    fun `forced tool name uses named function tool choice in responses request`() {
+        val tool = Tool(
+            name = "output_reply",
+            description = "reply",
+            execute = { emptyList() },
+        )
+        val body = invokeBuildRequestBody(
+            providerSetting = ProviderSetting.OpenAI(),
+            params = TextGenerationParams(
+                model = Model(modelId = "gpt-5", abilities = listOf(ModelAbility.TOOL)),
+                tools = listOf(tool),
+                forcedToolName = "output_reply",
+            ),
+        )
+
+        val choice = body["tool_choice"]!!.jsonObject
+        assertEquals("function", choice["type"]!!.jsonPrimitive.content)
+        assertEquals("output_reply", choice["name"]!!.jsonPrimitive.content)
+    }
+
     private fun createReasoningParams(reasoningLevel: ReasoningLevel = ReasoningLevel.OFF): TextGenerationParams {
         return TextGenerationParams(
             model = Model(

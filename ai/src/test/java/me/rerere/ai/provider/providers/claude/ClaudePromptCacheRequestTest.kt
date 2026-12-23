@@ -95,6 +95,23 @@ class ClaudePromptCacheRequestTest {
     }
 
     @Test
+    fun `forced tool name maps to named tool choice`() {
+        val body = buildRequest(
+            providerSetting = ProviderSetting.Claude(promptCaching = false),
+            messages = listOf(UIMessage.user("hello")),
+            params = TextGenerationParams(
+                model = Model(modelId = "claude-test", abilities = listOf(ModelAbility.TOOL)),
+                tools = listOf(dummyTool()),
+                forcedToolName = "output_reply",
+            ),
+        )
+
+        val toolChoice = body["tool_choice"]!!.jsonObject
+        assertEquals("tool", toolChoice["type"]!!.jsonPrimitive.content)
+        assertEquals("output_reply", toolChoice["name"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `promptCaching=true should add cache_control to last system block and last tool`() {
         val providerSetting = ProviderSetting.Claude(promptCaching = true)
         val messages = listOf(

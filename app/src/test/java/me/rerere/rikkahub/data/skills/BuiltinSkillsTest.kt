@@ -56,6 +56,13 @@ class BuiltinSkillsTest {
             assertTrue(entries.any { it.name.endsWith("/.gitignore") || it.name.startsWith(".") })
             assertFalse(entries.any { it.name.contains("__pycache__") || it.name.endsWith(".pyc") })
             assertFalse(entries.any { it.name == ".deja/live_rules.jsonl" })
+            val skillMd = zip.getInputStream(zip.getEntry("SKILL.md"))
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+            val validation = SkillDocumentValidator.inspect(skillMd)
+            assertTrue(validation.toString(), validation.valid)
+            assertEquals("技能工坊", validation.category)
+            assertEquals(listOf("元技能", "技能蒸馏", "技能创作"), validation.tags)
         }
     }
 

@@ -696,6 +696,86 @@ class SkillManagementToolsTest {
         assertEquals("NOT_RUN", validation.string("python_scripts_status"))
     }
 
+    @Test
+    fun `skill_import_local imports a package with overrides and binds to the owner`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("import-local"))
+        fixture.backend.localPackages["github.zip"] = ExternalSkillPackage(
+            files = mapOf(
+                "SKILL.md" to skillMarkdown("local-skill", "1.0.0", "from local zip").toByteArray(),
+                "references/guide.md" to "guide".toByteArray(),
+            ),
+            sourceLabel = "github.zip",
+        )
+
+        val dryRun = fixture.invoke(
+            "skill_import_local",
+            buildJsonObject {
+                put("path", "github.zip")
+                put("category", "工具")
+                put("tags", JsonArray(listOf(JsonPrimitive("导入"), JsonPrimitive("本地"))))
+                put("dry_run", true)
+            },
+        )
+        assertTrue(dryRun.toString(), dryRun.boolean("ok"))
+        assertTrue(dryRun.boolean("dry_run"))
+        assertFalse(dryRun.boolean("imported"))
+        assertEquals("local", dryRun.string("source_kind"))
+        assertEquals("github.zip", dryRun.string("source"))
+        assertTrue(dryRun["files"]!!.jsonArray.map { it.jsonPrimitive.content }.contains("references/guide.md"))
+
+        val imported = fixture.invoke(
+            "skill_import_local",
+            buildJsonObject {
+                put("path", "github.zip")
+                put("category", "工具")
+                put("tags", JsonArray(listOf(JsonPrimitive("导入"), JsonPrimitive("本地"))))
+                put("bind", true)
+            },
+        )
+        assertTrue(imported.toString(), imported.boolean("ok"))
+        assertTrue(imported.boolean("imported"))
+        assertTrue(imported.boolean("bound"))
+        assertEquals("local", imported.string("source_kind"))
+        val skill = fixture.backend.findSkill("local-skill")
+        assertNotNull(skill)
+        assertEquals("工具", skill!!.category)
+        assertEquals(listOf("导入", "本地"), skill.tags)
+        assertArrayEquals("guide".toByteArray(), fixture.backend.readFiles(skill)["references/guide.md"])
+        assertTrue("local-skill" in fixture.store.settings.assistants.single().boundSkills)
+    }
+
+    @Test
+    fun `skill_import_github forwards branch and entry path and imports package`() = runBlocking {
+        val fixture = Fixture(tempFolder.newFolder("import-github"))
+        val url = "https://github.com/owner/repo/tree/main/skills/demo"
+        fixture.backend.githubPackages[url] = ExternalSkillPackage(
+            files = mapOf(
+                "SKILL.md" to skillMarkdown("github-skill", "2.0.0", "from github").toByteArray(),
+                "notes.txt" to "note".toByteArray(),
+            ),
+            sourceLabel = url,
+        )
+
+        val imported = fixture.invoke(
+            "skill_import_github",
+            buildJsonObject {
+                put("url", url)
+                put("branch", "main")
+                put("entry_path", "skills/demo")
+            },
+        )
+
+        assertTrue(imported.toString(), imported.boolean("ok"))
+        assertTrue(imported.boolean("imported"))
+        assertEquals("github", imported.string("source_kind"))
+        assertEquals("skills/demo", fixture.backend.lastGithubEntryPath)
+        assertEquals("main", fixture.backend.lastGithubBranch)
+        val skill = fixture.backend.findSkill("github-skill")
+        assertNotNull(skill)
+        assertEquals("note", fixture.backend.readFiles(skill!!)["notes.txt"]?.toString(Charsets.UTF_8))
+        assertTrue("github-skill" in fixture.store.settings.assistants.single().boundSkills)
+    }
+
     private class Fixture(root: File) {
         val backend = FakeSkillBackend(root)
         val ownerId: Uuid = Uuid.random()
@@ -754,6 +834,23 @@ private class FakeSkillBackend(root: File) : SkillToolBackend {
     val archiveStore = SkillArchiveStore(File(root, "archives"))
     private val historyStore = SkillHistoryStore(File(root, "history"))
     private val metadata = linkedMapOf<String, SkillMetadata>()
+    val localPackages = mutableMapOf<String, ExternalSkillPackage>()
+    val githubPackages = mutableMapOf<String, ExternalSkillPackage>()
+    var lastGithubBranch: String? = null
+    var lastGithubEntryPath: String? = null
+
+    override suspend fun loadLocalSkillPackage(path: String, entryPath: String?): ExternalSkillPackage =
+        localPackages[path] ?: error("missing local package: $path")
+
+    override suspend fun loadGitHubSkillPackage(
+        url: String,
+        branch: String?,
+        entryPath: String?,
+    ): ExternalSkillPackage {
+        lastGithubBranch = branch
+        lastGithubEntryPath = entryPath
+        return githubPackages[url] ?: error("missing github package: $url")
+    }
 
     fun install(name: String, files: Map<String, ByteArray>): SkillMetadata {
         val dir = File(skillsRoot, name)
@@ -905,6 +1002,12 @@ private class FakeSkillBackend(root: File) : SkillToolBackend {
             description = validation.description.orEmpty(),
             skillDir = dir,
             version = validation.version,
+            license = validation.license,
+            compatibility = validation.compatibility,
+            category = validation.category,
+            tags = validation.tags,
+            metadata = validation.metadata,
+            frontmatter = validation.frontmatter,
             updatedAt = System.currentTimeMillis(),
             revision = SkillPackageFiles.packageDigest(files).take(12),
             packageDigest = SkillPackageFiles.packageDigest(files),

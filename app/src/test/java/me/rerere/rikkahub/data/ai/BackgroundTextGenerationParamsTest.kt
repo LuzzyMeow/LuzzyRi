@@ -8,6 +8,7 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.TextGenerationParams
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.uuid.Uuid
 
@@ -30,6 +31,7 @@ class BackgroundTextGenerationParamsTest {
         assertEquals(headers, params.customHeaders)
         assertEquals(bodies, params.customBody)
         assertEquals(conversationId.toString(), params.sessionId)
+        assertTrue(params.rotateKeysOnFailure)
     }
 
     @Test

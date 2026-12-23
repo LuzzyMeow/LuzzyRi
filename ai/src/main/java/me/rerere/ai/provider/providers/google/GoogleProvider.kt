@@ -498,9 +498,27 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
                 }
             }
         }
-        if (useFunctionTools && useBuiltInTools) {
+        val hasFunctionToolChoice = useFunctionTools && (
+            params.forcedToolName != null ||
+                params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED
+            )
+        if ((useFunctionTools && useBuiltInTools) || hasFunctionToolChoice) {
             put("toolConfig", buildJsonObject {
-                put("includeServerSideToolInvocations", true)
+                if (useFunctionTools && useBuiltInTools) {
+                    put("includeServerSideToolInvocations", true)
+                }
+                if (params.forcedToolName != null) {
+                    put("functionCallingConfig", buildJsonObject {
+                        put("mode", "ANY")
+                        putJsonArray("allowedFunctionNames") {
+                            add(JsonPrimitive(params.forcedToolName))
+                        }
+                    })
+                } else if (params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
+                    put("functionCallingConfig", buildJsonObject {
+                        put("mode", "ANY")
+                    })
+                }
             })
         }
 

@@ -5,7 +5,6 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import me.rerere.rikkahub.data.model.Lorebook
-import me.rerere.rikkahub.data.model.LuzzyExtraPresets
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.model.UiScript
 import org.junit.Assert.assertEquals
@@ -75,7 +74,6 @@ class BatchAssistantImportTest {
         assertTrue(rpCard.memoryModeChosen)
         assertEquals(AssistantMemoryMode.RP, rpCard.memoryMode)
         assertTrue(rpCard.modeInjectionIds.containsAll(LuzzyRpPresets.allIds))
-        assertTrue(LuzzyExtraPresets.luzzyId in rpCard.modeInjectionIds)
         assertTrue(LocalToolOption.RpGrep in rpCard.localTools)
         assertTrue(rpCard.enableWebSearch)
         assertFalse(rpCard.useGlobalMemory)

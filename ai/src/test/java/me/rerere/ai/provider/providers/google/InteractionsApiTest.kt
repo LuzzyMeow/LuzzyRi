@@ -168,6 +168,26 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `forced tool name sets interactions allowed function names`() {
+        val body = api.buildRequestBody(
+            messages = listOf(UIMessage.user("hello")),
+            params = TextGenerationParams(
+                model = Model(modelId = "gemini-3.8-flash", abilities = listOf(ModelAbility.TOOL)),
+                tools = listOf(testTool()),
+                forcedToolName = "output_reply",
+            ),
+            stream = false,
+        )
+
+        val config = body["tool_config"]!!.jsonObject["function_calling_config"]!!.jsonObject
+        assertEquals("ANY", config["mode"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf("output_reply"),
+            config["allowed_function_names"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun `reasoning level maps to thinking level only`() {
         fun thinkingLevel(modelId: String, level: ReasoningLevel) = api.buildRequestBody(
             messages = listOf(UIMessage.user("hi")),

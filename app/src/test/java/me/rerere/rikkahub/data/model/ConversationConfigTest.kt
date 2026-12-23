@@ -230,13 +230,13 @@ class ConversationConfigTest {
     fun `legacy auto binding follows the assistant after presets are turned off`() {
         val conversation = conversation().copy(
             config = ConversationConfig(),
-            modeInjectionIds = LuzzyExtraPresets.autoBoundIds,
+            modeInjectionIds = LuzzyPresetRules.legacyAutoBoundIds,
             lorebookIds = emptySet(),
         )
         val plainAssistant = assistant.copy(modeInjectionIds = emptySet(), lorebookIds = emptySet())
 
         val resolved = settings(plainAssistant)
-            .copy(modeInjections = LuzzyRpPresets.all + LuzzyExtraPresets.all)
+            .copy(modeInjections = LuzzyRpPresets.all)
             .getAssistantOf(conversation)
 
         assertEquals(emptySet<Uuid>(), resolved.modeInjectionIds)
@@ -252,7 +252,7 @@ class ConversationConfigTest {
         val plainAssistant = assistant.copy(modeInjectionIds = emptySet(), lorebookIds = emptySet())
 
         val resolved = settings(plainAssistant)
-            .copy(modeInjections = LuzzyRpPresets.all + LuzzyExtraPresets.all)
+            .copy(modeInjections = LuzzyRpPresets.all)
             .getAssistantOf(conversation)
 
         assertEquals(setOf(LuzzyRpPresets.core0Id), resolved.modeInjectionIds)

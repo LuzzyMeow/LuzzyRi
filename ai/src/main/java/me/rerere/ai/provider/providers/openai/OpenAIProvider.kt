@@ -259,7 +259,9 @@ class OpenAIProvider(
                 val failure = attemptFailure
                 usage?.let { recordUsage(runtime, providerSetting.id, lease.entry.id, params.model.priceConfig, it) }
                 val safeFailure = sanitizeProviderError(failure, entries)
-                if (emittedOutput || !ProviderKeyFailureClassifier.shouldRetry(failure)) {
+                if (emittedOutput || (!params.rotateKeysOnFailure &&
+                        !ProviderKeyFailureClassifier.shouldRetry(failure))
+                ) {
                     throw safeFailure
                 }
 
@@ -327,7 +329,9 @@ class OpenAIProvider(
                 throw e
             } catch (e: Exception) {
                 val safeFailure = sanitizeProviderError(e, entries)
-                if (!ProviderKeyFailureClassifier.shouldRetry(e)) throw safeFailure
+                if (!params.rotateKeysOnFailure && !ProviderKeyFailureClassifier.shouldRetry(e)) {
+                    throw safeFailure
+                }
                 runtime.recordModelFailure(providerSetting.id, params.model.modelId, lease.entry)
                 lastRetryableFailure = safeFailure
                 continue

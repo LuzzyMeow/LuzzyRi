@@ -40,6 +40,7 @@ import me.rerere.search.SearchServiceOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.uuid.Uuid
 
@@ -237,30 +238,23 @@ class SettingsFieldsTest {
     }
 
     @Test
-    fun `rp dedup settings are normalized without enabling existing roles`() {
+    fun `legacy rp enhanced tool is removed while rp tools are normalized`() {
         val settings = Settings(
             assistants = listOf(
                 Assistant(
                     id = id(23),
                     name = "Existing role",
-                    rpDedup = me.rerere.rikkahub.data.model.RpDedupSettings(
-                        enabled = false,
-                        threshold = 5f,
-                        maxRetries = 9,
-                        historyWindow = 99,
-                        embeddingCallLimit = -1,
-                    ),
+                    localTools = listOf(LocalToolOption.RpEnhanced, LocalToolOption.TimeInfo),
                 )
             )
         )
 
-        val dedup = settings.normalized().assistants.single().rpDedup
+        val tools = settings.normalized().assistants.single().localTools
 
-        assertFalse(dedup.enabled)
-        assertEquals(0.95f, dedup.threshold, 0.0001f)
-        assertEquals(2, dedup.maxRetries)
-        assertEquals(8, dedup.historyWindow)
-        assertEquals(0, dedup.embeddingCallLimit)
+        assertFalse(LocalToolOption.RpEnhanced in tools)
+        assertTrue(LocalToolOption.TimeInfo in tools)
+        assertTrue(LocalToolOption.RpGrep in tools)
+        assertTrue(LocalToolOption.RpRandom in tools)
     }
 
     @Test
@@ -489,6 +483,8 @@ private val SAMPLE = Settings(
         modelSelectionEnabled = true,
         allowedModels = listOf(me.rerere.rikkahub.data.model.SubAgentModelRoute(id(31), id(1))),
     ),
+    geminiAntiTruncationEnabled = true,
+    rpPresetVersion = 2,
 )
 
 private val STORED_KEYS = setOf(
@@ -549,4 +545,6 @@ private val STORED_KEYS = setOf(
     "chat_send_mode",
     "request_logging_enabled",
     "subagent_settings",
+    "gemini_anti_truncation_enabled",
+    "rp_preset_version",
 )

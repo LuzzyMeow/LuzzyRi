@@ -76,6 +76,8 @@ data class TextGenerationParams(
     val maxTokens: Int? = null,
     val tools: List<Tool> = emptyList(),
     val toolChoice: ToolChoiceMode = ToolChoiceMode.AUTO,
+    /** 指定唯一允许调用的函数工具；非空时覆盖 [toolChoice]。 */
+    val forcedToolName: String? = null,
     val reasoningLevel: ReasoningLevel = ReasoningLevel.OFF,
     val customHeaders: List<CustomHeader> = emptyList(),
     val customBody: List<CustomBody> = emptyList(),
@@ -84,6 +86,8 @@ data class TextGenerationParams(
      * 不能每条请求随机生成，否则会分散提示词缓存并让 prompt_cache_key 失去复用意义。
      */
     val sessionId: String? = null,
+    /** 快速/后台模型请求失败时自动尝试下一个密钥。 */
+    val rotateKeysOnFailure: Boolean = false,
 )
 
 @Serializable

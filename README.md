@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.5.1-566b76?style=for-the-badge" alt="版本 2.5.1">
-  <img src="https://img.shields.io/badge/build-208-788d85?style=for-the-badge" alt="构建 208">
+  <img src="https://img.shields.io/badge/version-2.5.2-566b76?style=for-the-badge" alt="版本 2.5.2">
+  <img src="https://img.shields.io/badge/build-209-788d85?style=for-the-badge" alt="构建 209">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
@@ -27,18 +27,25 @@
 
 ---
 
-## LuzzyRi 2.5.1 · 群聊对齐，音频可选
+## LuzzyRi 2.5.2 · RP-Hub 全面对齐，技能交给助手
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
 
-**2.5.1（构建 208）** 将群聊设置整理为与单助手一致的分组首页和二级页，显示并编辑真实群标签，修正预设、技能、快捷消息与工作区入口；模型输入模态始终提供 Text、Image、Audio，Audio 可保存，输出仍只有 Text 与 Image。v2.5.0 的动态工具、群聊同轮上下文与开场、Skill 绑定、多 Key 和更新检测等能力继续保留。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.5.2（构建 209）** 将预设体系整体迁移至 RP-Hub：删除全部旧预设，逐字采用 18 条静态预设与 1 条动态 COT，绑定 RP 记忆的角色默认启用全部预设也可逐项关闭；删除 RP 增强与 RP 回复去重；记忆召回改为后台日志；快速/后台模型支持多 Key 失败自动切换；新增 Gemini 抗截断开关；模型列表按聊天/图像/嵌入分组并给出聊天模型默认值；计价编辑器改为竖屏纵向卡片；技能列表移除手动新增和导入入口，创建与导入交给助手技能工具。v2.5.1 的群聊设置对齐与音频输入继续保留。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2.5.1 更新要点
+### 2.5.2 更新要点
 
-- **群聊设置对齐**：使用头部、基础/能力/内容工具/高级 CardGroup 首页和基础设定、提示词、记忆、成员、MCP、本地工具二级页，保留群聊已有字段和行为；记忆页可滚动，历史仍按完整用户轮次保留且默认 20 轮。
-- **真实标签与编辑**：头部显示与群聊匹配的实际标签，基础设定可编辑并同步群聊标签数据。
-- **内容工具直达与工作区**：预设、技能、快捷消息分别直达 Prompts、Skills、QuickMessages；工作区打开绑定弹层，并从选择列表过滤内置默认工作区，避免绑定被清空。
-- **输入模态**：Text、Image、Audio 三项始终可选，与供应商、协议和密钥无关；Audio 选择可保存并在模型列表显示。FlowRow + FilterChip 在窄屏换行，选中项有对勾。输出仍只有 Text、Image。
+- **RP-Hub 预设**：`LuzzyRpPresets.kt` 由 RP-Hub `639b1309` 生成，18 条静态预设 + 1 条动态 COT 共 19 条；第二/第三人称互斥只由用户切换，导入角色卡不覆盖；RP 记忆角色默认全部启用并可手动关闭，旧预设与 `LuzzyExtraPresets` 删除后由归一化清理。
+- **删除 RP 增强与去重**：`rp_enhanced`、`rp_dedup` 不再注册，RP 分析 14 字段与去重重写链路、设置、节点和字符串一并移除；历史审计节点继续过滤且不发给模型。
+- **记忆召回日志化**：不再生成前端召回节点，每次请求写 `MemoryRecall` 日志（模式、状态、候选/命中、模型、耗时与错误，不含 query 原文）。
+- **快速模型多 Key**：标题、建议、记忆整理、翻译、OCR 与 UI 变量等快速/后台调用在尚未输出内容前失败时自动切换下一个 Key。
+- **Gemini 抗截断**：`output_reply` 工具提交正文，增量 JSON 解析还原真实流式；容忍截断、拒绝混用工具、空回最多重试 3 次；仅当主模型为 Gemini 时在聊天“+”抽屉显示开关。
+- **模型列表与计价**：聊天/图像/嵌入分组与组内排序，图像与嵌入隐藏模态与能力标签；新增聊天模型默认文本+图片输入、文本输出、工具、推理与 1M 上下文；计价编辑器改为竖屏纵向卡片。
+- **技能交给助手**：技能列表移除手动新增与导入入口，按 SKILL.md frontmatter 的 `category` 分组、`tags` 筛选，内置技能带分类与版本；新增 `skill_import_local`、`skill_import_github`，助手可编写、导入与管理自身绑定技能。
+
+### 2.5.1 基线
+
+2.5.1 将群聊设置整理为与单助手一致的分组首页与二级页，显示并编辑真实群标签，修正预设、技能、快捷消息与工作区入口；模型输入模态始终提供 Text、Image、Audio，Audio 可保存。历史验证、APK 与发布记录见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.5.1 发布说明](docs/releases/luzzyri-2.5.1.md)。
 
 ### 2.5.0 基线
 
@@ -48,7 +55,7 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 
 | 区域 | 当前能力 |
 |---|---|
-| **聊天与角色** | 流式聊天、RP 分析与去重、排队/插话、Markdown/HTML、CharX、角色卡多选导入、用户头像图片输入、世界书、预设、分支、翻译与朗读。 |
+| **聊天与角色** | 流式聊天、RP-Hub 预设、排队/插话、Markdown/HTML、CharX、角色卡多选导入、用户头像图片输入、世界书、预设、分支、翻译与朗读。 |
 | **子代理团队** | 子代理仅在 NORMAL 且角色系统分组开启时可用；fresh/fork、收件箱、消息、中断、模型白名单、深度/并行限制、共享任务板和持久化。 |
 | **多角色群聊** | 顺序/自判断发言、每成员供应商与模型、同轮正文同步、20 轮完整用户历史、成员开场选择、群级工具/Skill/MCP/预设/工作区与作者快照。 |
 | **模型与服务商** | 内置 STA1N API🍪、SSLL API、DeepSeek；OpenAI Chat/Responses、Anthropic Messages、Gemini；多 Key、每 Key 协议/并发/消费上限、供应商筛选与音频输入模态。 |
@@ -66,11 +73,9 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 
 LuzzyRi 支持 OpenAI Chat Completions 与 Responses、Google Gemini、Anthropic Messages 等接口。STA1N 与 SSLL 的内置配置支持按 API Key 选择协议，并可设置并发和消费限制。可接入其他符合相应协议的服务商。
 
-导入角色卡后，可以使用角色描述、首条消息与角色卡资源。PNG 角色卡同时支持 `chara` v2 Base64 与 `ccv3` 原始 JSON，并按消息实际引用的 `<img="名称">` 按需解码角色卡资源；也可以导入 CharX 设定卡与 UI 脚本。选择 RP 记忆时，应用按角色卡导入规则提供预设与工具默认值：**RP 增强工具默认关闭**，副标题提示“仅推荐指令遵循强/参数量大的模型开启”，已有角色手动开启的状态会被保留。旧版 COT/思维链/学习模式预设统一删除并在归一化时清理。
+导入角色卡后，可以使用角色描述、首条消息与角色卡资源。PNG 角色卡同时支持 `chara` v2 Base64 与 `ccv3` 原始 JSON，并按消息实际引用的 `<img="名称">` 按需解码角色卡资源；也可以导入 CharX 设定卡与 UI 脚本。选择 RP 记忆时，应用按 RP-Hub 规则绑定预设与工具：导入 RP 角色卡默认启用全部 19 条 RP-Hub 预设（可逐项关闭）与 `rp_grep`、`rp_random`，第二/第三人称互斥只由用户在预设页切换；选择 NORMAL 或普通图片不绑定 RP 预设。旧预设与 COT/学习模式预设统一删除并由归一化清理。
 
-**RP 增强内部的「RP回复去重」**默认关闭，需先开启 RP 增强后再单独启用，不注册为新的顶层工具。启用后会在生成前读取当前分支近期已接受回复的结构模式并追加短临时约束，最终正文保持真实流式输出，生成后先做低成本检测（字词、短语、完整句、句式、动作链、段落结构与已完成信息重释），仅在智能/完整模式的灰区或完整候选按需调用当前有效 RP 记忆嵌入模型确认（未显式选择时只读回退到首个可用嵌入模型）；支持智能、轻量、完整三种模式，默认阈值 0.70、最多重写 1 次，并可配置历史条数、向量调用上限与“生成后检测与重写”。重写会给出具体问题和必须保留的剧情/角色事实，失败时放行原创或选择质量更高候选；检测和重写状态在折叠思考链的「RP去重」节点中始终可见。向量缓存绑定会话、分支、消息、模型与文本 hash，只存在内存中，不写入长期记忆；记忆关闭或模型不可用时自动降级基础检测。
-
-RP 模式提供可见的“RP分析”字段：首个请求携带 14 项分析指令并锁定只输出分析；不足 14 项时清除本次尝试并自动重试一次；分析轮剥离正文输出模式注入并保留角色卡、世界书、记忆与自定义模式注入；校验通过后的正文阶段恢复完整预设与输出转换。
+`LuzzyRpPresets.kt` 是 RP-Hub 迁移生成物，禁止手工改写、删减或重排：共 18 条静态预设与 1 条动态 COT，第二/第三人称互斥且仅用户可切换；与 Luzzy 独立预设冲突时以 RP-Hub 输出格式、时间戳与反抢话优先。修改预设或世界书只同步仍沿用旧绑定的会话。RP 增强与 RP 回复去重已整体删除：不再注册工具、设置、“RP 增强”与“RP 回复去重”节点，不再生成 RP 分析预轮与去重重写；历史消息中的相关节点仍从聊天与导出中过滤且不发给模型。记忆召回不再生成前端节点，改为每次请求记录 `MemoryRecall` 后台日志，可在 Logs 页检索。
 
 鹿溪是应用提供的默认角色之一，固定绑定“鹿溪的工作区”，并固定开启助手管理、主题构建、画图工具、预设与工具管理、世界书和 B 站视频与图文等能力；其系统提示词默认留空并允许用户编辑。应用没有强制默认角色，旧内置助手 ID 只用于迁移清理。
 
@@ -82,7 +87,7 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 **RP 与 NORMAL 是两套独立记忆模式。** RP 记忆按会话保存逐轮总结与可选向量，默认保留最近 20 楼、补录并发 5；NORMAL 记忆按角色保存 Markdown 记忆及其来源证据。启用嵌入模型后可进行相似度召回；没有可用的嵌入模型时不会把记忆标记为已向量化。RP 与 NORMAL 的召回、整理、补录与清空按模式隔离。
 
-世界书知识内容与角色记忆分开存储。2.4.1 起原知识库能力并入世界书：前端不再有独立知识库入口，知识内容保存在对应世界书的「知识内容」分区中，权限来自 `assistant.lorebookIds`，工具只保留 `worldbook_*` 一套。索引任务由 WorkManager 在后台执行：整轮索引成功后才切换到新一代索引，失败时保留先前可用的索引；单个条目失败不会阻塞其它条目；中断任务在重启或下次启动时自动恢复并标记。支持纯向量余弦召回，可按世界书设置 Top K 与相似度阈值，并在每轮最终正文请求尾部自动注入相关片段（RP 分析阶段不注入）。
+世界书知识内容与角色记忆分开存储。2.4.1 起原知识库能力并入世界书：前端不再有独立知识库入口，知识内容保存在对应世界书的「知识内容」分区中，权限来自 `assistant.lorebookIds`，工具只保留 `worldbook_*` 一套。索引任务由 WorkManager 在后台执行：整轮索引成功后才切换到新一代索引，失败时保留先前可用的索引；单个条目失败不会阻塞其它条目；中断任务在重启或下次启动时自动恢复并标记。支持纯向量余弦召回，可按世界书设置 Top K 与相似度阈值，并在每轮最终正文请求尾部自动注入相关片段（RP 阶段不注入）。
 
 文档与文档型办公文件解析后按文本分块建立索引；图片在无 Gemini 多模态嵌入时通过本地 ML Kit OCR 回退；选用 Gemini Developer API 的 `gemini-embedding-2` 时，PDF 页面与图片会以多模态分片建立视觉向量。嵌入模型绑定会在保存与索引前校验：失效时给出明确原因、列出可用模型并自动预选回退；模型变化会升级为整库重建，避免混用不同向量空间。知识库单文件导入上限为 50 MiB。
 
@@ -95,7 +100,7 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 - **文件卡片**：工作区写入/编辑使用文件变更卡片；`present_file`、字幕导出等交付统一聚合为“已交付 N 个文件”大方框卡片（折叠/展开、预览、保存、分享），不再在消息底部堆叠绿色小气泡。
 - **Craft 离线创作**：提供 GridCraft（表格）、WordCraft（文档）、PdfCraft（PDF）、DeckCraft（演示）、PhotoCraft（图片）、FilmCraft（视频）与 SoundCraft（音频）7 个工具；安装到应用私有目录并只读挂载，升级失败回滚；默认关闭、按角色手动启用。
 - **PhotoCraft 统一入口**：2.4.0 起与其他 Craft 工具共用清单安装、升级、状态卡片与 CLI 执行，不再有专属桌面后端目录配置；保留 `info`、`convert`、`run`、`batch` 及只读适配命令。
-- **技能与 MCP**：绑定 Skill 与启用开关分开管理；关闭后仍可从角色扩展分组重新启用，解绑后清除启用关系。技能页缓存可用目录并显示首载 loading。完整内置 `luzzy-distill-skill` 2.1.0 默认绑定鹿溪。MCP 支持 HTTP/SSE 与本地 stdio 子进程，stdio 由用户在设置 → MCP 手动配置，模型侧仅可 `dry_run` 预览。
+- **技能与 MCP**：绑定 Skill 与启用开关分开管理；关闭后仍可从角色扩展分组重新启用，解绑后清除启用关系。技能页为只读列表：不提供新增/导入入口，按 SKILL.md frontmatter 的 `category` 分组并保留未分类，`tags` 作为筛选器，卡片显示分类、内置标记、版本与标签。完整内置 `luzzy-distill-skill` 2.1.0 默认绑定鹿溪，带分类与标签。助手启用技能工具后可编写新技能、通过 `skill_import_github` 或 `skill_import_local` 导入远程/本地技能包，并管理自身绑定。MCP 支持 HTTP/SSE 与本地 stdio 子进程，stdio 由用户在设置 → MCP 手动配置，模型侧仅可 `dry_run` 预览。
 - **系统工具**：位置获取默认关闭、授权后按需读取 GPS（兼容 Android 8–10 与 11+）；语义搜索按角色记忆模式复用 NORMAL 角色嵌入模型或 RP 记忆嵌入模型；图生图、日历删除恢复、UI 脚本管理与技能管理按角色开关。
 - **Agent 工作状态**：目标、计划、待办工具按会话保存在应用私有 `agent-work/`，聊天底部显示当前摘要并可打开完整面板。
 - **子代理与任务板**：只有 NORMAL 角色在系统分组开启子代理工具后才能派遣、收件箱等待、发消息、中断和访问任务板；鹿溪默认开启，RP 不注册工具也不消费 inbox。设置页支持供应商筛选、深度、活跃上限、默认模型与模型白名单。
@@ -115,11 +120,11 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 下载
 
-当前发布包名为 `LuzzyRi-2.5.1.apk`，versionCode 为 `208`，已发布于 [GitHub Releases v2.5.1](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.1)。最终通用 Debug APK 为 155,827,065 bytes，SHA-256 为 `54de5ff2f8c2b659f51955ac25351c255cf1ea26c3f7802c4d51e10c4ff7350b`。
+当前发布包名为 `LuzzyRi-2.5.2.apk`，versionCode 为 `209`，已发布于 [GitHub Releases v2.5.2](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.2)。最终通用 Debug APK 为 155,606,853 bytes，SHA-256 为 `c5a1d5747bf666cb75fb4818ba6231fe1328e63f7d3590e058a52839b19bff43`。
 
-验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --rerun-tasks --console=plain`，退出码 0，用时 4 分 27 秒（267.85 秒，299 tasks executed）。共 2,287 项（app 1,848、ai 439），2,286 通过、0 失败、0 errors、1 个可选真实归档测试因 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置而 skip。aapt2 核对 package `com.luzzymeow.luzzyrp.rikkahub.debug`、versionCode 208、versionName 2.5.1、minSdk 26、targetSdk 37、debuggable 和 arm64-v8a/x86_64。
+验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`，退出码 0，用时 1 分 10 秒。共 2,263 项（app 1,810、ai 453），0 失败、0 errors、1 个可选真实归档测试因 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置而 skip。aapt2 核对 package `com.luzzymeow.luzzyrp.rikkahub.debug`、versionCode 209、versionName 2.5.2、minSdk 26、targetSdk 37。
 
-最终 APK（54DE…350B，155,827,065 bytes）在 Android 15 / API 35 en-US 模拟器上覆盖安装 2.2 秒且保留数据，冷启动 COLD 3356 ms，更新检查 releases GET 200 且无弹窗；logcat FATAL/ANR/crash 均为 0，pid 4265 未变化。最终构建上确认群聊头部只显示真实标签 QA Tag 与成员摘要，Workspace 卡保留绑定 QA V251 Workspace，单助手首页与群聊聊天页正常；Tools、Presets、Agent Skills（luzzy-distill-skill v2.1.0）和 Quick Messages 四入口均进入预期页面。最终 APK 未重跑标签编辑、工作区选择弹层过滤操作、记忆页滚动、成员页/删除弹窗和模态选项交互。中间候选（7157…9888，155,827,145 bytes）验证这些群聊设置/模态场景，但四入口整体错位；修复前基线（2FFA…A1222，155,824,917 bytes）验证 Audio 保存持久化、输出模态和控件布局等，相关结论均不归到最终 APK。中间候选导航错位已在最终构建修复并复测。真实模型/音频请求、成员增删排序、中文/大字体/主题/横屏小屏及实际删除等仍未覆盖，详见 [v2.5.1 发布说明](docs/releases/luzzyri-2.5.1.md)。v2.5.0 历史发布与验证记录仍见 [v2.5.0 发布说明](docs/releases/luzzyri-2.5.0.md)。
+最终 APK 在 Android 15 / API 35 模拟器覆盖安装并保留数据，冷启动正常；模型列表按聊天/图像/嵌入分组，非聊天模型不显示聊天能力标签，新增聊天模型默认值正确；计价卡片在竖屏下为纵向卡片且无横向滚动；主模型为 Gemini 时“+”抽屉显示抗截断开关；预设页显示 17 条可见预设（共 18 条静态预设与 1 条动态 COT，第二/第三人称互斥）；技能列表无新增/导入入口且分类与标签正常；RP 角色工具页已无 RP 增强与 RP 去重入口。详细记录与 NOT_RUN 见 [v2.5.2 发布说明](docs/releases/luzzyri-2.5.2.md)。
 
 ## 数据、导入与安全
 

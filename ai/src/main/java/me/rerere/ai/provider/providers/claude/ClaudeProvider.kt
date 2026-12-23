@@ -557,10 +557,17 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         }
                     }
                 }
-                if (useFunctionTools && params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
-                    put("tool_choice", buildJsonObject {
-                        put("type", "any")
-                    })
+                if (useFunctionTools) {
+                    if (params.forcedToolName != null) {
+                        put("tool_choice", buildJsonObject {
+                            put("type", "tool")
+                            put("name", params.forcedToolName)
+                        })
+                    } else if (params.toolChoice == me.rerere.ai.provider.ToolChoiceMode.REQUIRED) {
+                        put("tool_choice", buildJsonObject {
+                            put("type", "any")
+                        })
+                    }
                 }
             }
         }.mergeCustomBody(params.customBody)

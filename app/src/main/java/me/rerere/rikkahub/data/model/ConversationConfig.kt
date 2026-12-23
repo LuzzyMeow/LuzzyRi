@@ -60,11 +60,14 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
 /** 会话视角下的助手：会话开始后，会话持有的字段覆盖助手自身的值。 */
 fun Assistant.withConversation(conversation: Conversation): Assistant {
     val config = conversation.config ?: return this
-    // 旧版本只改了角色绑定，会话快照还停在自动绑定的整套预设；按角色当前绑定修正
-    val conversationModeIds = if (
-        conversation.modeInjectionIds == LuzzyExtraPresets.autoBoundIds &&
-        modeInjectionIds != LuzzyExtraPresets.autoBoundIds
-    ) {
+    // 旧版本只改了角色绑定，会话快照还停在旧版整套预设；迁移后按角色当前绑定修正
+    val legacyBinding = conversation.modeInjectionIds.isNotEmpty() &&
+        conversation.modeInjectionIds.all { it in LuzzyPresetRules.legacyPresetIds } &&
+        (
+            conversation.modeInjectionIds == LuzzyPresetRules.legacyAutoBoundIds ||
+                conversation.modeInjectionIds.any { it in LuzzyPresetRules.legacyPresetIds - LuzzyRpPresets.allIds }
+            )
+    val conversationModeIds = if (legacyBinding) {
         modeInjectionIds
     } else {
         conversation.modeInjectionIds
