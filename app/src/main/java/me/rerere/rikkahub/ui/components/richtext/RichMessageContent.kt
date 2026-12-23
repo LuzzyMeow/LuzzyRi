@@ -45,6 +45,7 @@ import androidx.compose.runtime.withFrameNanos
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.uiscript.ASSET_URL_PREFIX
 import me.rerere.rikkahub.data.ai.uiscript.assetNameFromUrl
+import me.rerere.rikkahub.utils.resolveCardImageAsset
 import org.jsoup.Jsoup
 import java.io.FileInputStream
 import java.net.URLConnection
@@ -433,7 +434,9 @@ private fun HtmlPanel(
                             }
                             assetResolver(url)?.let { return it }
                             val name = assetNameFromUrl(url) ?: return null
-                            val cardUrl = currentImageAssets[name] ?: currentImageFallback ?: return null
+                            val cardUrl = resolveCardImageAsset(currentImageAssets, name)
+                                ?: currentImageFallback
+                                ?: return null
                             return localImageResponse(cardUrl)
                         }
 

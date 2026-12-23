@@ -21,11 +21,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class GeminiAntiTruncationProviderTest {
+class OutputReplyProviderTest {
     @Test
     fun `adaptParams appends output_reply and forces it when no real tools exist`() {
-        val provider = GeminiAntiTruncationProvider(FakeProvider(emptyList()))
-        val model = Model(modelId = "gemini-2.5-flash")
+        val provider = OutputReplyProvider(FakeProvider(emptyList()))
+        val model = Model(modelId = "gpt-4.1-mini")
 
         val noTools = provider.adaptParams(TextGenerationParams(model = model))
         assertEquals(listOf(OutputReplyTool.NAME), noTools.tools.map { it.name })
@@ -63,12 +63,12 @@ class GeminiAntiTruncationProviderTest {
                 StreamChunk.Finish(finishReason = "stop"),
             )
         )
-        val wrapper = GeminiAntiTruncationProvider(delegate)
+        val wrapper = OutputReplyProvider(delegate)
 
         val chunks = wrapper.streamText(
             ProviderSetting.OpenAI(),
             listOf(UIMessage.user("hello")),
-            TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+            TextGenerationParams(model = Model(modelId = "claude-sonnet-4-5")),
         ).toList()
 
         assertEquals("你好\n世界", chunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
@@ -90,10 +90,10 @@ class GeminiAntiTruncationProviderTest {
                 StreamChunk.Finish(finishReason = "stop"),
             )
         )
-        val splitChunks = GeminiAntiTruncationProvider(split).streamText(
+        val splitChunks = OutputReplyProvider(split).streamText(
             ProviderSetting.OpenAI(),
             emptyList(),
-            TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+            TextGenerationParams(model = Model(modelId = "gpt-4.1-mini")),
         ).toList()
         assertEquals("A😀", splitChunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
 
@@ -105,10 +105,10 @@ class GeminiAntiTruncationProviderTest {
                 StreamChunk.Finish(finishReason = "length"),
             )
         )
-        val truncatedChunks = GeminiAntiTruncationProvider(truncated).streamText(
+        val truncatedChunks = OutputReplyProvider(truncated).streamText(
             ProviderSetting.OpenAI(),
             emptyList(),
-            TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+            TextGenerationParams(model = Model(modelId = "claude-sonnet-4-5")),
         ).toList()
         assertEquals("截断正文", truncatedChunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
     }
@@ -116,13 +116,13 @@ class GeminiAntiTruncationProviderTest {
     @Test
     fun `retries empty responses up to three attempts`() = runBlocking {
         val delegate = FakeProvider(listOf(StreamChunk.Finish()))
-        val wrapper = GeminiAntiTruncationProvider(delegate)
+        val wrapper = OutputReplyProvider(delegate)
 
         val failure = runCatching {
             wrapper.streamText(
                 ProviderSetting.OpenAI(),
                 emptyList(),
-                TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+                TextGenerationParams(model = Model(modelId = "gpt-4.1-mini")),
             ).toList()
         }.exceptionOrNull()
 
@@ -139,10 +139,10 @@ class GeminiAntiTruncationProviderTest {
             )
         )
         val emptyReplyFailure = runCatching {
-            GeminiAntiTruncationProvider(emptyReply).streamText(
+            OutputReplyProvider(emptyReply).streamText(
                 ProviderSetting.OpenAI(),
                 emptyList(),
-                TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+                TextGenerationParams(model = Model(modelId = "gpt-4.1-mini")),
             ).toList()
         }.exceptionOrNull()
         assertTrue(emptyReplyFailure is IllegalStateException)
@@ -152,7 +152,7 @@ class GeminiAntiTruncationProviderTest {
         val emptyGeneratedReply = FakeProvider(emptyList()).apply {
             generated = TextGenerationResult(
                 id = "empty-reply",
-                model = "gemini-2.5-flash",
+                model = "claude-sonnet-4-5",
                 message = UIMessage(
                     role = MessageRole.ASSISTANT,
                     parts = listOf(
@@ -166,10 +166,10 @@ class GeminiAntiTruncationProviderTest {
             )
         }
         val emptyGeneratedFailure = runCatching {
-            GeminiAntiTruncationProvider(emptyGeneratedReply).generateText(
+            OutputReplyProvider(emptyGeneratedReply).generateText(
                 ProviderSetting.OpenAI(),
                 emptyList(),
-                TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+                TextGenerationParams(model = Model(modelId = "claude-sonnet-4-5")),
             )
         }.exceptionOrNull()
         assertTrue(emptyGeneratedFailure is IllegalStateException)
@@ -187,10 +187,10 @@ class GeminiAntiTruncationProviderTest {
                 StreamChunk.Finish(finishReason = "stop"),
             )
         )
-        val plainChunks = GeminiAntiTruncationProvider(plain).streamText(
+        val plainChunks = OutputReplyProvider(plain).streamText(
             ProviderSetting.OpenAI(),
             emptyList(),
-            TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+            TextGenerationParams(model = Model(modelId = "claude-sonnet-4-5")),
         ).toList()
         assertEquals("普通正文", plainChunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text })
 
@@ -202,10 +202,10 @@ class GeminiAntiTruncationProviderTest {
                 StreamChunk.Finish(finishReason = "tool_calls"),
             )
         )
-        val toolChunks = GeminiAntiTruncationProvider(realTool).streamText(
+        val toolChunks = OutputReplyProvider(realTool).streamText(
             ProviderSetting.OpenAI(),
             emptyList(),
-            TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+            TextGenerationParams(model = Model(modelId = "gpt-4.1-mini")),
         ).toList()
         assertEquals(1, toolChunks.filterIsInstance<StreamChunk.ToolCallStart>().size)
         assertEquals("output_", toolChunks.filterIsInstance<StreamChunk.ToolCallStart>().single().toolName)
@@ -227,10 +227,10 @@ class GeminiAntiTruncationProviderTest {
             )
         )
         val failure = runCatching {
-            GeminiAntiTruncationProvider(delegate).streamText(
+            OutputReplyProvider(delegate).streamText(
                 ProviderSetting.OpenAI(),
                 emptyList(),
-                TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+                TextGenerationParams(model = Model(modelId = "claude-sonnet-4-5")),
             ).toList()
         }.exceptionOrNull()
 
@@ -243,7 +243,7 @@ class GeminiAntiTruncationProviderTest {
         val delegate = FakeProvider(emptyList())
         delegate.generated = TextGenerationResult(
             id = "r1",
-            model = "gemini-2.5-flash",
+            model = "claude-sonnet-4-5",
             message = UIMessage(
                 role = MessageRole.ASSISTANT,
                 parts = listOf(
@@ -256,10 +256,10 @@ class GeminiAntiTruncationProviderTest {
             ),
         )
 
-        val result = GeminiAntiTruncationProvider(delegate).generateText(
+        val result = OutputReplyProvider(delegate).generateText(
             ProviderSetting.OpenAI(),
             emptyList(),
-            TextGenerationParams(model = Model(modelId = "gemini-2.5-flash")),
+            TextGenerationParams(model = Model(modelId = "gpt-4.1-mini")),
         )
 
         assertEquals("非流式回复", result.message.toText())

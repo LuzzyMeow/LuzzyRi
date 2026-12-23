@@ -187,7 +187,7 @@ class SettingsStore internal constructor(
         // 备份提醒
         val BACKUP_REMINDER_CONFIG = stringPreferencesKey("backup_reminder_config")
         val RP_PRESET_VERSION = intPreferencesKey("rp_preset_version")
-        val GEMINI_ANTI_TRUNCATION_ENABLED = booleanPreferencesKey("gemini_anti_truncation_enabled")
+        val CHAT_ANTI_TRUNCATION_ENABLED = booleanPreferencesKey("chat_anti_truncation_enabled")
 
         // 统计
         val LAUNCH_COUNT = intPreferencesKey("launch_count")

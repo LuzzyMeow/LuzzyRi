@@ -24,7 +24,7 @@ private class EmptyOutputAttemptException : Exception()
  * 包装任意 Provider，在请求中追加 `output_reply` 函数工具，并把流式/非流式的 JSON
  * `content` 参数还原为普通正文。只有完全空响应才会自动重试，最多共 3 次请求。
  */
-class GeminiAntiTruncationProvider<T : ProviderSetting>(
+class OutputReplyProvider<T : ProviderSetting>(
     private val delegate: Provider<T>,
 ) : Provider<T> by delegate {
     override suspend fun streamText(

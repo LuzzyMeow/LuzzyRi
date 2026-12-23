@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.5.2-566b76?style=for-the-badge" alt="版本 2.5.2">
-  <img src="https://img.shields.io/badge/build-209-788d85?style=for-the-badge" alt="构建 209">
+  <img src="https://img.shields.io/badge/version-2.5.3-566b76?style=for-the-badge" alt="版本 2.5.3">
+  <img src="https://img.shields.io/badge/build-210-788d85?style=for-the-badge" alt="构建 210">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
@@ -27,21 +27,21 @@
 
 ---
 
-## LuzzyRi 2.5.2 · RP-Hub 全面对齐，技能交给助手
+## LuzzyRi 2.5.3 · 表情映射修复，回复保护全模型可用
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
 
-**2.5.2（构建 209）** 将预设体系整体迁移至 RP-Hub：删除全部旧预设，逐字采用 18 条静态预设与 1 条动态 COT，绑定 RP 记忆的角色默认启用全部预设也可逐项关闭；删除 RP 增强与 RP 回复去重；记忆召回改为后台日志；快速/后台模型支持多 Key 失败自动切换；新增 Gemini 抗截断开关；模型列表按聊天/图像/嵌入分组并给出聊天模型默认值；计价编辑器改为竖屏纵向卡片；技能列表移除手动新增和导入入口，创建与导入交给助手技能工具。v2.5.1 的群聊设置对齐与音频输入继续保留。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.5.3（构建 210）** 修复角色卡表情标签与图库资源的名称映射，支持带空格标签并保留默认图片回退；自动标题等快速模型调用失败时轮换尝试后续 API Key，全部失败显示脱敏后的最后错误；回复抗截断扩展为通用 output_reply 工具协议，开关常驻聊天“+”抽屉，跨角色、会话和重启保留，首次升级默认关闭。v2.5.2 的 RP-Hub 预设迁移、技能工具和后台多 Key 轮换继续保留。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
 
-### 2.5.2 更新要点
+### 2.5.3 更新要点
 
-- **RP-Hub 预设**：`LuzzyRpPresets.kt` 由 RP-Hub `639b1309` 生成，18 条静态预设 + 1 条动态 COT 共 19 条；第二/第三人称互斥只由用户切换，导入角色卡不覆盖；RP 记忆角色默认全部启用并可手动关闭，旧预设与 `LuzzyExtraPresets` 删除后由归一化清理。
-- **删除 RP 增强与去重**：`rp_enhanced`、`rp_dedup` 不再注册，RP 分析 14 字段与去重重写链路、设置、节点和字符串一并移除；历史审计节点继续过滤且不发给模型。
-- **记忆召回日志化**：不再生成前端召回节点，每次请求写 `MemoryRecall` 日志（模式、状态、候选/命中、模型、耗时与错误，不含 query 原文）。
-- **快速模型多 Key**：标题、建议、记忆整理、翻译、OCR 与 UI 变量等快速/后台调用在尚未输出内容前失败时自动切换下一个 Key。
-- **Gemini 抗截断**：`output_reply` 工具提交正文，增量 JSON 解析还原真实流式；容忍截断、拒绝混用工具、空回最多重试 3 次；仅当主模型为 Gemini 时在聊天“+”抽屉显示开关。
-- **模型列表与计价**：聊天/图像/嵌入分组与组内排序，图像与嵌入隐藏模态与能力标签；新增聊天模型默认文本+图片输入、文本输出、工具、推理与 1M 上下文；计价编辑器改为竖屏纵向卡片。
-- **技能交给助手**：技能列表移除手动新增与导入入口，按 SKILL.md frontmatter 的 `category` 分组、`tags` 筛选，内置技能带分类与版本；新增 `skill_import_local`、`skill_import_github`，助手可编写、导入与管理自身绑定技能。
+- **表情图片按标签映射**：角色卡里的 smiling、playful winking 等标签分别匹配对应资源，容忍名称大小写与空白格式差异；没有匹配项时仍回退角色默认图片。
+- **快速模型轮换 API Key**：自动标题等快速调用在密钥失败时继续尝试下一把；全部失败后给出最后的供应商错误和尝试次数，并隐藏密钥值。
+- **回复保护适用于多模型**：通过 output_reply 工具提交正文，流式解析恢复正常文本显示；空回最多重试 3 次。开关常驻聊天“+”抽屉，默认关闭，开启后跨角色、会话和应用重启保持。
+
+### 2.5.2 基线
+
+2.5.2 逐字迁移 RP-Hub 预设，删除 RP 增强与回复去重，补齐快速模型多 Key 轮换、模型分组、竖屏计价与助手技能工具。发布说明见 [v2.5.2 Release](docs/releases/luzzyri-2.5.2.md)。
 
 ### 2.5.1 基线
 
@@ -120,11 +120,11 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 下载
 
-当前发布包名为 `LuzzyRi-2.5.2.apk`，versionCode 为 `209`，已发布于 [GitHub Releases v2.5.2](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.2)。最终通用 Debug APK 为 155,606,853 bytes，SHA-256 为 `c5a1d5747bf666cb75fb4818ba6231fe1328e63f7d3590e058a52839b19bff43`。
+当前发布包为 `LuzzyRi-2.5.3.apk`，versionCode 为 `210`，已发布于 [GitHub Releases v2.5.3](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.3)。通用 Debug APK 为 155,607,853 bytes，SHA-256 为 `7b540da98ac1930404978e124ce5c1dcdd690a9b314a105ec64843d45fdeb7a7`。
 
-验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`，退出码 0，用时 1 分 10 秒。共 2,263 项（app 1,810、ai 453），0 失败、0 errors、1 个可选真实归档测试因 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置而 skip。aapt2 核对 package `com.luzzymeow.luzzyrp.rikkahub.debug`、versionCode 209、versionName 2.5.2、minSdk 26、targetSdk 37。
+验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`，BUILD SUCCESSFUL，用时 1 分 22 秒。共 2,268 项（app 1,814、ai 454），0 失败、0 errors、1 个可选真实归档测试因 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置而 skip；aapt2 核对 versionCode 210、versionName 2.5.3、minSdk 26、targetSdk 37。
 
-最终 APK 在 Android 15 / API 35 模拟器覆盖安装并保留数据，冷启动正常；模型列表按聊天/图像/嵌入分组，非聊天模型不显示聊天能力标签，新增聊天模型默认值正确；计价卡片在竖屏下为纵向卡片且无横向滚动；主模型为 Gemini 时“+”抽屉显示抗截断开关；预设页显示 17 条可见预设（共 18 条静态预设与 1 条动态 COT，第二/第三人称互斥）；技能列表无新增/导入入口且分类与标签正常；RP 角色工具页已无 RP 增强与 RP 去重入口。详细记录与 NOT_RUN 见 [v2.5.2 发布说明](docs/releases/luzzyri-2.5.2.md)。
+本版重点验证：不同及含空格的表情标签分别选中对应图片；快速模型所有 Key 都失败时保留脱敏诊断；通用回复保护开关始终出现在“+”抽屉并由全局设置持久化，升级默认关闭。设备与真实服务 NOT_RUN 项见 [v2.5.3 发布说明](docs/releases/luzzyri-2.5.3.md)。
 
 ## 数据、导入与安全
 

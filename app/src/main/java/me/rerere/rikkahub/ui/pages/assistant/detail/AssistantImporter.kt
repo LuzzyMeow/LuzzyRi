@@ -42,6 +42,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantMemoryMode
+import me.rerere.rikkahub.utils.matchingCharacterCardAssetName
+import me.rerere.rikkahub.utils.resolveCardImageAsset
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.InjectionPosition
 import me.rerere.rikkahub.data.model.Lorebook
@@ -493,7 +495,7 @@ private fun buildPresetMessages(
             val before = text.substring(cursor, match.range.first)
             if (before.isNotBlank()) add(UIMessagePart.Text(before))
             val name = match.groupValues[1]
-            val url = imageAssets[name] ?: fallbackImage
+            val url = resolveCardImageAsset(imageAssets, name) ?: fallbackImage
             if (url != null) {
                 add(UIMessagePart.Image(url, cardImageNameMetadata(name)))
             } else {
@@ -523,7 +525,8 @@ private fun saveCardImageAssets(
     val assets = data["assets"]?.jsonArray ?: return emptyMap()
     val result = linkedMapOf<String, String>()
     assets.mapNotNull { it as? JsonObject }.forEach { asset ->
-        val name = asset.text("name")?.takeIf { it in references } ?: return@forEach
+        val assetName = asset.text("name") ?: return@forEach
+        val name = matchingCharacterCardAssetName(references, assetName) ?: return@forEach
         val uri = asset.text("uri") ?: return@forEach
         val ext = asset.text("ext")?.takeIf { it.isNotBlank() } ?: "webp"
         val index = uri.substringAfter("__asset:", "").takeIf { it.isNotBlank() } ?: return@forEach

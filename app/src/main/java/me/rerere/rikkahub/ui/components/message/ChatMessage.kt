@@ -138,6 +138,7 @@ import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.CharacterCardImageAssets
+import me.rerere.rikkahub.utils.resolveCardImageAsset
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.urlDecode
 import me.rerere.ui.charts.ChartCard
@@ -166,7 +167,7 @@ internal fun String.replaceCardImagePlaceholders(
     if (!contains("<img", ignoreCase = true)) return this
     return replace(CARD_IMAGE_PLACEHOLDER_REGEX) { match ->
         val name = match.groupValues[1]
-        val url = imageAssets[name] ?: fallbackImage
+        val url = resolveCardImageAsset(imageAssets, name) ?: fallbackImage
         if (url.isNullOrBlank()) {
             match.value
         } else {
@@ -220,7 +221,7 @@ internal fun splitCardImageParts(
             val before = text.substring(cursor, match.range.first)
             if (before.isNotBlank()) add(UIMessagePart.Text(before))
             val name = match.groupValues[1]
-            val url = imageAssets[name] ?: fallbackImage
+            val url = resolveCardImageAsset(imageAssets, name) ?: fallbackImage
             if (url.isNullOrBlank()) {
                 add(UIMessagePart.Text(match.value))
             } else {
@@ -298,7 +299,7 @@ internal fun splitUiScriptParts(
                 if (before.isNotEmpty()) add(UIMessagePart.Text(before))
                 val name = match.groups[1]?.value
                 if (name != null) {
-                    val url = imageAssets[name] ?: fallbackImage
+                    val url = resolveCardImageAsset(imageAssets, name) ?: fallbackImage
                     if (url.isNullOrBlank()) {
                         add(UIMessagePart.Text(match.value))
                     } else {

@@ -24,6 +24,36 @@ private data class CardAssetDescriptor(
     val assets: Map<String, CardAssetRef>,
 )
 
+internal fun matchingCharacterCardAssetName(
+    availableNames: Iterable<String>,
+    requestedName: String,
+): String? {
+    if (requestedName.isBlank()) return null
+    val names = availableNames.toList()
+    names.firstOrNull { it == requestedName }?.let { return it }
+    val normalizedRequest = normalizeCharacterCardAssetName(requestedName)
+    return names.firstOrNull {
+        normalizeCharacterCardAssetName(it).equals(normalizedRequest, ignoreCase = true)
+    }
+}
+
+internal fun resolveCardImageAsset(
+    imageAssets: Map<String, String>,
+    requestedName: String,
+): String? {
+    val exact = imageAssets[requestedName]?.takeIf { it.isNotBlank() }
+    if (exact != null) return exact
+    val normalizedRequest = normalizeCharacterCardAssetName(requestedName)
+    return imageAssets.entries.firstOrNull { (name, url) ->
+        url.isNotBlank() && normalizeCharacterCardAssetName(name).equals(normalizedRequest, ignoreCase = true)
+    }?.value
+}
+
+private val CARD_ASSET_WHITESPACE = Regex("""\s+""")
+
+private fun normalizeCharacterCardAssetName(name: String): String =
+    name.trim().replace(CARD_ASSET_WHITESPACE, " ")
+
 object CharacterCardImageAssets {
     private val descriptors = ConcurrentHashMap<String, CardAssetDescriptor>()
     private val resolved = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
@@ -48,7 +78,11 @@ object CharacterCardImageAssets {
         val descriptor = descriptors[source]
             ?: readDescriptor(context, source)?.also { descriptors[source] = it }
             ?: return@withContext result
-        val refs = missing.mapNotNull { descriptor.assets[it] }
+        val refs = missing.mapNotNull { requestedName ->
+            val assetName = matchingCharacterCardAssetName(descriptor.assets.keys, requestedName)
+                ?: return@mapNotNull null
+            requestedName to descriptor.assets.getValue(assetName)
+        }
         if (refs.isEmpty()) return@withContext result
 
         val directory = File(context.filesDir, "card-image-assets").apply { mkdirs() }
@@ -57,20 +91,21 @@ object CharacterCardImageAssets {
 
         val sourceCache = resolved.computeIfAbsent(source) { ConcurrentHashMap() }
         val cacheExt = source.hashCode().toString().replace('-', 'n')
-        newFiles.forEach { (name, asset) ->
-            val fileName = "${cacheExt}_${asset.index ?: name.hashCode()}.${asset.ext}"
+        newFiles.forEach { (requestedName, asset) ->
+            val fileName = cacheExt + "_" + (asset.index ?: asset.name.hashCode()) + "." + asset.ext
             val file = File(directory, fileName)
             if (!file.exists() || file.length() == 0L) {
                 runCatching { file.writeBytes(asset.bytes) }.getOrNull() ?: return@forEach
             }
             val url = Uri.fromFile(file).toString()
-            sourceCache[name] = url
-            result[name] = url
+            sourceCache[requestedName] = url
+            result[requestedName] = url
         }
         result
     }
 
     private data class ExtractedAsset(
+        val name: String,
         val index: String?,
         val bytes: ByteArray,
         val ext: String,
@@ -79,8 +114,9 @@ object CharacterCardImageAssets {
     private fun extractAssets(
         context: Context,
         source: String,
-        refs: List<CardAssetRef>,
+        requestedRefs: List<Pair<String, CardAssetRef>>,
     ): Map<String, ExtractedAsset> {
+        val refs = requestedRefs.map { it.second }
         val indexedRefs = refs.filter { it.index != null }
         val chunkKeys = indexedRefs.mapTo(HashSet()) { "chara-ext-asset_:${it.index}" }
         val chunks = if (chunkKeys.isEmpty()) {
@@ -91,11 +127,11 @@ object CharacterCardImageAssets {
             }.orEmpty()
         }
 
-        return refs.mapNotNull { ref ->
+        return requestedRefs.mapNotNull { (requestedName, ref) ->
             val bytes = ref.embedded?.let(::decodeAsset)
                 ?: ref.index?.let { chunks["chara-ext-asset_:$it"] }?.let(::decodeAsset)
             bytes?.takeIf { it.isNotEmpty() }?.let {
-                ref.name to ExtractedAsset(ref.index, it, ref.ext)
+                requestedName to ExtractedAsset(ref.name, ref.index, it, ref.ext)
             }
         }.toMap()
     }

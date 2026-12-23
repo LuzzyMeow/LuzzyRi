@@ -74,7 +74,7 @@
 - 角色卡导入只提供图片卡入口，不提供顶层酒馆 JSON 导入；PNG/JPEG 支持多选混合导入，每个有效角色原子持久化，失败项不阻塞其它有效项，每个角色独立选 RP/NORMAL；PNG 内嵌 `chara`/`ccv3` 解析保留。
 - LuzzyRpPresets.kt 为 RP-Hub（commit 639b1309）逐字迁移物，禁止手工改写/删减/重排：18 条静态预设 + 动态 COT 共 19 条；COT 与两条 prefill 由 buildRuntimeModeInjections 在请求期按记忆开关、模型、剧情面板、UI 变量与人称重建（只改请求副本）；第二/第三人称互斥且在列表隐藏，只由用户偏好切换；预设/世界书改动只同步仍沿用旧绑定的会话，Lorebook 绑定入口只在角色工具页；工具策略“强制”按首步生效。
 - 记忆召回不再生成前端节点，但每次请求都写 `Logging.log("MemoryRecall", …)`（模式、状态、候选/命中、模型、耗时、错误，不含 query），Logs 页可查；历史 RP 增强/去重与 rp_memory_embedding 审计节点继续过滤。
-- 快速/后台模型（标题、建议、记忆整理、翻译、OCR、UI 变量）启用 rotateKeysOnFailure：未输出前任意失败切下一把启用 Key；Gemini 抗截断仅主模型 ID 含 gemini 时在“+”抽屉显示，注入 output_reply 强制调用并临时停用 COT，空回最多 3 次；模型列表按聊天/图像/嵌入分组且非聊天隐藏模态与能力标签，新增聊天模型默认 TEXT+IMAGE 输入、TEXT 输出、TOOL+REASONING、1M 上下文，计价编辑器为竖屏纵向卡片。
+- 快速/后台模型（标题、建议、记忆整理、翻译、OCR、UI 变量）启用 rotateKeysOnFailure：未输出前任意失败切下一把启用 Key；全局“回复抗截断”默认关闭、常驻聊天“+”抽屉并跨会话持久化，开启时通过 output_reply 工具提交正文并临时停用 COT，空回最多 3 次；模型列表按聊天/图像/嵌入分组且非聊天隐藏模态与能力标签，新增聊天模型默认 TEXT+IMAGE 输入、TEXT 输出、TOOL+REASONING、1M 上下文，计价编辑器为竖屏纵向卡片。
 - 数据库 schema 变更必须同时手写迁移，禁止 Room AutoMigration；设置字段必须纳入持久化字段表。
 
 ## 世界书与知识内容

@@ -261,6 +261,39 @@ class ProviderKeyRequestRetryTest {
     }
 
     @Test
+    fun `fast model rotation reports the last safe error after all keys fail`() = runBlocking {
+        val fake = RecordingClient { request ->
+            if (request.header("Authorization") == "Bearer ${firstKey.key}") {
+                FakeResponse(401, """{"error":{"message":"invalid key ${firstKey.key}"}}""")
+            } else {
+                FakeResponse(503, """{"error":{"message":"provider unavailable"}}""")
+            }
+        }
+        val provider = me.rerere.ai.provider.providers.openai.OpenAIProvider(
+            client = fake.client,
+            keyRuntime = runtime(fake.client),
+        )
+
+        val failure = runCatching {
+            provider.generateText(
+                setting(
+                    firstKey.copy(protocol = ProviderProtocol.OPENAI_CHAT),
+                    secondKey.copy(protocol = ProviderProtocol.OPENAI_CHAT),
+                ),
+                emptyList(),
+                params().copy(rotateKeysOnFailure = true),
+            )
+        }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertTrue(failure!!.message.orEmpty().contains("2 API key attempt(s)"))
+        assertTrue(failure.message.orEmpty().contains("provider unavailable"))
+        assertFalse(failure.message.orEmpty().contains(firstKey.key))
+        assertFalse(failure.message.orEmpty().contains(secondKey.key))
+        assertEquals(2, fake.requests.size)
+    }
+
+    @Test
     fun `fast model rotation retries streaming server error before any output`() = runBlocking {
         val fake = RecordingClient { request ->
             when (request.header("Authorization")) {

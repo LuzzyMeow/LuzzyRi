@@ -1342,8 +1342,8 @@
   <string name="search_page_scope_current_assistant">当前角色</string>
   <string name="search_page_scope_all_assistants">所有角色</string>
   <string name="chat_page_voice_title">语音模式</string>
-  <string name="gemini_anti_truncation_title">Gemini 抗截断</string>
-  <string name="gemini_anti_truncation_desc">通过 output_reply 工具提交回复，降低长回复被截断的概率</string>
+  <string name="chat_anti_truncation_title">回复抗截断</string>
+  <string name="chat_anti_truncation_desc">通过 output_reply 工具提交回复，降低长回复被截断的概率</string>
   <string name="chat_page_queue_resume">继续发送</string>
   <string name="chat_page_queue_image">[图片]</string>
   <string name="chat_page_queue_file">[文件]</string>

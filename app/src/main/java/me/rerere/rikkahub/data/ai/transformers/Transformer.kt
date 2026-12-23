@@ -16,7 +16,7 @@ class TransformerContext(
     val settings: Settings,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
-    /** Gemini 抗截断开启时临时停用 COT，不改写用户保存的开关状态。 */
+    /** 工具式回复保护开启时临时停用 COT，不改写用户保存的开关状态。 */
     val antiTruncationEnabled: Boolean = false,
 )
 

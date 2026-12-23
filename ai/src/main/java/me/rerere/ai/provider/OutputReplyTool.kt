@@ -7,7 +7,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 
 /**
- * RP-Hub 的 Gemini 抗截断输出协议：模型通过唯一函数工具提交最终正文。
+ * RP-Hub 的回复提交协议：模型通过函数工具提交最终正文。
  * 文案与参数结构与 RP-Hub 保持一致。
  */
 object OutputReplyTool {

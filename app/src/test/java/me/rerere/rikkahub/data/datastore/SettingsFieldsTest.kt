@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.datastore
 
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -45,6 +46,15 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class SettingsFieldsTest {
+    @Test
+    fun legacyGeminiToggleDoesNotEnableChatReplyProtectionAfterUpgrade() {
+        val preferences = mutablePreferencesOf(
+            booleanPreferencesKey("gemini_anti_truncation_enabled") to true,
+        )
+
+        assertFalse(preferences.toSettings().chatAntiTruncationEnabled)
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     @Test
     fun `every settings property has exactly one field`() {
@@ -483,7 +493,7 @@ private val SAMPLE = Settings(
         modelSelectionEnabled = true,
         allowedModels = listOf(me.rerere.rikkahub.data.model.SubAgentModelRoute(id(31), id(1))),
     ),
-    geminiAntiTruncationEnabled = true,
+    chatAntiTruncationEnabled = true,
     rpPresetVersion = 2,
 )
 
@@ -545,6 +555,6 @@ private val STORED_KEYS = setOf(
     "chat_send_mode",
     "request_logging_enabled",
     "subagent_settings",
-    "gemini_anti_truncation_enabled",
+    "chat_anti_truncation_enabled",
     "rp_preset_version",
 )

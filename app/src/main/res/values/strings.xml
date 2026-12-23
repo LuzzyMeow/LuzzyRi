@@ -1349,8 +1349,8 @@
   <string name="search_page_scope_current_assistant">Current Assistant</string>
   <string name="search_page_scope_all_assistants">All Assistants</string>
   <string name="chat_page_voice_title">Voice mode</string>
-  <string name="gemini_anti_truncation_title">Gemini anti-truncation</string>
-  <string name="gemini_anti_truncation_desc">Submit replies through the output_reply tool to reduce reply truncation</string>
+  <string name="chat_anti_truncation_title">Reply truncation protection</string>
+  <string name="chat_anti_truncation_desc">Submit replies through the output_reply tool to reduce reply truncation</string>
   <string name="chat_page_voice_connecting">Connecting…</string>
   <string name="chat_page_voice_listening_queued">Listening; new speech will be queued</string>
   <string name="chat_page_voice_listening">Listening; your message will be sent when you finish speaking</string>

@@ -18,7 +18,7 @@ import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
 import me.rerere.ai.agent.withRetry
 import me.rerere.ai.provider.EmbeddingGenerationParams
-import me.rerere.ai.provider.GeminiAntiTruncationProvider
+import me.rerere.ai.provider.OutputReplyProvider
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
@@ -456,15 +456,14 @@ class ChatRequestFactory(
         takePendingParts: suspend () -> List<UIMessagePart> = { emptyList() },
         pauseAfterTools: (UIMessage) -> Boolean = { false },
     ): Pair<AgentRequest, AgentHooks> {
-        val antiTruncationActive = turn.settings.geminiAntiTruncationEnabled &&
-            isGeminiModelId(turn.model.modelId)
+        val antiTruncationActive = turn.settings.chatAntiTruncationEnabled
         val baseProvider = usageRecorder.wrap(
             providerManager.getProviderByType(turn.providerSetting),
             UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
         )
         val provider: me.rerere.ai.provider.Provider<ProviderSetting> =
             if (antiTruncationActive) {
-                GeminiAntiTruncationProvider(baseProvider)
+                OutputReplyProvider(baseProvider)
             } else {
                 baseProvider
             }
@@ -878,9 +877,6 @@ internal fun applyRequestPrompts(
     if (lastUserSuffix.isNullOrEmpty()) return messages
     return messages.appendSuffixToLastUser(lastUserSuffix)
 }
-
-internal fun isGeminiModelId(modelId: String): Boolean =
-    modelId.contains("gemini", ignoreCase = true)
 
 private fun List<UIMessage>.appendSuffixToLastUser(suffix: String): List<UIMessage> {
     val index = indexOfLast { it.role == MessageRole.USER }

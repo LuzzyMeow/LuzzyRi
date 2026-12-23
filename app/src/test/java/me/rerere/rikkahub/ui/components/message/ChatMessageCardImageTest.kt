@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.utils.matchingCharacterCardAssetName
+import me.rerere.rikkahub.utils.resolveCardImageAsset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +22,50 @@ class ChatMessageCardImageTest {
             (parts[0] as UIMessagePart.Image).url,
         )
         assertEquals("\n안녕하세요", (parts[1] as UIMessagePart.Text).text)
+    }
+
+    @Test
+    fun resolvesDistinctNamedAssetsIncludingNamesWithSpaces() {
+        val assets = mapOf(
+            "smiling" to "file:///cache/smiling.webp",
+            "playful winking" to "file:///cache/playful-winking.webp",
+            "giggling" to "file:///cache/giggling.webp",
+        )
+        val parts = splitCardImageParts(
+            text = """<img="smiling"><img="playful winking"><img="giggling"><img="unknown">""",
+            imageAssets = assets,
+            fallbackImage = "file:///cache/default.webp",
+        ).orEmpty().filterIsInstance<UIMessagePart.Image>()
+
+        assertEquals(
+            listOf(
+                "file:///cache/smiling.webp",
+                "file:///cache/playful-winking.webp",
+                "file:///cache/giggling.webp",
+                "file:///cache/default.webp",
+            ),
+            parts.map { it.url },
+        )
+    }
+
+    @Test
+    fun matchesCharacterAssetNamesIgnoringIncidentalCaseAndWhitespace() {
+        val assets = mapOf(
+            "Playful  Winking" to "file:///cache/wink.webp",
+            "smiling" to "file:///cache/smile.webp",
+        )
+
+        assertEquals("file:///cache/wink.webp", resolveCardImageAsset(assets, "playful winking "))
+        assertEquals("file:///cache/smile.webp", resolveCardImageAsset(assets, "SMILING"))
+        assertEquals(null, resolveCardImageAsset(assets, "not present"))
+    }
+
+    @Test
+    fun matchesCharacterCardMetadataToRequestedNamesWithSpaces() {
+        val names = listOf("smiling", "playful winking", "giggling")
+
+        assertEquals("playful winking", matchingCharacterCardAssetName(names, "Playful Winking "))
+        assertEquals(null, matchingCharacterCardAssetName(names, "unknown"))
     }
 
     @Test

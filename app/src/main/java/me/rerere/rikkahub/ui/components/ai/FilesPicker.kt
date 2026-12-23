@@ -104,7 +104,6 @@ import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FileUtils
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
-import me.rerere.rikkahub.data.ai.isGeminiModelId
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.effectiveWorkspaceId
@@ -141,12 +140,12 @@ internal fun filesPickerEntryCount(
     showBrowseWorkspaceFiles: Boolean,
     showMcpServers: Boolean,
     showCompressContext: Boolean,
-    showGeminiAntiTruncation: Boolean = false,
+    showReplyTruncationProtection: Boolean = false,
 ): Int = 1 + listOf(
     showBrowseWorkspaceFiles,
     showMcpServers,
     showCompressContext,
-    showGeminiAntiTruncation,
+    showReplyTruncationProtection,
 ).count { it }
 
 @Composable
@@ -270,13 +269,12 @@ internal fun FilesPicker(
                 // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
                 val showCompress = assistant.contextMessageLimit <= 0 &&
                     CompactionProfiles.weaveEnabled(assistant.memoryMode)
-                val showGeminiAntiTruncation = chatModel != null &&
-                    isGeminiModelId(chatModel.modelId)
+                val showReplyTruncationProtection = true
                 val itemCount = filesPickerEntryCount(
                     showWorkspaceFiles,
                     showMcp,
                     showCompress,
-                    showGeminiAntiTruncation,
+                    showReplyTruncationProtection,
                 )
                 var itemIndex = 0
                 Column(
@@ -324,13 +322,13 @@ internal fun FilesPicker(
                         Text(stringResource(R.string.assistant_page_tab_extensions))
                     }
 
-                    if (showGeminiAntiTruncation) {
+                    if (showReplyTruncationProtection) {
                         SegmentedListItem(
                             onClick = {
                                 scope.launch {
                                     settingsStore.update { latest ->
                                         latest.copy(
-                                            geminiAntiTruncationEnabled = !latest.geminiAntiTruncationEnabled,
+                                            chatAntiTruncationEnabled = !latest.chatAntiTruncationEnabled,
                                         )
                                     }
                                 }
@@ -344,11 +342,11 @@ internal fun FilesPicker(
                             },
                             trailingContent = {
                                 Switch(
-                                    checked = settings.geminiAntiTruncationEnabled,
+                                    checked = settings.chatAntiTruncationEnabled,
                                     onCheckedChange = { checked ->
                                         scope.launch {
                                             settingsStore.update { latest ->
-                                                latest.copy(geminiAntiTruncationEnabled = checked)
+                                                latest.copy(chatAntiTruncationEnabled = checked)
                                             }
                                         }
                                     },
@@ -356,9 +354,9 @@ internal fun FilesPicker(
                             },
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(stringResource(R.string.gemini_anti_truncation_title))
+                                Text(stringResource(R.string.chat_anti_truncation_title))
                                 Text(
-                                    text = stringResource(R.string.gemini_anti_truncation_desc),
+                                    text = stringResource(R.string.chat_anti_truncation_desc),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

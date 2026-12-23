@@ -243,8 +243,8 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // 请求日志
         plain(REQUEST_LOGGING_ENABLED, Settings::requestLoggingEnabled) { copy(requestLoggingEnabled = it) },
-        plain(GEMINI_ANTI_TRUNCATION_ENABLED, Settings::geminiAntiTruncationEnabled) {
-            copy(geminiAntiTruncationEnabled = it)
+        plain(CHAT_ANTI_TRUNCATION_ENABLED, Settings::chatAntiTruncationEnabled) {
+            copy(chatAntiTruncationEnabled = it)
         },
         plain(RP_PRESET_VERSION, Settings::rpPresetVersion) { copy(rpPresetVersion = it) },
 

@@ -106,7 +106,7 @@ data class Settings(
     val uiScriptSettings: UiScriptSettings = UiScriptSettings(),
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
     val requestLoggingEnabled: Boolean = true,
-    val geminiAntiTruncationEnabled: Boolean = false,
+    val chatAntiTruncationEnabled: Boolean = false,
     val rpPresetVersion: Int = 0,
 ) {
     companion object {
