@@ -40,17 +40,18 @@ v2.6.0 按既定 D31-B 交付 **G1 内部主链**，不是公开完整版：
 | 构建 | 211 |
 | 包名 | `com.luzzymeow.luzzyrp.rikkahub.debug` |
 | 最低系统 | Android 8.0 / API 26 |
-| 文件大小 | 158,308,874 bytes |
+| 文件大小 | 156,409,145 bytes |
 
 versionCode: 211
 
-SHA-256: 7cbd1b5ac6f19b8619a894e851c428b22cefee9f55d8fdda4857bd42a4f35846
+SHA-256: 2c834a9818716c7bc64ae44e53d6fcb26c5dbfce5ad919d93c2765389b070f33
 
 ## 验收记录
 
 - **单元测试**：`app` 1,901 tests + `ai` 460 tests（327 suites），0 failures / 0 errors，1 个可选归档测试 skip。
 - **模拟器**：`medium_phone` Android 15 API 35 x86_64 上 TRPG Room 迁移/guard 测试 3/3 与 Image Studio Compose UI 测试 4/4 通过；覆盖 18 张表、v48→v51 schema/索引/外键、约束/不可变 guard 及工作室关键交互。
-- **安装烟测**：最终 APK 对 `emulator-5554` 覆盖安装并启动，进程持续存活；最近 2,000 条 logcat 未见应用 FATAL/ANR。此项不替代完整 UI 或真实 provider 验收。
-- **APK**：158,308,874 bytes，SHA-256 `7cbd1b5ac6f19b8619a894e851c428b22cefee9f55d8fdda4857bd42a4f35846`；aapt2 核对 versionCode 211、versionName 2.6.0、targetSdk 37、arm64-v8a/x86_64。
+- **安装烟测**：本地候选 APK 对 `emulator-5554` 覆盖安装并启动，进程持续存活；最近 2,000 条 logcat 未见应用 FATAL/ANR。CI APK 因与模拟器现存应用签名不同而拒绝覆盖安装；为保护模拟器数据未卸载，CI APK 启动验收为 `NOT_RUN`。
+- **正式 Release APK**：GitHub Actions universal 构建，156,409,145 bytes，SHA-256 `2c834a9818716c7bc64ae44e53d6fcb26c5dbfce5ad919d93c2765389b070f33`；下载回核后 aapt2 核对 versionCode 211、versionName 2.6.0、targetSdk 37、arm64-v8a/x86_64。
+- **本地独立候选包**：158,308,874 bytes，SHA-256 `7cbd1b5ac6f19b8619a894e851c428b22cefee9f55d8fdda4857bd42a4f35846`。CI 与本地构建字节不一致，正式校验值以 CI 实际上传资产为准。
 - 尚未完成的真实 Provider 在线请求、长档 SLO、完整 G2–G4 UI 与发布后旧版更新验证均标为 `NOT_RUN`。一次 Gradle connected-test 任务枚举到 A9210/Pico 后立即中止；没有显式针对该序列发出 `adb` 命令，但设备级探测/安装是否已发生不可确认，详情见测试证据。
 - 不生成 release APK 或 AAB；APK 只上传 universal 资产。
