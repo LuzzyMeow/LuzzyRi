@@ -2,6 +2,50 @@
 
 本文件记录 LuzzyRi 的版本变化。版本号与构建号的真值位于 `app/build.gradle.kts`。
 
+## 2.6.0 — 2026-12-25 · 绘图工作室、玻璃交互与 TRPG 内部主链（构建 211）
+
+### 概览
+- 新增侧边栏独立绘图工作室：文生图/图生图、模型能力适配、提示词增强、筒灯预设、历史画布、取消/重试/恢复、保存与分享。
+- NORMAL 对话首轮只暴露工具发现/加载/调用与必要 eager 工具；保留已授权工具执行注册表，并加入首轮定义负担可观测指标。
+- 角色卡 PNG/顶层 JSON 共用导入流程；空输入可请求助手续写并复用既有回复节点；Agent 绘图不再重复确认，成功结果可安全预览。
+- 默认暖灰界面启用玻璃输入层与轻量弹簧反馈；设置支持 Agent 前台运行时保持屏幕常亮，录音期间继续保持。
+- TRPG Room 升至 v51，建立独立 Save/Turn/Attempt/Commit/Checkpoint 数据层、save-scoped 记忆栅栏、fork 与成长账本结构，并提供 v48→v51 手写迁移。
+- 接入单请求 OpenAI Chat TRPG 端口、严格 SSE 终帧解析、受限工具、私有状态投影、故事卡/PC/存档本地规则 reducer；按既定 D31-B，本次 TRPG 范围为 G1 内部主链，不宣称公开完整版。
+- 更新至 `2.6.0` / `211`；只构建 GitHub debug APK，不生成 release APK 或 AAB。
+
+### 1. 绘图工作室与生成结果
+- 新增独立图像创作页，使用现有 `MediaGenerationManager`、会话记录与托管文件，不复制第二套生成队列。
+- 根据模型能力展示分辨率、比例、批量数量与图生图选项；提示词可手动精修、应用本地增强或调用供应商原生增强。
+- 画布可查看任务进度和历史输出；支持取消、失败重试、恢复未完成项、系统图库保存与受限 FileProvider 分享。
+- “筒灯”以可撤销的顶部聚焦照明提示词预设呈现，不代表 Cherry Studio 原生能力，也不改变原提示词以外的生成设置。
+
+### 2. 聊天、工具与角色卡
+- NORMAL 模式首轮按需暴露 `discover_tools`、`load_tools`、`invoke_tool` 和 eager 工具；执行侧依旧使用实时授权注册表。新增首轮工具定义字符数、描述和 schema 计量事件。
+- 发送空输入只触发继续生成，不添加空白 USER 节点；NORMAL 从既有助手消息继续，RP 沿用当前会话上下文。
+- JSON Character Card 文件受 4 MiB/64 层限制并识别 `chara`、`ccv3`、`chara_card_v2`、`chara_card_v3`；与 PNG/JPEG 多选逐项导入，坏文件不阻断有效文件。
+- 普通 Agent 工具不再弹二次审批；`ask_user`、世界书删除/解绑及 MCP 手动配置/连接测试仍遵循原有交互与安全策略。
+- 成功 `draw_image` 工具卡可从应用私有上传目录安全预览；路径逃逸、MIME/扩展名不符、过大文件均拒绝显示。
+
+### 3. TRPG 内部主链
+- Room v51 增加 18 张 TRPG 独立表；迁移按 v48→49→50→51 手写，包含 append-only、状态枚举、attempt 预算、fork lineage 和 memory epoch/floor SQL guards。
+- 新增本地单人故事卡/Save/Turn runtime：冻结路由快照、每次物理请求单独 attempt、严格 SSE `[DONE]`、工具回执、唯一 lease、CAS commit 与本地叙事兜底。
+- 固定 D20 v1 领域类型、属性/熟练/修正、骰检收据、封闭 effect、状态/物品/章节/结局与成长公式；模型只能选公开 action、申请本地骰检并返回非权威旁白。
+- 请求使用白名单公开状态投影；不向模型发送隐藏旗标、未揭示线索、隐藏任务/NPC、私有事件及存储正文以外数据。
+- 本次内部边界止于 D31-B 的 G1；故事编辑器/发布、完整地图与背包面板、持久成长领取/洗点、记忆召回 worker、完整备份资产恢复与公开 TRPG 发布均未交付。
+
+### 4. 验证与范围
+- 最终单元测试：app 265 suites / 1,901 项，ai 62 suites / 460 项；0 failures、0 errors、1 个可选真实归档测试 skip。
+- `TrpgStorageMigrationTest` 3/3 与 `ImageStudioScreenTest` 4/4 在 `medium_phone` Android 15 API 35 x86_64 通过；迁移覆盖 Room schema/索引/外键和 append-only/级联 guard。
+- 最终 `:app:testGithubDebugUnitTest`、`:ai:testDebugUnitTest` 与 `:app:assembleGithubDebug` 结果、APK 大小/SHA-256 见 `docs/trpg/v2.6.0-test-evidence.md` 和本版本发布说明。
+- `TrpgStorageMigrationTest` 与 Image Studio instrumentation 最终用显式 `adb -s emulator-5554` 在 `medium_phone` Android 15 API 35 x86_64 验收。一次 Gradle connected-test 枚举到 A9210/Pico 后立即中止；未显式向该序列发 adb 命令，但设备级探测/安装是否发生不可确认，记 `NOT_RUN`，详见测试证据。
+- 本次只构建 universal GitHub debug APK；不生成 release APK 或 AAB。
+
+### NOT_RUN
+- 低 API/TalkBack/横屏等设备矩阵、真实图库保存和系统分享端到端验收。
+- TRPG 真实供应商请求、异常网络/代理重定向、真实 tokenizer/费用估算、10,000 回合与 96 MiB SLO。
+- TRPG G2/G3/G4 内容创建、成长、记忆、备份与完整公开界面。
+- 发布后旧版更新检测、弹窗、下载 SHA-256 与 APK 安装复核。
+
 ## 2.5.3 — 2026-12-24 · 图片标签映射修复，回复保护全模型可用（构建 210）
 
 ### 概览

@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.5.3-566b76?style=for-the-badge" alt="版本 2.5.3">
-  <img src="https://img.shields.io/badge/build-210-788d85?style=for-the-badge" alt="构建 210">
+  <img src="https://img.shields.io/badge/version-2.6.0-566b76?style=for-the-badge" alt="版本 2.6.0">
+  <img src="https://img.shields.io/badge/build-211-788d85?style=for-the-badge" alt="构建 211">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
@@ -27,17 +27,22 @@
 
 ---
 
-## LuzzyRi 2.5.3 · 表情映射修复，回复保护全模型可用
+## LuzzyRi 2.6.0 · 独立绘图工作室与 TRPG 本地规则内核
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
 
-**2.5.3（构建 210）** 修复角色卡表情标签与图库资源的名称映射，支持带空格标签并保留默认图片回退；自动标题等快速模型调用失败时轮换尝试后续 API Key，全部失败显示脱敏后的最后错误；回复抗截断扩展为通用 output_reply 工具协议，开关常驻聊天“+”抽屉，跨角色、会话和重启保留，首次升级默认关闭。v2.5.2 的 RP-Hub 预设迁移、技能工具和后台多 Key 轮换继续保留。完整变化见 [CHANGELOG.md](CHANGELOG.md)。
+**2.6.0（构建 211）** 带来侧边栏独立绘图工作室、NORMAL 首轮按需工具发现、空输入续写、PNG/JSON 角色卡统一导入，以及更细腻的暖灰玻璃输入交互。底层新增 TRPG 本地规则优先的 G1 内部主链；本版不宣称 TRPG 已达到 G2–G4 的公开可玩范围。完整变化与验收边界见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.6.0 发布说明](docs/releases/luzzyri-2.6.0.md)。
 
-### 2.5.3 更新要点
+### 2.6.0 更新要点
 
-- **表情图片按标签映射**：角色卡里的 smiling、playful winking 等标签分别匹配对应资源，容忍名称大小写与空白格式差异；没有匹配项时仍回退角色默认图片。
-- **快速模型轮换 API Key**：自动标题等快速调用在密钥失败时继续尝试下一把；全部失败后给出最后的供应商错误和尝试次数，并隐藏密钥值。
-- **回复保护适用于多模型**：通过 output_reply 工具提交正文，流式解析恢复正常文本显示；空回最多重试 3 次。开关常驻聊天“+”抽屉，默认关闭，开启后跨角色、会话和应用重启保持。
+- **独立绘图工作室**：文生图、参考图图生图、能力适配、提示词增强、筒灯预设、历史画布与生成任务取消/重试/恢复，并提供图库保存和受限分享。
+- **聊天和导入效率**：NORMAL 首轮先暴露小型发现/加载/调用接口；空输入续写不产生空白用户消息；PNG 与顶层 JSON 角色卡共用多选导入流程。
+- **体验与安全**：暖灰玻璃输入层与弹簧反馈、Agent 前台任务屏幕常亮设置、绘图工具产物安全预览。普通工具不重复确认，明确交互和高影响操作保留原审批边界。
+- **TRPG G1 内核**：Room v51 与独立规则运行时、严格单请求/SSE 与本地结算；编辑器、成长、记忆/fork UI 和完整公开玩法不在本版交付范围。
+
+### 2.5.3 基线
+
+2.5.3 修复角色卡表情标签与图库资源映射，补齐快速模型多 Key 失败轮换，并把回复抗截断扩展为通用 output_reply 工具协议。历史发布说明见 [v2.5.3 Release](docs/releases/luzzyri-2.5.3.md)。
 
 ### 2.5.2 基线
 
@@ -108,7 +113,11 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 画图与 B 站
 
+2.6.0 新增侧边栏**独立绘图工作室**：与聊天绘图共用已配置的图像模型和媒体生成队列，支持文生图、带参考图的图生图、按模型能力选择输出尺寸/画幅/数量、提示词局部增强与供应商原生增强；生成历史可在画布中浏览，任务支持取消/重试/恢复，结果可保存到系统图库或通过受限分享导出。“筒灯”是可撤销的顶部聚焦照明提示词预设，不会覆盖或隐藏用户原 prompt。
+
 **画图**使用默认模型页配置的兼容图像模型。`draw_image` 支持文生图与图生图：可传 `reference_images`（最多 4 张）或 `reference_source=conversation_latest_user|latest_generated`。它只生成并保存图片，返回 `image_id`、路径、MIME 与体积，不自动嵌入回复；模型随后调用 `draw_image_show`（可附带替代文本与图注）后，图片才作为助手回复正文内容展示，支持预览、打开、保存与分享。旧消息中的 `draw_image` 仍保留自动内嵌兼容。
+
+NORMAL 会话默认按需发现和加载其他启用工具，首轮先向模型提供小型发现/加载/调用接口；工具执行前仍按实时角色授权验证。发送按钮在输入为空时表示继续当前助手回复：不新建空白用户消息，继续追加到现有助手节点；如果没有可继续的历史，则不启动空对话。PNG 角色卡和顶层 JSON Character Card 使用统一多选导入入口，逐项解析、逐项反馈失败原因。
 
 **B 站工具**均为只读：支持视频信息、WBI 播放器接口字幕（登录后使用内置 WebView 登录并自动保存最小 Cookie）、评论、弹幕、搜索，以及 2.0.0 新增的动态、Opus 图文与专栏读取工具 `bilibili_dynamic_get`。该工具支持动态 ID、`t.bilibili.com`、`opus`、`read/cv` 与 `b23.tv` 短链，返回正文、转发原动态、话题、互动统计与配图元数据；`include_images=true` 时下载并缩放前若干张配图作为多模态内容提供给模型。正文、图注、评论、字幕等外部内容均按不可信输入处理。
 
@@ -120,18 +129,18 @@ NORMAL 记忆模式按需发现工具，RP 继续直接提供已启用工具的�
 
 ## 下载
 
-当前发布包为 `LuzzyRi-2.5.3.apk`，versionCode 为 `210`，已发布于 [GitHub Releases v2.5.3](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.5.3)。通用 Debug APK 为 155,607,853 bytes，SHA-256 为 `7b540da98ac1930404978e124ce5c1dcdd690a9b314a105ec64843d45fdeb7a7`。
+当前发布包为 `LuzzyRi-2.6.0.apk`，versionCode 为 `211`，发布页为 [GitHub Releases v2.6.0](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.6.0)。最终 APK 文件大小与 SHA-256 以 [v2.6.0 发布说明](docs/releases/luzzyri-2.6.0.md) 中的发布校验值为准。
 
-验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`，BUILD SUCCESSFUL，用时 1 分 22 秒。共 2,268 项（app 1,814、ai 454），0 失败、0 errors、1 个可选真实归档测试因 `DEEPSEEK_IMPORT_TEST_ARCHIVE` 未设置而 skip；aapt2 核对 versionCode 210、versionName 2.5.3、minSdk 26、targetSdk 37。
+验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`；本次测试数字、APK 元信息与摘要见上述发布说明及 `docs/trpg/v2.6.0-test-evidence.md`。不生成 release APK 或 AAB。
 
-本版重点验证：不同及含空格的表情标签分别选中对应图片；快速模型所有 Key 都失败时保留脱敏诊断；通用回复保护开关始终出现在“+”抽屉并由全局设置持久化，升级默认关闭。设备与真实服务 NOT_RUN 项见 [v2.5.3 发布说明](docs/releases/luzzyri-2.5.3.md)。
+本版重点验证：工具首次暴露边界、续写节点复用、JSON/PNG 导入隔离、TRPG v48→v51 Room 迁移与 schema/guard、Image Studio UI 交互。真实 Provider、长期 SLO、真实图库/分享和发布后旧版更新校验未验证项见发布说明中的 `NOT_RUN`。
 
 ## 数据、导入与安全
 
 - 数据默认保存在本机应用私有空间（Room 数据库、DataStore 与应用私有文件）；API Key、Authorization 在日志/错误中脱敏，Cookie 不进入日志、工具输出、异常或 UI。
 - 用户头像、角色头像/背景、角色图片与角色卡图片保存在 `files/protected_media/`，不进入文件管理托管列表，清理上传文件或会话不会误删；更换头像只保留当前图片。旧版 `upload/` 中的相关图片在启动时幂等迁移并重写引用。
 - 备份页保留本地备份导入/导出与 Chatbox、Cherry Studio、DeepSeek 导入；已移除「快速入门」「赞助」、Web 服务器设置和「关于 → 分享」入口。关于页提供手动检查更新。删除角色时勾选「一并删除」会清理仅属于该角色的世界书与 UI 脚本，共享资源保留。
-- 数据库 v48 手写迁移：46→47 删除已下线本地笔记表，47→48 新增 `group_chat_run` 并扩展子代理运行字段；既有会话、角色、世界书、知识内容与设置覆盖安装兼容。LuzzyRi 不注册 `migration` 快照 Provider，也不自动回写或读取 LuzzyRP 的 Key。
+- 数据库 v51 手写迁移：46→47 删除已下线本地笔记表，47→48 新增 `group_chat_run`，并继续经 v48→49→50→51 增加 TRPG 独立存储；LuzzyRi 不注册 `migration` 快照 Provider，也不自动回写或读取 LuzzyRP 的 Key。
 - HTML 面板由独立 WebView 渲染并禁用网络、文件/内容访问，清洗脚本、内联事件与危险 URL；字体由本地资源提供，不放开沙箱。
 - 应用包含的 Firebase 配置文件为非机密占位，分析与崩溃采集默认关闭；不保留隐藏 Debug/Extensions 页面或测试专用界面。
 

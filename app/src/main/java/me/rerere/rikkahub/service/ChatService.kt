@@ -63,6 +63,7 @@ import me.rerere.rikkahub.data.ai.compaction.WeaveSummaryPrompt
 import me.rerere.rikkahub.data.ai.compaction.isContextOverflowError
 import me.rerere.rikkahub.data.ai.rtk.RtkCompressor
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
+import me.rerere.rikkahub.data.ai.tools.firstRequestExposureForModel
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptVariableEngine
 import me.rerere.rikkahub.data.ai.uiscript.activeUiScriptsOf
 import me.rerere.rikkahub.data.ai.tools.PRESENT_FILE_TOOL_NAME
@@ -341,6 +342,17 @@ class ChatService(
         val continuedMessageId: Uuid? get() = history.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }?.id
     }
 
+    internal fun replyTargetFor(
+        conversation: Conversation,
+        regenerateNodeId: Uuid? = null,
+    ): Pair<List<UIMessage>, Uuid> = replyTargetOf(conversation, regenerateNodeId)
+
+    private fun nextReplyTarget(
+        conversation: Conversation,
+        regenerateNodeId: Uuid? = null,
+    ): ReplyTarget = replyTargetOf(conversation, regenerateNodeId)
+        .let { (history, nodeId) -> ReplyTarget(history, nodeId) }
+
     private fun Conversation.turnNumberAtMessage(messageId: Uuid): Int? {
         val nodeIndex = messageNodes.indexOfFirst { node ->
             node.messages.any { it.id == messageId }
@@ -353,9 +365,12 @@ class ChatService(
             ?.number
     }
 
-    private fun replyTargetOf(conversation: Conversation, regenerateNodeId: Uuid?): ReplyTarget {
+    private fun replyTargetOf(
+        conversation: Conversation,
+        regenerateNodeId: Uuid?,
+    ): Pair<List<UIMessage>, Uuid> {
         val nodes = conversation.messageNodes
-        val history = if (regenerateNodeId != null) {
+        var history = if (regenerateNodeId != null) {
             val index = nodes.indexOfFirst { it.id == regenerateNodeId }
             check(index != -1) { "Message node $regenerateNodeId not found" }
             conversation.currentMessages.take(index)
@@ -367,7 +382,7 @@ class ChatService(
             regenerateNodeId != null -> regenerateNodeId
             else -> Uuid.random()
         }
-        return ReplyTarget(history, nodeId)
+        return history to nodeId
     }
 
     /** 一轮生成的结果 */
@@ -728,7 +743,8 @@ class ChatService(
 
     fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
         val enqueueStartedAt = PerfTrace.nowNanos()
-        if (content.isEmptyInputMessage()) {
+        val continueAssistant = content.isEmptyInputMessage()
+        if (continueAssistant && !answer) {
             PerfTrace.record(
                 name = "chat.send.enqueue",
                 startedAtNanos = enqueueStartedAt,
@@ -749,7 +765,7 @@ class ChatService(
                 )
             ) {
                 session.inbox.resume()
-                session.inbox.enqueue(content, answer, front = true)
+                session.inbox.enqueue(content, answer, continueAssistant = continueAssistant, front = true)
                 (session.inbox.state.value.items.firstOrNull() as? QueuedMessage)?.let { queued ->
                     rememberQueuedSendStart(queued.id, enqueueStartedAt)
                 }
@@ -765,7 +781,7 @@ class ChatService(
             }
             // 没有排队的用户输入时，新消息就是用户要继续的意思；等待中的通知跟着这一轮发出
             if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
-            session.inbox.enqueue(content, answer)
+            session.inbox.enqueue(content, answer, continueAssistant = continueAssistant)
             (session.inbox.state.value.items.lastOrNull() as? QueuedMessage)?.let { queued ->
                 rememberQueuedSendStart(queued.id, enqueueStartedAt)
             }
@@ -867,6 +883,10 @@ class ChatService(
 
                 // 添加消息到列表
                 val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
+                if (queued.continueAssistant && session.state.value.currentMessages.isEmpty()) {
+                    queued.reply?.complete(null)
+                    return@launchGenerationJob
+                }
                 // 等待中的通知存成用户消息之前的节点：写进回复的话，重新生成时就丢了。
                 // 不回复时留在收件箱，这一轮结束后单独开一轮
                 val notices = if (queued.answer) session.inbox.takeNotices() else emptyList()
@@ -874,10 +894,12 @@ class ChatService(
                     it.copy(
                         messageNodes = it.messageNodes +
                             listOfNotNull(notices.takeIf { n -> n.isNotEmpty() }?.toNoticeNode()) +
-                            UIMessage(
-                                role = MessageRole.USER,
-                                parts = processedContent,
-                            ).toMessageNode(),
+                            if (queued.continueAssistant) emptyList() else listOf(
+                                UIMessage(
+                                    role = MessageRole.USER,
+                                    parts = processedContent,
+                                ).toMessageNode(),
+                            ),
                     )
                 }
                 PerfTrace.record(
@@ -923,7 +945,10 @@ class ChatService(
                     }
                     null
                 } else {
-                    if (queued.answer) runTurn(session, enqueueStartedAtNanos = enqueueStartedAt) else null
+                    if (queued.answer) runTurn(
+                        session,
+                        enqueueStartedAtNanos = enqueueStartedAt,
+                    ) else null
                 }
 
                 queued.reply?.completeWith(runCatching {
@@ -1170,7 +1195,8 @@ class ChatService(
                 latest.copy(chatSuggestions = emptyList()).withoutUnresumableToolCalls(untilNode)
             }
 
-            var target = replyTargetOf(conversation, regenerateNodeId)
+            val (replyHistory, replyNodeId) = replyTargetFor(conversation, regenerateNodeId)
+            var target = ReplyTarget(replyHistory, replyNodeId)
             // 接着上一条助手消息写时就是它，否则等第一次输出。要在 createContext 之前换掉，
             // 它会挂起也可能失败，期间或失败后不能还指着上一轮的回复
             session.replyMessageId.value = target.continuedMessageId
@@ -1238,6 +1264,24 @@ class ChatService(
                                 }
                                 true
                             },
+                        )
+                    }
+                    if (firstPreviewRecorded.not() && finishReason == null) {
+                        val exposure = firstRequestExposureForModel(
+                            model = turn.model,
+                            registeredTools = turn.tools,
+                            assistantMemoryMode = turn.assistant.memoryMode,
+                        )
+                        PerfTrace.record(
+                            name = "chat.firstRequest.exposure",
+                            startedAtNanos = createAgentStartedAt,
+                            outcome = "measured",
+                            counters = mapOf(
+                                "tool_count" to exposure.toolCount.toLong(),
+                                "tool_description_chars" to exposure.estimatedToolDescriptionChars,
+                                "tool_schema_chars" to exposure.estimatedToolSchemaChars,
+                                "tool_definition_chars" to exposure.estimatedToolDefinitionChars,
+                            ),
                         )
                     }
                     PerfTrace.record(
@@ -1330,7 +1374,7 @@ class ChatService(
                             Log.w(TAG, "runTurn: context overflow, compacting and retrying once", e)
                             if (recoverFromContextOverflow(session, turn)) {
                                 afterCompression = true
-                                target = replyTargetOf(session.state.value, regenerateNodeId = null)
+                                target = nextReplyTarget(session.state.value, regenerateNodeId = null)
                                 session.replyMessageId.value = target.continuedMessageId
                                 continue
                             }
@@ -1341,7 +1385,7 @@ class ChatService(
 
                     afterCompression = compressMidTurn(session, turn)
                     // 压缩成功：检查点在末尾，新开一条回复；失败：接着刚才那条回复写
-                    target = replyTargetOf(session.state.value, regenerateNodeId = null)
+                    target = nextReplyTarget(session.state.value, regenerateNodeId = null)
                     session.replyMessageId.value = target.continuedMessageId
                 }
             } finally {

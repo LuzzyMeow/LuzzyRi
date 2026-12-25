@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.model.withLockedMemoryMode
 import me.rerere.rikkahub.data.model.withRpCardDefaults
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.utils.PngCharacterCardReader
+import me.rerere.rikkahub.utils.JsonCharacterCardReader
 import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
 import me.rerere.ui.toast.ToastType
 import org.koin.compose.koinInject
@@ -188,11 +189,7 @@ fun AssistantImporter(
         }
     }
 
-    val pngPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris -> handleUris(uris) }
-
-    val charxPickerLauncher = rememberLauncherForActivityResult(
+    val cardPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> handleUris(uris) }
 
@@ -202,27 +199,16 @@ fun AssistantImporter(
     ) {
         OutlinedButton(
             onClick = {
-                pngPickerLauncher.launch(arrayOf("image/png"))
-            },
-            enabled = !isBusy
-        ) {
-            Text(
-                text = if (isParsing) {
-                    stringResource(R.string.assistant_importer_importing)
-                } else {
-                    stringResource(R.string.luzzyri_v250_import_png_button)
-                }
-            )
-        }
-
-        OutlinedButton(
-            onClick = {
-                charxPickerLauncher.launch(
+                cardPickerLauncher.launch(
                     arrayOf(
+                        "application/json",
+                        "text/json",
+                        "text/plain",
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "application/octet-stream",
                         "image/jpeg",
                         "image/jpg",
-                        "application/zip",
-                        "application/octet-stream",
                         "image/png",
                     )
                 )
@@ -233,14 +219,14 @@ fun AssistantImporter(
                 text = if (isParsing) {
                     stringResource(R.string.assistant_importer_importing)
                 } else {
-                    stringResource(R.string.luzzyri_v250_import_charx_button)
+                    stringResource(R.string.assistant_importer_import_cards)
                 }
             )
         }
     }
 }
 
-private data class ParsedImport(
+internal data class ParsedImport(
     val result: ImportResult,
     val importedRoleCard: Boolean,
     val source: AssistantImportSource,
@@ -256,6 +242,7 @@ internal enum class AssistantImportSource {
     PNG_CARD,
     CHARX,
     PLAIN_IMAGE,
+    JSON_CARD,
 }
 
 internal data class PendingAssistantImport(
@@ -339,10 +326,71 @@ private suspend fun parseAssistantFromUri(
             return parsePlainImage(context, uri, filesManager)
         }
     }
+    if ((mime == "application/octet-stream" || mime == null) && isJsonCardUri(context, uri, filesManager)) {
+        return parseJsonCard(context, uri)
+    }
     if (mime == "image/png") {
         return parsePngCard(context, uri, filesManager)
     }
+    if (mime == "application/json" || mime == "text/json" || mime == "text/plain") {
+        return parseJsonCard(context, uri)
+    }
     error(context.getString(R.string.assistant_importer_unsupported_file_type, mime ?: "unknown"))
+}
+
+private suspend fun isJsonCardUri(context: Context, uri: Uri, filesManager: FilesManager): Boolean =
+    withContext(Dispatchers.IO) {
+        val fileName = filesManager.getFileNameFromUri(uri)
+        if (fileName?.substringAfterLast('.', "")?.equals("json", ignoreCase = true) == true) {
+            return@withContext true
+        }
+        val prefix = context.contentResolver.openInputStream(uri)?.use { input ->
+            ByteArray(4096).let { buffer ->
+                var length = 0
+                while (length < buffer.size) {
+                    val count = input.read(buffer, length, buffer.size - length)
+                    if (count <= 0) break
+                    length += count
+                }
+                buffer.copyOf(length)
+            }
+        } ?: return@withContext false
+        prefix.looksLikeJsonCard()
+    }
+
+internal fun ByteArray.looksLikeJsonCard(): Boolean {
+    var index = 0
+    if (size >= 3 && this[0] == 0xEF.toByte() && this[1] == 0xBB.toByte() && this[2] == 0xBF.toByte()) {
+        index = 3
+    }
+    while (index < size && this[index].toInt().toChar().isWhitespace()) index++
+    return index < size && this[index] == '{'.code.toByte()
+}
+
+private suspend fun parseJsonCard(
+    context: Context,
+    uri: Uri,
+): ParsedImport = withContext(Dispatchers.IO) {
+    try {
+        val json = context.contentResolver.openInputStream(uri)?.use {
+            JsonCharacterCardReader.readCardJson(it)
+        } ?: error(context.getString(R.string.assistant_importer_read_json_failed))
+        val root = Json.parseToJsonElement(json).jsonObject
+        ParsedImport(
+            result = parseAssistant(context, root, background = null, imageAssets = emptyMap()),
+            importedRoleCard = true,
+            source = AssistantImportSource.JSON_CARD,
+        )
+    } catch (e: JsonCharacterCardReader.ValidationException) {
+        when (e.error) {
+            JsonCharacterCardReader.Error.TooLarge -> error(context.getString(R.string.assistant_importer_read_json_failed))
+            JsonCharacterCardReader.Error.InvalidJson -> error(context.getString(R.string.assistant_importer_read_json_failed))
+            JsonCharacterCardReader.Error.NotObject -> error(context.getString(R.string.assistant_importer_read_json_failed))
+            JsonCharacterCardReader.Error.TooDeep -> error(context.getString(R.string.assistant_importer_read_json_failed))
+            JsonCharacterCardReader.Error.MissingSpec -> error(context.getString(R.string.assistant_importer_unsupported_spec))
+            JsonCharacterCardReader.Error.UnsupportedSpec -> error(context.getString(R.string.assistant_importer_unsupported_spec, e.detail))
+        }
+    }
 }
 
 private suspend fun parsePngCard(
@@ -423,14 +471,14 @@ private suspend fun parseCharx(
 }
 
 private fun parseAssistant(
-    context: Context,
+    context: Context?,
     root: JsonObject,
     background: String?,
     imageAssets: Map<String, String>,
 ): ImportResult {
     val data = root["data"]?.jsonObject ?: root
     val name = data.text("name")
-        ?: error(context.getString(R.string.assistant_importer_missing_name_field))
+        ?: error(context?.getString(R.string.assistant_importer_missing_name_field) ?: "missing_name_field")
     val description = data.text("description")
     val firstMessage = data.text("first_mes")
     val system = data.text("system_prompt")
@@ -478,6 +526,18 @@ private fun parseAssistant(
         lorebookIds = lorebooks.mapTo(linkedSetOf()) { it.id },
     )
     return ImportResult(assistant = assistant, lorebooks = lorebooks)
+}
+
+internal fun parseAssistantFromCardJson(
+    context: Context? = null,
+    root: JsonObject,
+): ImportResult {
+    return parseAssistant(
+        context = context,
+        root = root,
+        background = null,
+        imageAssets = emptyMap(),
+    )
 }
 
 private val CARD_IMAGE_PLACEHOLDER = Regex("""<img\s*=\s*"([^"]+)"\s*/?>""", RegexOption.IGNORE_CASE)

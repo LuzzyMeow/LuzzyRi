@@ -114,6 +114,20 @@ class SettingsFieldsTest {
         assertEquals(false, settings.dynamicColor)
         assertEquals(PresetThemes[0].id, settings.themeId)
         assertNull(settings.compactionThresholdTokens)
+        assertTrue(settings.displaySetting.enableBlurEffect)
+        assertEquals(BackgroundEffectType.GLASS, settings.displaySetting.backgroundEffectType)
+        assertTrue(settings.displaySetting.keepScreenOnDuringAgentTask)
+    }
+
+    @Test
+    fun `screen awake preference round trips without affecting voice recording default`() {
+        val settings = Settings(
+            displaySetting = DisplaySetting(keepScreenOnDuringAgentTask = false),
+        )
+        val stored = mutablePreferencesOf().apply { putSettings(settings) }
+
+        assertFalse(stored.toSettings().displaySetting.keepScreenOnDuringAgentTask)
+        assertTrue(DisplaySetting().keepScreenOnDuringAgentTask)
     }
 
     @Test

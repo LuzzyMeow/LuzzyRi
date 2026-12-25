@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -392,9 +393,7 @@ fun ChatInput(
                         }
 
                         // 录音中熄屏会截断语音输入；两种情况共用一个，各放一个的话先结束的那个会清掉亮屏标记
-                        if (loading || asrState.isRecording) {
-                            KeepScreenOn()
-                        }
+                        KeepScreenOn(active = asrState.isRecording)
 
                         AnimatedVisibility(
                             visible = !asrState.isRecording,
@@ -448,7 +447,7 @@ private fun SendButton(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
         label = "sendButtonScale",
     )
     Box(
@@ -464,7 +463,7 @@ private fun SendButton(
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                enabled = showStop || !empty,
+                enabled = true,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )

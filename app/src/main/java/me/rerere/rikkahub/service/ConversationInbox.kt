@@ -19,6 +19,7 @@ data class QueuedMessage(
     override val id: Uuid = Uuid.random(),
     val parts: List<UIMessagePart>,
     val answer: Boolean = true,
+    val continueAssistant: Boolean = false,
     val isEditing: Boolean = false,
     // Optional in-memory observer; null result means the queued message was withdrawn.
     val reply: CompletableDeferred<String?>? = null,
@@ -78,16 +79,18 @@ class ConversationInbox {
     fun enqueue(
         parts: List<UIMessagePart>,
         answer: Boolean = true,
+        continueAssistant: Boolean = false,
         reply: CompletableDeferred<String?>? = null,
         front: Boolean = false,
     ) {
-        if (parts.isEmptyInputMessage()) {
+        if (parts.isEmptyInputMessage() && !continueAssistant) {
             reply?.complete(null)
             return
         }
         val item = QueuedMessage(
             parts = parts.toList(),
             answer = answer,
+            continueAssistant = continueAssistant,
             reply = reply,
         )
         mutableState.value = state.value.copy(

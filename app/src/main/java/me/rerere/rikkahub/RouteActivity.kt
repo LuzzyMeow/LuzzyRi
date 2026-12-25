@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import me.rerere.rikkahub.ui.components.LuzzyLaunchExperience
 import me.rerere.rikkahub.ui.components.ui.UpdateAvailableDialog
+import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
+import me.rerere.rikkahub.service.ChatService
+import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.ui.components.update.UpdateDownloadSheet
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.utils.UpdateDownload
@@ -140,6 +143,7 @@ import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
 import me.rerere.rikkahub.ui.pages.log.LogPage
+import me.rerere.rikkahub.ui.pages.mediacreation.ImageStudioPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
@@ -307,6 +311,14 @@ class RouteActivity : ComponentActivity() {
                     enabled = launchFromHome,
                     restoredActivity = savedInstanceState != null,
                 ) {
+                    val chatService = koinInject<ChatService>()
+                    val rootSettings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+                    val hasActiveGeneration by remember(chatService) {
+                        chatService.getConversationJobs().map { it.isNotEmpty() }
+                    }.collectAsStateWithLifecycle(initialValue = false)
+                    KeepScreenOn(
+                        active = hasActiveGeneration && rootSettings.displaySetting.keepScreenOnDuringAgentTask,
+                    )
                     AppRoutes()
                 }
             }
@@ -439,8 +451,8 @@ class RouteActivity : ComponentActivity() {
         // Strip retired destinations before NavDisplay resolves a restored back stack.
         remember(backStack) {
             backStack.removeAll { key ->
-                key is Screen.ImageGen || key is Screen.MediaCreationSessions ||
-                    key is Screen.MediaCreation || key is Screen.SettingLocalModels ||
+                key is Screen.MediaCreationSessions || key is Screen.MediaCreation ||
+                    key is Screen.SettingLocalModels ||
                     key is Screen.SettingMedia || key is Screen.SettingMediaProviderDetail
             }
             if (backStack.isEmpty()) backStack.add(startScreen)
@@ -688,6 +700,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Backup> {
                                 BackupPage()
+                            }
+
+                            entry<Screen.ImageGen> {
+                                ImageStudioPage()
                             }
 
                             entry<Screen.WebView> { key ->
@@ -1025,6 +1041,9 @@ sealed interface Screen : NavKey {
     data object Translator : Screen
 
     @Serializable
+    data object ImageGen : Screen
+
+    @Serializable
     data object Setting : Screen
 
     @Serializable
@@ -1037,9 +1056,6 @@ sealed interface Screen : NavKey {
     data object Backup : Screen
 
     // Retired route keys are kept for saved navigation state.
-    @Serializable
-    data object ImageGen : Screen
-
     @Serializable
     data object MediaCreationSessions : Screen
 

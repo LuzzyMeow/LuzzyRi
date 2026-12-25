@@ -25,6 +25,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import java.util.Locale
 
 const val DISCOVER_TOOLS_TOOL_NAME = "discover_tools"
@@ -280,6 +281,38 @@ internal fun dynamicToolsVisibleToModel(tools: List<Tool>): List<Tool> {
     val dynamic = dynamicNames.mapNotNull { name -> tools.firstOrNull { it.name == name } }
     if (dynamic.isEmpty()) return tools
     return dynamic + tools.filter { it.name.isEagerTool() }
+}
+
+internal data class FirstRequestExposure(
+    val toolCount: Int,
+    val estimatedToolDescriptionChars: Long,
+    val estimatedToolSchemaChars: Long,
+) {
+    val estimatedToolDefinitionChars: Long get() = estimatedToolDescriptionChars + estimatedToolSchemaChars
+}
+
+internal fun firstRequestExposureForModel(
+    model: Model,
+    registeredTools: List<Tool>,
+    assistantMemoryMode: AssistantMemoryMode,
+): FirstRequestExposure {
+    val dynamicTools = if (assistantMemoryMode == AssistantMemoryMode.NORMAL) {
+        DynamicToolSearch(registeredTools, model) { registeredTools }.tools
+    } else {
+        emptyList()
+    }
+    val visible = if (dynamicTools.isNotEmpty()) {
+        dynamicToolsVisibleToModel(registeredTools + dynamicTools)
+    } else {
+        registeredTools
+    }
+    return FirstRequestExposure(
+        toolCount = visible.size,
+        estimatedToolDescriptionChars = visible.sumOf { it.name.length + it.description.length.toLong() },
+        estimatedToolSchemaChars = visible.sumOf { tool ->
+            tool.name.length + runCatching { tool.parameters()?.toString().orEmpty().length.toLong() }.getOrDefault(0L)
+        },
+    )
 }
 
 internal fun resolveDynamicInvokeForApproval(

@@ -36,6 +36,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.hasEnabledAgentTeamTool
 import me.rerere.rikkahub.data.ai.tools.dynamicToolsVisibleToModel
+import me.rerere.rikkahub.data.ai.tools.DynamicToolSearch
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.uiscript.UiScriptVariableEngine
@@ -988,7 +989,8 @@ internal fun exposedToolsForTurn(
     localInference: Boolean,
 ): List<Tool> = when {
     localInference -> emptyList()
-    assistant.memoryMode == AssistantMemoryMode.NORMAL -> dynamicToolsVisibleToModel(tools)
+    assistant.memoryMode == AssistantMemoryMode.NORMAL && tools.any { it.name == "discover_tools" } ->
+        dynamicToolsVisibleToModel(tools)
     else -> tools
 }
 

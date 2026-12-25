@@ -58,6 +58,25 @@ import me.rerere.rikkahub.data.db.entity.RpMemoryEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
+import me.rerere.rikkahub.data.db.entity.TrpgAssetEntity
+import me.rerere.rikkahub.data.db.entity.TrpgAssetRefEntity
+import me.rerere.rikkahub.data.db.entity.TrpgCommitEntity
+import me.rerere.rikkahub.data.db.entity.TrpgDraftEntity
+import me.rerere.rikkahub.data.db.entity.TrpgGrowthSyncReceiptEntity
+import me.rerere.rikkahub.data.db.entity.TrpgMemoryEntity
+import me.rerere.rikkahub.data.db.entity.TrpgPcEntity
+import me.rerere.rikkahub.data.db.entity.TrpgPcLedgerEntity
+import me.rerere.rikkahub.data.db.entity.TrpgPcRevisionEntity
+import me.rerere.rikkahub.data.db.entity.TrpgProviderAttemptEntity
+import me.rerere.rikkahub.data.db.entity.TrpgRewardIdentityEntity
+import me.rerere.rikkahub.data.db.entity.TrpgSaveEntity
+import me.rerere.rikkahub.data.db.entity.TrpgStateSnapshotEntity
+import me.rerere.rikkahub.data.db.entity.TrpgStoryCardEntity
+import me.rerere.rikkahub.data.db.entity.TrpgStoryRevisionEntity
+import me.rerere.rikkahub.data.db.entity.TrpgToolExecutionEntity
+import me.rerere.rikkahub.data.db.entity.TrpgTurnEntity
+import me.rerere.rikkahub.data.db.entity.TrpgTurnStepEntity
+import me.rerere.rikkahub.data.db.dao.TrpgStorageDao
 import me.rerere.rikkahub.data.subagents.SubAgentMessageEntity
 import me.rerere.rikkahub.data.subagents.SubAgentRunEntity
 import me.rerere.rikkahub.data.subagents.SubAgentTaskEntity
@@ -109,8 +128,26 @@ import me.rerere.rikkahub.utils.JsonInstant
         SubAgentMessageEntity::class,
         SubAgentTaskEntity::class,
         GroupChatRunEntity::class,
+        TrpgSaveEntity::class,
+        TrpgDraftEntity::class,
+        TrpgTurnEntity::class,
+        TrpgTurnStepEntity::class,
+        TrpgToolExecutionEntity::class,
+        TrpgProviderAttemptEntity::class,
+        TrpgCommitEntity::class,
+        TrpgStateSnapshotEntity::class,
+        TrpgStoryCardEntity::class,
+        TrpgStoryRevisionEntity::class,
+        TrpgPcEntity::class,
+        TrpgPcRevisionEntity::class,
+        TrpgPcLedgerEntity::class,
+        TrpgRewardIdentityEntity::class,
+        TrpgMemoryEntity::class,
+        TrpgAssetEntity::class,
+        TrpgAssetRefEntity::class,
+        TrpgGrowthSyncReceiptEntity::class,
     ],
-    version = 48,
+    version = 51,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3),
@@ -151,6 +188,7 @@ import me.rerere.rikkahub.utils.JsonInstant
 )
 @TypeConverters(TokenUsageConverter::class)
 abstract class AppDatabase : RoomDatabase() {
+    abstract fun trpgStorageDao(): TrpgStorageDao
     abstract fun conversationDao(): ConversationDAO
 
     abstract fun memoryDao(): MemoryDAO

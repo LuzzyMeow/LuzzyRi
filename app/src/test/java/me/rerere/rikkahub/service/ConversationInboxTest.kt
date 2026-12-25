@@ -154,11 +154,16 @@ class ConversationInboxTest {
     }
 
     @Test
-    fun `rejects empty input but accepts attachment only input`() {
+    fun `rejects accidental empty input and queues explicit assistant continuation`() {
         val queue = ConversationInbox()
         queue.enqueue(text("  "))
         queue.enqueue(emptyList())
         assertNull(queue.nextMessage())
+
+        queue.enqueue(emptyList(), continueAssistant = true)
+        val continuation = queue.nextMessage()!!
+        assertTrue(continuation.continueAssistant)
+        assertTrue(continuation.parts.isEmpty())
 
         val parts = listOf(UIMessagePart.Image("file:///test.png"))
         queue.enqueue(parts)

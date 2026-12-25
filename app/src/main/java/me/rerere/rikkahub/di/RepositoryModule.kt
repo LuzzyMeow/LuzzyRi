@@ -36,6 +36,15 @@ import me.rerere.rikkahub.data.subagents.SubAgentToolRegistry
 import me.rerere.rikkahub.data.groups.GroupChatExecutor
 import me.rerere.rikkahub.data.subagents.SubAgentRepository
 import me.rerere.rikkahub.data.subagents.SubAgentStore
+import me.rerere.rikkahub.data.trpg.repository.RoomTrpgRepository
+import me.rerere.rikkahub.data.trpg.repository.TrpgRuntimeRepository
+import me.rerere.rikkahub.data.trpg.runtime.TrpgChatGenerator
+import me.rerere.rikkahub.data.trpg.runtime.TrpgChatPortGenerator
+import me.rerere.rikkahub.data.trpg.runtime.TrpgNativeToolHost
+import me.rerere.rikkahub.data.trpg.runtime.TrpgNativeWorldReducer
+import me.rerere.rikkahub.data.trpg.runtime.TrpgToolHost
+import me.rerere.rikkahub.data.trpg.runtime.TrpgTurnService
+import me.rerere.rikkahub.data.trpg.runtime.TrpgWorldReducer
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.sync.importer.DeepSeekMigrator
 import me.rerere.workspace.ProotShellRunner
@@ -48,6 +57,12 @@ import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
+    single<TrpgRuntimeRepository> { RoomTrpgRepository(get<AppDatabase>()) }
+    single<TrpgChatGenerator> { TrpgChatPortGenerator() }
+    single<TrpgToolHost> { TrpgNativeToolHost(get<TrpgRuntimeRepository>()) }
+    single<TrpgWorldReducer> { TrpgNativeWorldReducer(get<TrpgRuntimeRepository>()) }
+    single { TrpgTurnService(get(), get(), get(), get()) }
+
     single {
         ConversationRepository(get(), get(), get(), get(), get(), get())
     }

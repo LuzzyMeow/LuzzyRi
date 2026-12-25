@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,8 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -72,12 +75,16 @@ import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.Favicon
+import java.io.File
+import java.net.URI
 import me.rerere.rikkahub.ui.components.ui.FaviconRow
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.modifier.shimmer
@@ -673,15 +680,55 @@ object DrawImageToolUI : ToolUIRenderer {
 
     @Composable
     override fun Summary(context: ToolUIContext) {
-        Text(
-            text = prompt(context),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.shimmer(isLoading = context.loading),
-        )
+        val preview = generatedDrawingPreviewUri(LocalContext.current.filesDir, context.content)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (prompt(context).isNotBlank()) {
+                Text(
+                    text = prompt(context),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.shimmer(isLoading = context.loading),
+                )
+            }
+            if (preview != null) {
+                ZoomableAsyncImage(
+                    model = preview,
+                    contentDescription = prompt(context).ifBlank { null },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 128.dp, max = 260.dp)
+                        .clip(MaterialTheme.shapes.medium),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        }
     }
+}
+
+internal fun generatedDrawingPreviewUri(filesDir: File, content: JsonElement?): String? {
+    val output = content as? JsonObject ?: return null
+    if ((output["status"] as? JsonPrimitive)?.contentOrNull != "ok") return null
+    if ((output["mode"] as? JsonPrimitive)?.contentOrNull !in setOf("text_to_image", "image_to_image")) return null
+    val path = (output["path"] as? JsonPrimitive)?.contentOrNull ?: return null
+    val mimeType = (output["mime_type"] as? JsonPrimitive)?.contentOrNull ?: return null
+    if (mimeType !in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) return null
+    val uri = runCatching { URI(path) }.getOrNull() ?: return null
+    if (uri.scheme != "file") return null
+    val image = runCatching { File(uri).canonicalFile }.getOrNull() ?: return null
+    if (!image.isFile || image.length() !in 1..(34L * 1024 * 1024)) return null
+    val extensionMime = when (image.extension.lowercase()) {
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        else -> return null
+    }
+    if (extensionMime != mimeType) return null
+    val uploadRoot = runCatching { File(filesDir, FileFolders.UPLOAD).canonicalFile }.getOrNull() ?: return null
+    if (!image.toPath().startsWith(uploadRoot.toPath())) return null
+    return image.toURI().toString()
 }
 
 object DrawImageShowToolUI : ToolUIRenderer {

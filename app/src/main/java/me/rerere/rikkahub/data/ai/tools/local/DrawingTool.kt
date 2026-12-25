@@ -102,7 +102,7 @@ private fun buildDrawImageTool(
             })
         }, listOf("prompt"))
     },
-    needsApproval = { true },
+    needsApproval = { false },
     execute = { input ->
         val settings = store.awaitLoaded()
         require(settings.assistants.any { it.id.toString() == ownerId && LocalToolOption.Drawing in it.effectiveLocalTools }) {

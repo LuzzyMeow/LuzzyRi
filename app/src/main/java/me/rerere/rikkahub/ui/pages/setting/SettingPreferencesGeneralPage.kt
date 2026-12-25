@@ -233,6 +233,14 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         }
                     }
                     switchItem(
+                        checked = displaySetting.keepScreenOnDuringAgentTask,
+                        onCheckedChange = {
+                            updateDisplaySetting(displaySetting.copy(keepScreenOnDuringAgentTask = it))
+                        },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_keep_screen_on_agent_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_keep_screen_on_agent_title)) },
+                    )
+                    switchItem(
                         checked = displaySetting.enableMessageGenerationHapticEffect,
                         onCheckedChange = {
                             updateDisplaySetting(displaySetting.copy(enableMessageGenerationHapticEffect = it))

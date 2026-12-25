@@ -20,6 +20,10 @@ import me.rerere.rikkahub.data.db.migrations.Migration_44_45
 import me.rerere.rikkahub.data.db.migrations.Migration_45_46
 import me.rerere.rikkahub.data.db.migrations.Migration_46_47
 import me.rerere.rikkahub.data.db.migrations.Migration_47_48
+import me.rerere.rikkahub.data.db.migrations.Migration_48_49
+import me.rerere.rikkahub.data.db.migrations.Migration_49_50
+import me.rerere.rikkahub.data.db.migrations.Migration_50_51
+import me.rerere.rikkahub.data.db.migrations.TrpgSqlGuards
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
 import java.io.File
 
@@ -45,8 +49,16 @@ internal object AppDatabaseFactory {
                 Migration_45_46,
                 Migration_46_47,
                 Migration_47_48,
+                Migration_48_49,
+                Migration_49_50,
+                Migration_50_51,
             )
             .addCallback(object : RoomDatabase.Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    createMessageFtsTables(db)
+                    TrpgSqlGuards.install(db)
+                }
+
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     // 旧版本搜索用 jieba 分词，会把词典解压到这里（约 14MB），现在不再需要
                     File(context.filesDir, "simple_dict").takeIf { it.exists() }?.deleteRecursively()

@@ -187,6 +187,7 @@ private fun PendingImportChoiceCard(
     val sourceLabel = stringResource(
         when (item.source) {
             AssistantImportSource.PNG_CARD -> R.string.luzzyri_v250_import_source_png
+            AssistantImportSource.JSON_CARD -> R.string.assistant_importer_import_tavern_json
             AssistantImportSource.CHARX -> R.string.luzzyri_v250_import_source_charx
             AssistantImportSource.PLAIN_IMAGE -> R.string.luzzyri_v250_import_source_image
         }

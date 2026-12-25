@@ -13,6 +13,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.model.AssistantMemoryMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,6 +22,39 @@ import org.junit.Test
 
 class DynamicToolSearchTest {
     private val model = Model(modelId = "dynamic-tool-test")
+
+    @Test
+    fun `first model exposure stays small across file skill agent app and audio tools`() = runBlocking {
+        val enabled = listOf(
+            tool("workspace_read_file", "Read a workspace file and return a bounded preview from the selected workspace. ".repeat(12)),
+            tool("skill_use", "Load the selected skill and apply its complete workflow to the current request. ".repeat(12)),
+            tool("spawn_agent", "Start a sub-agent with an isolated task description and scoped workspace access. ".repeat(12)),
+            tool("craft_run", "Run an available application command and return its structured result. ".repeat(12)),
+            tool("audio_transcribe", "Transcribe the selected audio and preserve timestamps when supported. ".repeat(12)),
+        )
+        val search = DynamicToolSearch(enabled, model) { enabled }
+
+        assertEquals(
+            listOf(DISCOVER_TOOLS_TOOL_NAME, LOAD_TOOLS_TOOL_NAME, INVOKE_TOOL_TOOL_NAME),
+            search.tools.map { it.name },
+        )
+        val discovered = search.call(DISCOVER_TOOLS_TOOL_NAME, buildJsonObject { put("query", "audio") })
+        assertEquals(
+            "audio_transcribe",
+            discovered.getValue("results").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content,
+        )
+        val loaded = search.call(LOAD_TOOLS_TOOL_NAME, buildJsonObject {
+            put("names", kotlinx.serialization.json.buildJsonArray { add("audio_transcribe") })
+        }).getValue("tools").jsonArray.single().jsonObject
+        assertEquals("audio_transcribe", loaded.getValue("name").jsonPrimitive.content)
+        assertEquals("object", loaded.getValue("input_schema").jsonObject.getValue("type").jsonPrimitive.content)
+
+        val normalExposure = firstRequestExposureForModel(model, enabled, AssistantMemoryMode.NORMAL)
+        val rpExposure = firstRequestExposureForModel(model, enabled, AssistantMemoryMode.RP)
+        assertEquals(3, normalExposure.toolCount)
+        assertEquals(5, rpExposure.toolCount)
+        assertTrue(normalExposure.estimatedToolDefinitionChars < rpExposure.estimatedToolDefinitionChars)
+    }
 
     @Test
     fun chinese_english_name_description_and_limit_search_are_deterministic() = runBlocking {
