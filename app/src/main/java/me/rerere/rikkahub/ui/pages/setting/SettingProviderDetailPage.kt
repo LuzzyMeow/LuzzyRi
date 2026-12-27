@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.HorizontalDivider
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +21,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
@@ -35,7 +36,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -52,7 +52,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -60,8 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -340,14 +337,11 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 navigationIcon = {
                     BackButton()
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -438,25 +432,18 @@ private fun SettingProviderConfigPage(
     var internalProvider by remember(provider) { mutableStateOf(provider) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTestDialog by remember { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(true) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
+    Column(
+        modifier = Modifier.fillMaxSize().imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .floatingToolbarVerticalNestedScroll(
-                    expanded = expanded,
-                    onExpand = { expanded = true },
-                    onCollapse = { expanded = false },
-                )
+                .weight(1f)
+                .widthIn(max = 760.dp)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                // 底部留出悬浮工具栏的位置
-                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             ProviderConfigure(
                 provider = internalProvider,
@@ -501,60 +488,29 @@ private fun SettingProviderConfigPage(
         }
 
         // 键盘弹出时收起，不然会盖住正在输入的那一行
-        AnimatedVisibility(
-            visible = !WindowInsets.isImeVisible,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = -ScreenOffset),
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 0.8f),
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            HorizontalFloatingToolbar(
-                expanded = expanded,
-                colors = CustomColors.floatingToolbarColors,
-                leadingContent = {
-                    IconButton(onClick = { showTestDialog = true }) {
-                        Icon(HugeIcons.Connect, null)
-                    }
-
-                    if (!internalProvider.builtIn) {
-                        IconButton(
-                            onClick = {
-                                showDeleteDialog = true
-                            },
-                        ) {
-                            Icon(HugeIcons.Delete01, stringResource(R.string.delete))
-                        }
-                    }
-                },
-            ) {
-                Button(
-                    onClick = {
-                        val providerToSave: ProviderSetting = internalProvider
-                        onEdit(providerToSave.copyProvider(name = providerToSave.name.trim()))
-                    }
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            HugeIcons.FloppyDisk,
-                            contentDescription = stringResource(R.string.setting_provider_page_save)
-                        )
-                        AnimatedVisibility(expanded) {
-                            Row {
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(stringResource(R.string.setting_provider_page_save))
-                            }
-                        }
-                    }
+            if (!internalProvider.builtIn) {
+                IconButton(onClick = { showDeleteDialog = true }) {
+                    Icon(HugeIcons.Delete01, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
                 }
+            }
+            IconButton(onClick = { showTestDialog = true }) {
+                Icon(HugeIcons.Connect, stringResource(R.string.setting_provider_page_test_connection))
+            }
+            Button(
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                onClick = { onEdit(internalProvider.copyProvider(name = internalProvider.name.trim())) },
+            ) {
+                Text(stringResource(R.string.setting_provider_page_save))
             }
         }
     }
-
-    // 工具栏在键盘弹出时会被移出 composition，dialog 不能挂在它下面
     if (showTestDialog) {
         ProviderConnectionTestDialog(
             internalProvider = internalProvider,
@@ -564,7 +520,7 @@ private fun SettingProviderConfigPage(
 
     // Delete confirmation dialog
     if (showDeleteDialog) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = {
                 Text(stringResource(R.string.confirm_delete))
@@ -1138,7 +1094,7 @@ private fun AddModelButton(
     if (dialogState.isEditing) {
         dialogState.currentState?.let { modelState ->
             val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
-            ModalBottomSheet(
+            ReadingSheet(
                 onDismissRequest = {
                     dialogState.dismiss()
                 },
@@ -1222,7 +1178,7 @@ private fun ModelPicker(
 ) {
     var showModal by remember { mutableStateOf(false) }
     if (showModal) {
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = { showModal = false },
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         ) {
@@ -1787,7 +1743,7 @@ private fun ModelCard(
     if (dialogState.isEditing) {
         dialogState.currentState?.let { editingModel ->
             val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
-            ModalBottomSheet(
+            ReadingSheet(
                 onDismissRequest = {
                     dialogState.dismiss()
                 },
@@ -2091,7 +2047,7 @@ private fun ProviderOverrideSettings(
 
         // Provider configuration modal
         if (showProviderConfig && editingProvider != null) {
-            ModalBottomSheet(
+            ReadingSheet(
                 onDismissRequest = {
                     showProviderConfig = false
                     editingProvider = null

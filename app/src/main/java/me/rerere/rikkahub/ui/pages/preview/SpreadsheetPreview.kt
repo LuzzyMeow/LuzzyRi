@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.preview
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -133,7 +133,7 @@ fun SpreadsheetPreview(file: File, modifier: Modifier = Modifier) {
         }
     }
     selectedCell?.let { (address, value) ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { selectedCell = null },
             title = { Text("单元格 $address") },
             text = { Text(value.ifEmpty { "（空）" }) },

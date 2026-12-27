@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.knowledge
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +15,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -186,7 +186,7 @@ fun RecallTestSheet(
         }
     }
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {

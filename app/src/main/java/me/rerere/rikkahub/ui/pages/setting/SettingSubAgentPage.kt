@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,12 +21,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -118,49 +121,28 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = { Text(stringResource(R.string.subagent_setting_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
     ) { contentPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(contentPadding),
+            modifier = Modifier.fillMaxSize().padding(contentPadding).consumeWindowInsets(contentPadding).imePadding(),
         ) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.luzzyri_v250_subagent_normal_memory_only_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                            Text(
-                                stringResource(R.string.luzzyri_v250_subagent_normal_memory_only_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                    }
+                item("scope") {
+                    FormScopeTitle(
+                        stringResource(R.string.luzzyri_v250_subagent_normal_memory_only_title),
+                        stringResource(R.string.luzzyri_v250_subagent_normal_memory_only_desc),
+                    )
                 }
 
                 item {
@@ -228,7 +210,10 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                             )
                         }
                         if (modelSelectionEnabled) {
-                            Text(stringResource(R.string.subagent_setting_allowed_models))
+                            Text(
+                                stringResource(R.string.subagent_setting_allowed_models) + " · ${allowedModels.size}",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
                             TextButton(onClick = {
                                 catalogProviders = settingsStore.settingsFlow.value.providers
                                 refreshCount++
@@ -284,10 +269,10 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = ::discard, enabled = dirty) {
+                TextButton(onClick = ::discard, enabled = dirty, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.subagent_setting_discard))
                 }
-                Button(onClick = ::save, enabled = dirty && canSave) {
+                Button(onClick = ::save, enabled = dirty && canSave, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.subagent_setting_save))
                 }
             }
@@ -295,7 +280,7 @@ fun SettingSubAgentPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (showDefaultPicker) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showDefaultPicker = false },
             title = { Text(stringResource(R.string.subagent_setting_default_model)) },
             text = {

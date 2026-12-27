@@ -7,13 +7,18 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.provider.trpg.TrpgRouteSnapshotV1
+import me.rerere.rikkahub.data.trpg.domain.ActionIntentV1
 import me.rerere.rikkahub.data.trpg.domain.Attributes
 import me.rerere.rikkahub.data.trpg.domain.CanonicalJson
+import me.rerere.rikkahub.data.trpg.domain.ChapterDefV1
 import me.rerere.rikkahub.data.trpg.domain.Difficulty
+import me.rerere.rikkahub.data.trpg.domain.EndingDefV1
 import me.rerere.rikkahub.data.trpg.domain.PcBuildV1
 import me.rerere.rikkahub.data.trpg.domain.ProjectionV1
 import me.rerere.rikkahub.data.trpg.domain.SaveStateV1
 import me.rerere.rikkahub.data.trpg.domain.StoryDefinitionV1
+import me.rerere.rikkahub.data.trpg.domain.TypedEffectOp
+import me.rerere.rikkahub.data.trpg.domain.TypedEffectV1
 import me.rerere.rikkahub.data.trpg.repository.FakeTrpgRuntimeRepository
 import me.rerere.rikkahub.data.trpg.repository.TrpgCommittedTurnJsonParser
 import me.rerere.rikkahub.data.trpg.repository.TrpgCreateSaveCommand
@@ -78,8 +83,9 @@ class TrpgNativeTurnTest {
         }
 
         suspend fun submit(id: String): String {
-            val option = rules.availableOptions(state).singleOrNull { it.optionId == id }
-            val action = story.actions.values.single { (it.optionId ?: it.actionId) == id }
+            val option = options().singleOrNull { it.optionId == id }
+            val action = option?.let { story.actions.getValue(it.actionId) }
+                ?: story.actions.values.single { (it.optionId ?: it.actionId) == id }
             return service().submitAction(
                 TrpgSubmitActionRequest(
                     saveId = save.saveId, actionId = "intent-${++serial}", actionText = action.text ?: id,
@@ -185,6 +191,61 @@ class TrpgNativeTurnTest {
     }
 
     private fun Result<*>.runtimeCode() = (exceptionOrNull() as? TrpgRuntimeException)?.code
+
+    // v2.6.1 validated only explicitly supplied option IDs. The second "inspect" is implicit.
+    private fun legacyInspectStory() = StoryDefinitionV1(
+        storyCardId = "two-quays", title = "两处码头", opening = "潮水退去。",
+        initialChapterId = "arrival", initialLocationId = "harbor",
+        locations = mapOf("harbor" to "旧港", "pier" to "栈桥"),
+        chapters = listOf(ChapterDefV1("arrival", releaseNodeId = "harbor")),
+        endings = listOf(EndingDefV1("done")),
+        actions = mapOf(
+            "walk" to ActionIntentV1(
+                actionId = "walk", optionId = "inspect", text = "走向栈桥",
+                fromLocationId = "harbor", toLocationId = "pier",
+                effects = listOf(TypedEffectV1(TypedEffectOp.MOVE, locationId = "pier")),
+            ),
+            "inspect" to ActionIntentV1(
+                actionId = "inspect", text = "检查栈桥", fromLocationId = "pier",
+                effects = listOf(TypedEffectV1(TypedEffectOp.FLAG_SET, flagId = "found", flagValue = true)),
+            ),
+            "rest" to ActionIntentV1(actionId = "rest", text = "停留"),
+        ),
+    )
+
+    @Test
+    fun oldRevisionSelectsOnlyTheLocalInspectAndPreservesItsDefinition() = runTest {
+        val story = legacyInspectStory()
+        assertEquals("duplicate option id", runCatching { story.requireValid() }.exceptionOrNull()?.message)
+        val game = Game(story)
+        game.start()
+        val revision = requireNotNull(game.repository.storyRevision)
+        val originalHash = revision.definitionHash.toHex()
+        assertEquals("walk", game.options().matchPlayerInput("inspect")?.actionId)
+        game.play("inspect")
+        assertEquals("pier", game.state.locationId)
+        assertEquals("inspect", game.options().matchPlayerInput("inspect")?.actionId)
+        game.play("inspect")
+        assertEquals(true, game.state.flags["found"])
+        assertEquals(revision.revision, game.save.storyRevision)
+        assertEquals(revision.definitionJson, game.repository.storyRevision?.definitionJson)
+        assertEquals(originalHash, game.repository.storyRevision?.definitionHash?.toHex())
+    }
+
+    @Test
+    fun simultaneousLegacyIdCollisionCannotSelectEitherActionOrBlockUnrelatedChoices() = runTest {
+        val story = legacyInspectStory()
+        val inspect = story.actions.getValue("inspect").copy(fromLocationId = "harbor")
+        val game = Game(story.copy(actions = story.actions + ("inspect" to inspect)))
+        game.start()
+        assertEquals(listOf("rest"), game.options().map { it.actionId })
+        val ambiguous = game.legacyDraft("inspect")
+        assertEquals("OPTION_UNAVAILABLE", (game.runTurn(ambiguous) as TrpgTurnOutcome.Failed).errorCode)
+        assertEquals(0, game.generator.dispatchCalls)
+        game.play("rest")
+        assertEquals("harbor", game.state.locationId)
+        assertTrue(game.state.flags.isEmpty())
+    }
 
     @Test
     fun exploringBeforeReadingDoesNotBypassTheCheckAndANonStarterStoryUsesItsOwnGate() = runTest {

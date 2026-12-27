@@ -1,13 +1,14 @@
 package me.rerere.rikkahub.ui.pages.preview
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,19 +25,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,7 +41,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -187,24 +183,27 @@ fun FilePreviewPage(
     }
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CardGroupIcon(HugeIcons.File02, modifier = Modifier.size(36.dp))
-                        Column {
-                            Text(preview?.displayName ?: "文件预览", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                type?.let {
-                                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                                        Text(it.label(), Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                                Text(
-                                    listOfNotNull(preview?.sizeBytes?.fileSizeToString(), if (preview?.readOnly == true) "只读" else null).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                    Column {
+                        Text(
+                            preview?.displayName ?: "文件预览",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val metadata = listOfNotNull(
+                            type?.label(), preview?.sizeBytes?.fileSizeToString(), "只读".takeIf { preview?.readOnly == true },
+                        )
+                        if (metadata.isNotEmpty()) {
+                            Text(
+                                metadata.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 },
@@ -234,10 +233,6 @@ fun FilePreviewPage(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         containerColor = MaterialTheme.colorScheme.surface,
@@ -280,7 +275,7 @@ fun FilePreviewPage(
                 }
             }
         }
-        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+        ReadingMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             preview?.let { file ->
                 DropdownMenuItem(
                     text = { Text(OPEN_WITH_OTHER_APPS) },
@@ -562,7 +557,7 @@ internal fun PreviewError(message: String, onOpen: (() -> Unit)? = null) {
 
 @Composable
 private fun LegacyPreviewDialog(title: String, message: String, onDismiss: () -> Unit) {
-    androidx.compose.material3.AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(message) },

@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
+import me.rerere.rikkahub.ui.components.ai.AssistantPickerSheet
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
@@ -25,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentNavigationDrawer
@@ -34,8 +34,6 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
@@ -59,7 +57,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.ai.uiscript.activeUiScriptsOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -109,7 +106,6 @@ import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
 import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.ai.ChatInput
-import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
 import me.rerere.rikkahub.ui.components.ai.FilesPicker
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
@@ -422,7 +418,10 @@ fun ChatPage(
         }
     }
 
+    val hazeState = rememberHazeState()
     ChatAdaptiveDrawerScaffold(
+        display = setting.displaySetting,
+        hazeState = hazeState,
         bigScreen = isBigScreen,
         drawerState = drawerState,
         drawerContent = {
@@ -435,6 +434,7 @@ fun ChatPage(
         },
     ) {
         ChatPageContent(
+            hazeState = hazeState,
             onStartVoiceMode = startVoiceMode,
             inputState = inputState,
             loadingJob = loadingJob,
@@ -515,6 +515,7 @@ private fun ConversationLoadingPlaceholder(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ChatPageContent(
+    hazeState: HazeState,
     onStartVoiceMode: () -> Unit,
     inputState: ChatInputState,
     loadingJob: Job?,
@@ -576,7 +577,22 @@ private fun ChatPageContent(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var groupConversationTarget by remember { mutableStateOf<Assistant?>(null) }
     var groupConversationAfterDelete by remember { mutableStateOf(false) }
-    val hazeState = rememberHazeState()
+    var switchingAssistant by remember(conversation.id) { mutableStateOf(false) }
+    val selectAssistant = chatAssistantSelector(vm, navController) { group ->
+        groupConversationAfterDelete = false
+        groupConversationTarget = group
+    }
+    if (switchingAssistant) {
+        AssistantPickerSheet(
+            settings = setting,
+            currentAssistant = assistant,
+            onAssistantSelected = { selected ->
+                switchingAssistant = false
+                selectAssistant(selected)
+            },
+            onDismiss = { switchingAssistant = false },
+        )
+    }
     var showFilesSheet by remember { mutableStateOf(false) }
     val subAgentTeam by remember(conversation.id) {
         subAgentCoordinator.observeTeam(conversation.id.toString())
@@ -816,6 +832,7 @@ private fun ChatPageContent(
                     navController = navController,
                     assistant = assistant,
                     workspaceRepository = workspaceRepository,
+                    onSwitchAssistant = { switchingAssistant = true },
                     needsModelSetup = if (assistant.isGroup) !groupMembersHaveModels else currentChatModel == null,
                     modifier = Modifier.padding(innerPadding),
                 ) {
@@ -1114,7 +1131,7 @@ private fun ChatFilesPickerSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    ModalBottomSheet(
+    ReadingSheet(
         sheetState = filesSheetState,
         onDismissRequest = { dismissAll() },
     ) {
@@ -1215,7 +1232,7 @@ private fun TopBar(
         },
     )
     titleState.EditStateContent { title, onUpdate ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = {
                 titleState.dismiss()
             },

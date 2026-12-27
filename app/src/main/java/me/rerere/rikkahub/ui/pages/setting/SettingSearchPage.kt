@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.data.datastore.Settings
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.Delete01
@@ -8,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -17,14 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -51,7 +54,6 @@ import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchService
@@ -73,9 +75,10 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
     var showAddDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SearchServiceOptions?>(null) }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = {
                     Text(stringResource(R.string.setting_page_search_title))
                 },
@@ -93,26 +96,19 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-            val fromIndex = from.index
-            val toIndex = to.index
-
-            if (fromIndex >= 0 && toIndex >= 0 && fromIndex < settings.searchServices.size && toIndex < settings.searchServices.size) {
-                val newServices = settings.searchServices.toMutableList().apply {
+            vm.updateSettings { latest ->
+                val fromIndex = latest.searchServices.indexOfFirst { it.id == from.key }
+                val toIndex = latest.searchServices.indexOfFirst { it.id == to.key }
+                if (fromIndex < 0 || toIndex < 0) latest
+                else latest.withSearchOrder(latest.searchServices.toMutableList().apply {
                     add(toIndex, removeAt(fromIndex))
-                }
-                vm.updateSettings {
-                    it.copy(searchServices = newServices)
-                }
+                })
             }
         }
 
@@ -131,6 +127,13 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
                 ) { isDragging ->
                     SearchProviderCard(
                         service = service,
+                        selected = settings.searchServices.getOrNull(settings.searchServiceSelected)?.id == service.id,
+                        onSelect = {
+                            vm.updateSettings { latest ->
+                                val index = latest.searchServices.indexOfFirst { it.id == service.id }
+                                if (index < 0) latest else latest.copy(searchServiceSelected = index)
+                            }
+                        },
                         onEdit = {
                             nav.navigate(Screen.SettingSearchDetail(service.id.toString()))
                         },
@@ -164,9 +167,7 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
             onConfirm = { options ->
                 showAddDialog = false
                 vm.updateSettings {
-                    it.copy(
-                        searchServices = listOf(options) + it.searchServices
-                    )
+                    it.withSearchOrder(listOf(options) + it.searchServices)
                 }
                 scope.launch {
                     lazyListState.animateScrollToItem(0)
@@ -183,7 +184,7 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
         onConfirm = {
             deleteTarget?.let { target ->
                 vm.updateSettings { latest ->
-                    latest.copy(searchServices = latest.searchServices.filter { it.id != target.id })
+                    latest.withSearchOrder(latest.searchServices.filter { it.id != target.id })
                 }
             }
             deleteTarget = null
@@ -203,7 +204,7 @@ private fun AddProviderDialog(
         mutableStateOf(SearchServiceOptions.TYPES.keys.first())
     }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(stringResource(R.string.setting_page_search_add_provider))
@@ -271,6 +272,8 @@ private fun AddProviderDialog(
 @Composable
 private fun SearchProviderCard(
     service: SearchServiceOptions,
+    selected: Boolean,
+    onSelect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     canDelete: Boolean,
@@ -280,15 +283,16 @@ private fun SearchProviderCard(
         onClick = onEdit,
         modifier = modifier,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surface,
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AutoAIIcon(
                 name = service.displayName,
@@ -303,9 +307,15 @@ private fun SearchProviderCard(
                     text = service.displayName,
                     style = MaterialTheme.typography.titleMedium
                 )
+                if (selected) Text(stringResource(R.string.reading_current_search),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 SearchAbilityTagLine(options = service)
             }
 
+            RadioButton(
+                selected = selected, onClick = onSelect,
+                modifier = Modifier.semantics { contentDescription = service.displayName },
+            )
             ItemActionMenu(
                 actions = listOf(
                     ItemAction(
@@ -386,4 +396,14 @@ private fun CommonOptions(
             }
         }
     }
+}
+
+// The wire format stores an index. A reorder must keep the same service selected.
+internal fun Settings.withSearchOrder(next: List<SearchServiceOptions>): Settings {
+    if (next.isEmpty()) return this
+    val selected = searchServices.getOrNull(searchServiceSelected)?.id
+    return copy(
+        searchServices = next,
+        searchServiceSelected = next.indexOfFirst { it.id == selected }.coerceAtLeast(0),
+    )
 }

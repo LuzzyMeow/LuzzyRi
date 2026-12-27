@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.ExperimentalTextApi
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -14,78 +13,16 @@ val base = Typography()
 private val studioType = Typography(AlibabaPuHuiTi)
 val Typography = studioType.copy(
     displaySmall = studioType.displaySmall.copy(fontWeight = FontWeight.Bold, lineHeight = 44.sp),
-    headlineLarge = studioType.headlineLarge.copy(fontWeight = FontWeight.Bold, lineHeight = 40.sp),
-    headlineMedium = studioType.headlineMedium.copy(fontWeight = FontWeight.Medium, lineHeight = 36.sp),
-    titleLarge = studioType.titleLarge.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium),
-    titleMedium = studioType.titleMedium.copy(fontWeight = FontWeight.Medium),
-    bodyLarge = studioType.bodyLarge.copy(lineHeight = 25.sp, letterSpacing = 0.sp),
-    bodyMedium = studioType.bodyMedium.copy(lineHeight = 21.sp, letterSpacing = 0.sp),
-    labelMedium = studioType.labelMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.25.sp),
+    headlineLarge = studioType.headlineLarge.copy(fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+    headlineMedium = studioType.headlineMedium.copy(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+    headlineSmall = studioType.headlineSmall.copy(fontSize = 23.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = studioType.titleLarge.copy(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = studioType.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    bodyLarge = studioType.bodyLarge.copy(fontSize = 16.sp, lineHeight = 26.sp, letterSpacing = 0.sp),
+    bodyMedium = studioType.bodyMedium.copy(lineHeight = 22.sp, letterSpacing = 0.sp),
+    bodySmall = studioType.bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp, letterSpacing = 0.sp),
+    labelMedium = studioType.labelMedium.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
 )
-
-// Set of Material typography styles to start with
-//val Typography = Typography(
-//    displayLargeEmphasized = base.displayLargeEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Display.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    displayMediumEmphasized = base.displayMediumEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Display.Emphasized.Medium,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    displaySmallEmphasized = base.displaySmallEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Display.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    headlineLargeEmphasized = base.headlineLargeEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Headline.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    headlineMediumEmphasized = base.headlineMediumEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Headline.Emphasized.Medium,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    headlineSmallEmphasized = base.headlineSmallEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Headline.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    titleLargeEmphasized = base.titleLargeEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Title.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    titleMediumEmphasized = base.titleMediumEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Title.Emphasized.Medium,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    titleSmallEmphasized = base.titleSmallEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Title.Emphasized.Small,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    bodyLargeEmphasized = base.bodyLargeEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Body.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    bodyMediumEmphasized = base.bodyMediumEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Body.Emphasized.Medium,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    bodySmallEmphasized = base.bodySmallEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Body.Emphasized.Small,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    labelLargeEmphasized = base.labelLargeEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Label.Emphasized.Large,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    labelMediumEmphasized = base.labelMediumEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Label.Emphasized.Medium,
-//        fontWeight = FontWeight.Bold
-//    ),
-//    labelSmallEmphasized = base.labelSmallEmphasized.copy(
-//        fontFamily = GoogleSansFlex.Label.Emphasized.Small,
-//        fontWeight = FontWeight.Bold
-//    ),
-//)
 
 @OptIn(ExperimentalTextApi::class)
 val JetbrainsMono = FontFamily(

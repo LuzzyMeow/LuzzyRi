@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import androidx.compose.foundation.verticalScroll
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,19 +31,15 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,7 +86,6 @@ import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.fileSizeToString
 import org.koin.compose.koinInject
 import java.io.File
@@ -112,10 +113,35 @@ fun SettingFilesPage(
     var showCleanSheet by remember { mutableStateOf(false) }
     var selectedCleanRange by remember { mutableStateOf(CleanRange.DAYS_7) }
     val files by filesManager.observe(selectedFolder).collectAsState(initial = emptyList())
+    var pendingClean by remember { mutableStateOf<CleanRange?>(null) }
+    pendingClean?.let { range ->
+        val folder = selectedFolder
+        ReadingDialog(
+            onDismissRequest = { pendingClean = null },
+            title = { Text(stringResource(R.string.setting_files_page_clean_title)) },
+            text = {
+                val label = range.days?.let { stringResource(R.string.setting_files_page_clean_older_than_days, it) }
+                    ?: stringResource(R.string.setting_files_page_clean_all)
+                Text(stringResource(R.string.reading_clean, folderDisplayName(folder), label))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingClean = null
+                    scope.launch {
+                        val ok = range.days?.let { days ->
+                            filesManager.deleteOlderThan(folder, System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong()))
+                        } ?: filesManager.deleteAll(folder)
+                        toaster.show(if (ok) cleanedToast else cleanFailedToast)
+                    }
+                }) { Text(stringResource(R.string.setting_files_page_clean_action), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingClean = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
 
     if (pendingDelete != null) {
         val target = pendingDelete!!
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.setting_files_page_delete_file_title)) },
             text = { Text(target.displayName) },
@@ -149,7 +175,7 @@ fun SettingFilesPage(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         )
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = { showCleanSheet = false },
             sheetState = sheetState,
         ) {
@@ -158,23 +184,16 @@ fun SettingFilesPage(
                 onRangeSelected = { selectedCleanRange = it },
                 onClean = {
                     showCleanSheet = false
-                    scope.launch {
-                        val ok = selectedCleanRange.days?.let { days ->
-                            filesManager.deleteOlderThan(
-                                folder = selectedFolder,
-                                cutoffMillis = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(days.toLong()),
-                            )
-                        } ?: filesManager.deleteAll(selectedFolder)
-                        toaster.show(if (ok) cleanedToast else cleanFailedToast)
-                    }
+                    pendingClean = selectedCleanRange
                 },
             )
         }
     }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = { Text(stringResource(R.string.setting_files_page_title)) },
                 navigationIcon = { BackButton() },
                 actions = {
@@ -189,10 +208,6 @@ fun SettingFilesPage(
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -208,11 +223,12 @@ fun SettingFilesPage(
                     end = innerPadding.calculateEndPadding(layoutDirection),
                 )
         ) {
-            FolderRow(
-                folders = folders,
-                selectedFolder = selectedFolder,
-                onFolderSelected = { selectedFolder = it }
+            FormScopeTitle(
+                folderDisplayName(selectedFolder),
+                stringResource(R.string.reading_storage, files.size, remember(files) { files.sumOf { it.sizeBytes }.fileSizeToString() }),
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (folders.size > 1) FolderRow(folders, selectedFolder) { selectedFolder = it }
 
             if (files.isEmpty()) {
                 ExtensionEmptyState(
@@ -231,7 +247,7 @@ fun SettingFilesPage(
                     verticalItemSpacing = 8.dp,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     state = gridState,
-                    columns = StaggeredGridCells.Fixed(2)
+                    columns = StaggeredGridCells.Adaptive(152.dp)
                 ) {
                     items(files, key = { it.id }) { file ->
                         FileItem(
@@ -263,6 +279,7 @@ private fun CleanFilesSheet(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.backup.tabs
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -203,7 +203,7 @@ fun ImportExportTab(
                 }
             }
             item(
-                onClick = if (!isExporting) {
+                onClick = if (!isExporting && !isRestoring) {
                     {
                         val timestamp = LocalDateTime.now()
                             .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
@@ -223,8 +223,11 @@ fun ImportExportTab(
                 leadingContent = { BackupActionIcon(HugeIcons.FileExport, loading = isExporting) },
             )
 
+        }
+
+        CardGroup(title = { Text(stringResource(R.string.backup_page_local_backup_import)) }) {
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !isExporting) {
                     {
                         showImportConfirmDialog = true
                     }
@@ -249,7 +252,7 @@ fun ImportExportTab(
             title = { Text(stringResource(R.string.backup_page_import_from_other_app)) },
         ) {
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !isExporting) {
                     {
                         importType = "deepseek"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
@@ -265,7 +268,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !isExporting) {
                     {
                         importType = "chatbox"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
@@ -279,7 +282,7 @@ fun ImportExportTab(
             )
 
             item(
-                onClick = if (!isRestoring) {
+                onClick = if (!isRestoring && !isExporting) {
                     {
                         importType = "cherry"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
@@ -295,7 +298,7 @@ fun ImportExportTab(
     }
 
     deepSeekImportResult?.let { result ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { deepSeekImportResult = null },
             title = { Text(stringResource(R.string.backup_page_import_deepseek_complete)) },
             text = {
@@ -318,7 +321,7 @@ fun ImportExportTab(
     }
 
     if (showImportConfirmDialog) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showImportConfirmDialog = false },
             title = { Text(stringResource(R.string.backup_page_local_backup_import)) },
             text = { Text(stringResource(R.string.backup_page_import_overwrite_confirm)) },

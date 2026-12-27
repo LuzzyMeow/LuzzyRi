@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.extensions
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,13 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,7 +47,6 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -56,18 +57,16 @@ fun QuickMessagesPage(vm: QuickMessagesVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<QuickMessage?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<QuickMessage?>(null) }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = { Text(stringResource(R.string.assistant_page_quick_messages)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         floatingActionButton = {
@@ -93,7 +92,19 @@ fun QuickMessagesPage(vm: QuickMessagesVM = koinViewModel()) {
                 }
             }
 
-            items(settings.quickMessages, key = { it.id }) { quickMessage ->
+            if (settings.quickMessages.isNotEmpty()) item("filter") {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.reading_message_filter)) },
+                )
+            }
+            val visible = settings.quickMessages.filter {
+                it.title.contains(query.trim(), true) || it.content.contains(query.trim(), true)
+            }
+            if (visible.isEmpty() && settings.quickMessages.isNotEmpty()) item {
+                Text(stringResource(R.string.reading_no_results))
+            }
+            items(visible, key = { it.id }) { quickMessage ->
                 QuickMessageCard(
                     quickMessage = quickMessage,
                     onEdit = { editTarget = quickMessage },
@@ -156,8 +167,8 @@ private fun QuickMessageCard(
     Surface(
         onClick = onEdit,
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
     ) {
         Row(
             modifier = Modifier
@@ -165,16 +176,15 @@ private fun QuickMessageCard(
                 .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CardGroupIcon(HugeIcons.Zap)
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = quickMessage.title.ifBlank { stringResource(R.string.quick_messages_page_untitled) },
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -214,11 +224,11 @@ private fun EditQuickMessageDialog(
         mutableStateOf(initialQuickMessage?.content ?: "")
     }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = quickMessageTitle,
                     onValueChange = { quickMessageTitle = it },
@@ -232,7 +242,8 @@ private fun EditQuickMessageDialog(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.assistant_page_quick_message_content)) },
                     minLines = 4,
-                    maxLines = 8,
+                    maxLines = 12,
+                    supportingText = { Text(stringResource(R.string.translator_page_char_count, quickMessageContent.length)) },
                 )
             }
         },

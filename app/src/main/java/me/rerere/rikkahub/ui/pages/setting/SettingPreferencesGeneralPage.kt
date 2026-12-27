@@ -1,5 +1,18 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ui.readingGlass
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -43,7 +55,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.ui.pages.chat.UserSettingsDialog
 import org.koin.androidx.compose.koinViewModel
@@ -66,7 +77,7 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.setting_page_preferences_general))
                 },
@@ -74,10 +85,6 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -206,6 +213,8 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
             }
 
             item {
+                EffectPreview(displaySetting)
+                androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
                 CardGroup {
                     switchItem(
                         checked = displaySetting.enableBlurEffect,
@@ -468,6 +477,37 @@ private fun CompactionThresholdEditor(
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun EffectPreview(display: DisplaySetting) {
+    val haze = rememberHazeState()
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.large
+    val label = when {
+        !display.enableBlurEffect -> stringResource(R.string.studio_effect_off)
+        display.backgroundEffectType == BackgroundEffectType.GLASS -> stringResource(R.string.setting_display_page_background_effect_glass)
+        else -> stringResource(R.string.setting_display_page_background_effect_blur)
+    }
+    Box(Modifier.fillMaxWidth().clip(shape), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize().hazeSource(haze)) {
+            drawRect(colors.surfaceContainerHigh)
+            drawCircle(colors.primary, size.height * 0.72f, Offset(size.width * 0.20f, size.height * 0.2f))
+            drawCircle(colors.tertiary, size.height * 0.58f, Offset(size.width * 0.80f, size.height * 0.95f))
+        }
+        val lens = RoundedCornerShape(22.dp)
+        Box(
+            Modifier.padding(vertical = 24.dp, horizontal = 18.dp).clip(lens),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.matchParentSize().readingGlass(haze, display, colors.surfaceContainerLow, lens))
+            Text(
+                label, style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.background(colors.surfaceContainerLow.copy(alpha = 0.60f))
+                    .padding(horizontal = 32.dp, vertical = 14.dp),
+            )
         }
     }
 }

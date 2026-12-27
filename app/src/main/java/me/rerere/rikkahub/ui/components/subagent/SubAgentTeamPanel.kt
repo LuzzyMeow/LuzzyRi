@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.subagent
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +25,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -33,7 +34,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ScrollableTabRow
@@ -174,7 +174,7 @@ fun SubAgentTeamPanel(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ReadingSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = modifier
                 .fillMaxWidth()
@@ -808,7 +808,7 @@ private fun TaskBoard(
         )
     }
     pendingDelete?.let { view ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.subagent_task_delete_title)) },
             text = { Text(stringResource(R.string.subagent_task_delete_confirm, view.task.subject)) },
@@ -874,7 +874,7 @@ private fun EditTaskDialog(
     var scopes by rememberSaveable(view.task.id) {
         mutableStateOf(view.writeScopes.joinToString(", "))
     }
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subagent_task_edit_title)) },
         text = {
@@ -949,7 +949,7 @@ private fun TaskDependenciesDialog(
             addAll(view.blockedBy.filter { id -> candidates.any { it.task.id == id } })
         }
     }
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subagent_task_dependencies_title)) },
         text = {
@@ -1036,7 +1036,7 @@ private fun TaskReassignDialog(
     var selected by rememberSaveable(view.task.id) {
         mutableStateOf(view.task.ownerRunId ?: "")
     }
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subagent_task_reassign_title)) },
         text = {
@@ -1085,7 +1085,7 @@ private fun CreateTaskDialog(
     var subject by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var scopes by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.subagent_new_task)) },
         text = {

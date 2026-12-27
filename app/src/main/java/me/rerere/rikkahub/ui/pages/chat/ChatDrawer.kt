@@ -1,34 +1,31 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -60,7 +57,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FolderCode
-import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Book02
 import me.rerere.hugeicons.stroke.ChartColumn
 import me.rerere.hugeicons.stroke.Delete01
@@ -118,7 +114,6 @@ fun ChatDrawerContent(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val toaster = LocalToaster.current
-    val repo = koinInject<ConversationRepository>()
 
     val activity = context as ComponentActivity
     val drawerVm: ChatDrawerVM = koinViewModel(viewModelStoreOwner = activity)
@@ -193,12 +188,27 @@ fun ChatDrawerContent(
                 onClick = { showUserSettings = true },
             )
 
+            AssistantPicker(
+                settings = settings,
+                onSelectAssistant = chatAssistantSelector(vm, navController) { group ->
+                    groupConversationAfterDelete = false
+                    groupConversationTarget = group
+                },
+                modifier = Modifier.fillMaxWidth(),
+                onClickSetting = {
+                    val stored = settings.getStoredAssistantOf(current)
+                    if (stored.isGroup) {
+                        navController.navigate(Screen.GroupDetail(id = stored.id.toString()))
+                    } else {
+                        navController.navigate(Screen.AssistantDetail(id = stored.id.toString()))
+                    }
+                },
+            )
+            HorizontalDivider()
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 FolderBar(
                     folders = folders,
@@ -285,48 +295,6 @@ fun ChatDrawerContent(
                 )
             }
 
-            // 助手选择器
-            AssistantPicker(
-                settings = settings,
-                onSelectAssistant = { assistant ->
-                    scope.launch {
-                        val latestConversationId = repo.getLatestConversationWithMessages(assistant.id)?.id
-                        when (
-                            val destination = assistantSelectionDestination(
-                                assistant = assistant,
-                                latestConversationId = latestConversationId,
-                            )
-                        ) {
-                            is AssistantSelectionDestination.OpenConversation -> {
-                                vm.updateSettings { it.copy(assistantId = assistant.id) }.join()
-                                navigateToChatPage(
-                                    navigator = navController,
-                                    chatId = destination.conversationId,
-                                )
-                            }
-                            is AssistantSelectionDestination.LaunchGroup -> {
-                                groupConversationAfterDelete = false
-                                groupConversationTarget = destination.group
-                            }
-                            AssistantSelectionDestination.OpenPlainNewChat -> {
-                                vm.updateSettings { it.copy(assistantId = assistant.id) }.join()
-                                navigateToChatPage(navigator = navController, chatId = Uuid.random())
-                            }
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                onClickSetting = {
-                    // 打开当前会话实际绑定的角色设置，避免旧会话与全局选中角色不一致时改错角色。
-                    val stored = settings.getStoredAssistantOf(current)
-                    if (stored.isGroup) {
-                        navController.navigate(Screen.GroupDetail(id = stored.id.toString()))
-                    } else {
-                        navController.navigate(Screen.AssistantDetail(id = stored.id.toString()))
-                    }
-                }
-            )
-
             // 底部导航：图标下带文字，四个入口等宽排开。
             ChatDrawerBottomRow {
                 ChatDrawerAction(
@@ -347,7 +315,7 @@ fun ChatDrawerContent(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    DropdownMenu(
+                    ReadingMenu(
                         expanded = showMenuPopup,
                         onDismissRequest = { showMenuPopup = false }
                     ) {
@@ -495,7 +463,7 @@ fun ChatDrawerContent(
                 }
             }
         }
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = {
                 showMoveToFolderSheet = false
                 conversationToMoveFolder = null
@@ -582,7 +550,7 @@ fun ChatDrawerContent(
     // 新建文件夹对话框
     if (showCreateFolderDialog) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showCreateFolderDialog = false },
             title = { Text(stringResource(R.string.chat_page_create_folder)) },
             text = {
@@ -614,7 +582,7 @@ fun ChatDrawerContent(
     // 重命名文件夹对话框
     folderToRename?.let { folder ->
         var name by remember(folder.id) { mutableStateOf(folder.name) }
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { folderToRename = null },
             title = { Text(stringResource(R.string.chat_page_rename_folder)) },
             text = {
@@ -644,7 +612,7 @@ fun ChatDrawerContent(
 
     // 删除文件夹确认
     folderToDelete?.let { folder ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { folderToDelete = null },
             title = { Text(stringResource(R.string.chat_page_delete_folder)) },
             text = { Text(stringResource(R.string.chat_page_delete_folder_confirm, folder.name)) },
@@ -671,7 +639,7 @@ fun ChatDrawerContent(
 
     // 移动到助手 Bottom Sheet
     if (showMoveToAssistantSheet) {
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = {
                 showMoveToAssistantSheet = false
                 conversationToMove = null
@@ -796,7 +764,7 @@ private fun FolderBar(
                     onClick = { onSelect(folder.id) },
                     onLongClick = { menuExpanded = true },
                 )
-                DropdownMenu(
+                ReadingMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
@@ -855,7 +823,7 @@ private fun ConversationSortButton(
                 )
             }
         }
-        DropdownMenu(
+        ReadingMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
         ) {
@@ -970,6 +938,33 @@ private fun AssistantItem(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+}
+
+// 首页与抽屉使用相同的最近会话恢复和群聊开场流程。
+@Composable
+internal fun chatAssistantSelector(
+    vm: ChatVM,
+    navigator: Navigator,
+    onLaunchGroup: (Assistant) -> Unit,
+): (Assistant) -> Unit {
+    val scope = rememberCoroutineScope()
+    val repo = koinInject<ConversationRepository>()
+    return { assistant ->
+        scope.launch {
+            val latest = repo.getLatestConversationWithMessages(assistant.id)?.id
+            when (val destination = assistantSelectionDestination(assistant = assistant, latestConversationId = latest)) {
+                is AssistantSelectionDestination.LaunchGroup -> onLaunchGroup(destination.group)
+                is AssistantSelectionDestination.OpenConversation -> {
+                    vm.updateSettings { it.copy(assistantId = assistant.id) }.join()
+                    navigateToChatPage(navigator = navigator, chatId = destination.conversationId)
+                }
+                AssistantSelectionDestination.OpenPlainNewChat -> {
+                    vm.updateSettings { it.copy(assistantId = assistant.id) }.join()
+                    navigateToChatPage(navigator = navigator, chatId = Uuid.random())
                 }
             }
         }

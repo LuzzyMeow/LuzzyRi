@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.group
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,7 +66,7 @@ fun GroupModelPickerSheet(
         type = ModelType.CHAT,
     )
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -153,8 +153,11 @@ fun GroupModelPickerSheet(
 
     ModelListSheet(
         state = modelListState,
+        scopeLabel = members.firstOrNull { it.id == editingMemberId }?.let {
+            stringResource(R.string.reading_member_model, it.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) })
+        },
         onSelect = { model ->
-            editingMemberId?.let { memberId ->
+            editingMemberId?.takeIf { id -> members.any { it.id == id } }?.let { memberId ->
                 onRouteUpdate(
                     GroupMemberRoute(
                         memberId = memberId,

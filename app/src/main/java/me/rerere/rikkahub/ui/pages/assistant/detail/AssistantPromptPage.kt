@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.Delete01
@@ -15,21 +19,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +74,6 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.AssistantRegex
-import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -116,7 +112,7 @@ fun AssistantPromptPage(id: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.assistant_page_tab_prompt))
                 },
@@ -124,10 +120,6 @@ fun AssistantPromptPage(id: String) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -137,7 +129,8 @@ fun AssistantPromptPage(id: String) {
             innerPadding = innerPadding,
             assistant = assistant,
             settings = settings,
-            onUpdate = { vm.update(it) }
+            onUpdate = { vm.update(it) },
+            onSystemPromptChange = vm::updateSystemPrompt,
         )
     }
 }
@@ -147,69 +140,68 @@ private fun AssistantPromptContent(
     innerPadding: PaddingValues,
     assistant: Assistant,
     settings: Settings,
-    onUpdate: (Assistant) -> Unit
+    onUpdate: (Assistant) -> Unit,
+    onSystemPromptChange: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val templateTransformer = koinInject<TemplateTransformer>()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(innerPadding)
-            .padding(bottom = 16.dp)
-            .imePadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        CardGroup {
-            formItem {
-                val systemPromptValue = remember(assistant.id) { TextFieldState(initialText = assistant.systemPrompt) }
-                LaunchedEffect(systemPromptValue) {
-                    snapshotFlow { systemPromptValue.text }.collect {
-                        onUpdate(
-                            assistant.copy(
-                                systemPrompt = it.toString()
-                            )
-                        )
-                    }
+    ReadingForm(innerPadding) {
+        val systemPromptValue = remember(assistant.id) { TextFieldState(initialText = assistant.systemPrompt) }
+        LaunchedEffect(systemPromptValue) {
+            var lastValue = assistant.systemPrompt
+            snapshotFlow { systemPromptValue.text.toString() }.collect { text ->
+                if (lastValue != text) {
+                    lastValue = text
+                    onSystemPromptChange(text)
                 }
-
-                TextArea(
-                    state = systemPromptValue,
-                    label = stringResource(R.string.assistant_page_system_prompt),
-                    minLines = 5,
-                    maxLines = 10,
-                    enabled = true,
-                )
-
-                run {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                    Text(
-                        text = stringResource(R.string.assistant_page_available_variables),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        DefaultPlaceholderProvider.placeholders.forEach { (k, info) ->
-                            Tag(
-                                onClick = {
-                                    systemPromptValue.insertAtCursor("{{$k}}")
-                                }
-                            ) {
-                                info.displayName()
-                                Text(": {{$k}}")
-                            }
+            }
+        }
+        TextArea(
+            state = systemPromptValue,
+            label = stringResource(R.string.assistant_page_system_prompt),
+            minLines = 8,
+            maxLines = 18,
+        )
+        var showVariables by rememberSaveable(assistant.id.toString()) { mutableStateOf(false) }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(onClick = { showVariables = !showVariables }) {
+                Text(stringResource(if (showVariables) R.string.reading_collapse_variables else R.string.reading_more_variables))
+            }
+            Text(
+                stringResource(R.string.reading_body_count, systemPromptValue.text.length),
+                modifier = Modifier.padding(vertical = 14.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (showVariables) {
+            Text(
+                text = stringResource(R.string.assistant_page_available_variables),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                DefaultPlaceholderProvider.placeholders.forEach { (k, info) ->
+                    Tag(
+                        onClick = {
+                            systemPromptValue.insertAtCursor("{{$k}}")
                         }
-                    }
+                    ) {
+                        info.displayName()
+                        Text(": {{$k}}")
                     }
                 }
             }
+        }
+
+        CardGroup {
             switchItem(
                 checked = assistant.allowConversationSystemPrompt,
                 enabled = !assistant.isBuiltIn,
@@ -271,7 +263,7 @@ private fun AssistantPromptContent(
                     ) {
                         Icon(
                             imageVector = HugeIcons.Refresh03,
-                            contentDescription = null,
+                                contentDescription = stringResource(R.string.model_sampling_reset),
                         )
                     }
                 },
@@ -294,9 +286,9 @@ private fun AssistantPromptContent(
                         { Text(stringResource(R.string.assistant_page_message_template_missing_message)) }
                     } else null,
                     textStyle = LocalTextStyle.current.copy(
-                        fontSize = 12.sp,
+                        fontSize = 14.sp,
                         fontFamily = JetbrainsMono,
-                        lineHeight = 16.sp
+                        lineHeight = 21.sp
                     )
                 )
 
@@ -410,9 +402,8 @@ private fun AssistantPromptContent(
                                     )
                                 )
                             },
-                            modifier = Modifier.width(180.dp)
+                            modifier = Modifier.weight(1f),
                         )
-                        Spacer(modifier = Modifier.weight(1f))
                         IconButton(
                             onClick = {
                                 onUpdate(

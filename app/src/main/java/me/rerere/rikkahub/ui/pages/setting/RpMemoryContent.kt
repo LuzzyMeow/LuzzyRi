@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.layout.FlowRow
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import me.rerere.rikkahub.data.datastore.resolvedChatModelId
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,7 +26,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,16 +69,19 @@ internal fun RpMemoryContent(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val memories by vm.memories.collectAsStateWithLifecycle()
     val conversationOptions by vm.conversationOptions.collectAsStateWithLifecycle()
-    val selectedConversation by vm.selectedConversation.collectAsStateWithLifecycle()
+    val loadedConversation by vm.selectedConversation.collectAsStateWithLifecycle()
+    val ownerId by vm.selectedAssistantId.collectAsStateWithLifecycle()
+    val owner = settings.assistants.firstOrNull { it.id.toString() == ownerId }
+    val navController = LocalNavController.current
     val selectedConversationId by vm.selectedConversationId.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
-    LaunchedEffect(initialConversationId) {
-        initialConversationId?.let(vm::selectConversation)
+    val selectedConversation = loadedConversation?.takeIf {
+        it.assistantId == owner?.id && it.id.toString() == selectedConversationId &&
+            (initialConversationId == null || initialConversationId == selectedConversationId)
     }
-    val selectedMemories = remember(memories, selectedConversation) {
-        selectedConversation?.let { conversation ->
-            memories.filter { it.conversationId == conversation.id.toString() }
-        }.orEmpty()
+    val target = resolveRpMemoryTarget(settings, ownerId, initialConversationId, selectedConversation)
+    val selectedMemories = remember(memories, selectedConversation, target) {
+        memories.filter { target?.owns(it) == true && it.conversationId == selectedConversation?.id?.toString() }
     }
     val stats = remember(selectedMemories) { selectedMemories.rpMemoryStats() }
     val messageById = remember(selectedConversation) {
@@ -93,12 +99,17 @@ internal fun RpMemoryContent(
         }
     }
     val currentConversationTitle = selectedConversation?.title?.takeIf { it.isNotBlank() }
-    var confirmClear by remember { mutableStateOf(false) }
-    var pendingDelete by remember { mutableStateOf<RpMemoryEntry?>(null) }
-    var recallQuery by remember(initialConversationId) { mutableStateOf("") }
-    var recallTrace by remember(initialConversationId) { mutableStateOf<RpMemoryRecallTrace?>(null) }
-    var recallTested by remember(initialConversationId) { mutableStateOf(false) }
-    var recallRunning by remember(initialConversationId) { mutableStateOf(false) }
+    var confirmClear by remember(target) { mutableStateOf(false) }
+    var pendingDelete by remember(target, selectedConversationId) { mutableStateOf<RpMemoryEntry?>(null) }
+    var recallQuery by remember(target, selectedConversationId) { mutableStateOf("") }
+    var recallTrace by remember(target, selectedConversationId) { mutableStateOf<RpMemoryRecallTrace?>(null) }
+    var recallTested by remember(target, selectedConversationId) { mutableStateOf(false) }
+    var recallRunning by remember(target, selectedConversationId) { mutableStateOf(false) }
+    val sessionOnly = initialConversationId != null
+    val clearLabel = stringResource(if (sessionOnly) R.string.reading_session_clear else R.string.luzzy_memory_clear)
+    val fillLabel = stringResource(if (sessionOnly) R.string.reading_session_fill else R.string.luzzy_memory_backfill)
+    val actionScope = if (sessionOnly) stringResource(R.string.reading_session_actions)
+        else stringResource(R.string.reading_role_actions, owner?.name.orEmpty())
     val recallScope = rememberCoroutineScope()
     val summaryModel = rememberModelListState(
         modelId = settings.memoryModelId ?: settings.resolvedChatModelId,
@@ -111,19 +122,26 @@ internal fun RpMemoryContent(
         type = ModelType.EMBEDDING,
     )
 
-    if (confirmClear) {
-        AlertDialog(
+    if (confirmClear && target != null) {
+        ReadingDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text(stringResource(R.string.luzzy_memory_clear_confirm_title)) },
-            text = { Text(stringResource(R.string.luzzy_memory_clear_confirm)) },
+            title = {
+                Text(if (sessionOnly) clearLabel else stringResource(R.string.luzzy_memory_clear_confirm_title))
+            },
+            text = {
+                Column {
+                    Text(if (sessionOnly) currentConversationTitle ?: actionScope else actionScope)
+                    Text(stringResource(if (sessionOnly) R.string.reading_session_confirm else R.string.luzzy_memory_clear_confirm))
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        vm.clearAll()
+                        vm.clear(target)
                         confirmClear = false
                     }
                 ) {
-                    Text(stringResource(R.string.luzzy_memory_clear))
+                    Text(clearLabel)
                 }
             },
             dismissButton = {
@@ -135,7 +153,7 @@ internal fun RpMemoryContent(
     }
 
     pendingDelete?.let { entry ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.luzzy_memory_delete_title)) },
             text = { Text(stringResource(R.string.luzzy_memory_delete_confirm)) },
@@ -163,7 +181,21 @@ internal fun RpMemoryContent(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         header?.invoke(this)
-
+        if (target == null && sessionOnly) {
+            item {
+                Text(stringResource(R.string.reading_memory_unavailable), modifier = Modifier.padding(16.dp))
+            }
+            return@LazyColumn
+        }
+        if (!sessionOnly) {
+            item {
+                FormScopeTitle(
+                    title = stringResource(R.string.luzzy_memory_mode_rp),
+                    description = stringResource(R.string.reading_memory_rp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
         if (initialConversationId != null) {
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -287,6 +319,121 @@ internal fun RpMemoryContent(
             }
         }
 
+        if (settings.rpMemory.enabled) {
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    CardGroup(title = { Text(stringResource(R.string.luzzy_memory_stats)) }) {
+                        formItem {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                                StatCell(stringResource(R.string.luzzy_memory_stats_total), stats.total)
+                                StatCell(stringResource(R.string.luzzy_memory_stats_base), stats.base)
+                                StatCell(stringResource(R.string.luzzy_memory_stats_secondary), stats.secondary)
+                                StatCell(stringResource(R.string.luzzy_memory_stats_embedded), stats.embedded)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    CardGroup(title = { Text(stringResource(R.string.luzzy_memory_prediction_title)) }) {
+                        if (conversationOptions.isEmpty()) {
+                            formItem(
+                                supportingContent = {
+                                    Text(stringResource(R.string.luzzy_memory_no_conversation))
+                                },
+                            ) {
+                                Text(stringResource(R.string.luzzy_memory_empty))
+                            }
+                        } else {
+                        if (!sessionOnly) {
+                            formItem(
+                                headlineContent = { Text(stringResource(R.string.luzzy_memory_conversation)) },
+                            ) {
+                                Select(
+                                    options = conversationOptions,
+                                    selectedOption = conversationOptions.firstOrNull { it.id == selectedConversationId },
+                                    onOptionSelected = { option -> option?.let { vm.selectConversation(it.id) } },
+                                    optionToString = { option -> option?.let { "${it.title} (${it.memoryCount})" }.orEmpty() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                selectedConversation?.let { conversation ->
+                                    TextButton(onClick = {
+                                        navController.navigate(Screen.ConversationMemory(conversation.id.toString()))
+                                    }) { Text(stringResource(R.string.reading_session_view)) }
+                                }
+                            }
+                        }
+                            if (compression != null) {
+                                formItem(
+                                    supportingContent = {
+                                        Text(stringResource(R.string.luzzy_memory_prediction_desc))
+                                    },
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            R.string.luzzy_memory_compression_value,
+                                            compression.originalChars,
+                                            compression.compressedChars,
+                                        ),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        stringResource(
+                                            R.string.luzzy_memory_compression_token,
+                                            compression.originalTokens,
+                                            compression.compressedTokens,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = {
+                                            if (compression.originalChars > 0) {
+                                                (compression.compressedChars.toFloat() /
+                                                    compression.originalChars).coerceIn(0f, 1f)
+                                            } else {
+                                                0f
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    Text(
+                                        text = compression.compressionRate?.let { rate ->
+                                            stringResource(R.string.luzzy_memory_rate, rate)
+                                        } ?: stringResource(R.string.luzzy_memory_rate_none),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        stringResource(
+                                            R.string.luzzy_memory_keep_note,
+                                            compression.keepFloors,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+        }
+
+        item {
+            FormScopeTitle(
+                title = stringResource(R.string.reading_memory_shared),
+                description = stringResource(R.string.luzzy_memory_enable_desc),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 CardGroup {
@@ -295,7 +442,6 @@ internal fun RpMemoryContent(
                         onCheckedChange = { enabled ->
                             vm.updateMemorySettings { it.copy(enabled = enabled) }
                         },
-                        supportingContent = { Text(stringResource(R.string.luzzy_memory_enable_desc)) },
                         headlineContent = { Text(stringResource(R.string.luzzy_memory_enable)) },
                     )
                     if (settings.rpMemory.enabled) {
@@ -367,164 +513,6 @@ internal fun RpMemoryContent(
                     onKeepFloors = { value -> vm.updateMemorySettings { it.copy(summaryKeepFloors = value) } },
                     onConcurrency = { value -> vm.updateMemorySettings { it.copy(classicConcurrency = value) } },
                 )
-            }
-
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    CardGroup {
-                        formItem(
-                            headlineContent = { Text(stringResource(R.string.luzzy_memory_backfill)) },
-                            supportingContent = { Text(stringResource(R.string.luzzy_memory_backfill_desc)) },
-                            trailingContent = {
-                                if (progress.running) {
-                                    OutlinedButton(onClick = vm::stopBackfill) {
-                                        Text(stringResource(R.string.luzzy_memory_stop))
-                                    }
-                                } else {
-                                    FilledTonalButton(onClick = vm::startBackfill) {
-                                        Text(stringResource(R.string.luzzy_memory_backfill))
-                                    }
-                                }
-                            },
-                        ) {
-                            if (progress.running || progress.message.isNotBlank()) {
-                                val fraction = if (progress.total > 0) {
-                                    progress.completed.toFloat() / progress.total
-                                } else {
-                                    null
-                                }
-                                if (fraction != null) {
-                                    LinearProgressIndicator(
-                                        progress = { fraction.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                } else if (progress.running) {
-                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                                }
-                                Text(
-                                    text = progress.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        item(
-                            headlineContent = { Text(stringResource(R.string.luzzy_memory_clear)) },
-                            onClick = { confirmClear = true },
-                        )
-                    }
-                }
-            }
-
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    CardGroup(title = { Text(stringResource(R.string.luzzy_memory_stats)) }) {
-                        formItem {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                StatCell(stringResource(R.string.luzzy_memory_stats_total), stats.total)
-                                StatCell(stringResource(R.string.luzzy_memory_stats_base), stats.base)
-                                StatCell(stringResource(R.string.luzzy_memory_stats_secondary), stats.secondary)
-                                StatCell(stringResource(R.string.luzzy_memory_stats_embedded), stats.embedded)
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    CardGroup(title = { Text(stringResource(R.string.luzzy_memory_prediction_title)) }) {
-                        if (conversationOptions.isEmpty()) {
-                            formItem(
-                                supportingContent = {
-                                    Text(stringResource(R.string.luzzy_memory_no_conversation))
-                                },
-                            ) {
-                                Text(stringResource(R.string.luzzy_memory_empty))
-                            }
-                        } else {
-                            formItem(
-                                headlineContent = { Text(stringResource(R.string.luzzy_memory_conversation)) },
-                            ) {
-                                Select(
-                                    options = conversationOptions,
-                                    selectedOption = conversationOptions.firstOrNull {
-                                        it.id == selectedConversationId
-                                    },
-                                    onOptionSelected = { option ->
-                                        option?.let { vm.selectConversation(it.id) }
-                                    },
-                                    optionToString = { option ->
-                                        option?.let {
-                                            buildString {
-                                                if (it.assistantName.isNotBlank()) {
-                                                    append(it.assistantName).append(" · ")
-                                                }
-                                                append(it.title)
-                                                append(" (").append(it.memoryCount).append(")")
-                                            }
-                                        }.orEmpty()
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            if (compression != null) {
-                                formItem(
-                                    supportingContent = {
-                                        Text(stringResource(R.string.luzzy_memory_prediction_desc))
-                                    },
-                                ) {
-                                    Text(
-                                        stringResource(
-                                            R.string.luzzy_memory_compression_value,
-                                            compression.originalChars,
-                                            compression.compressedChars,
-                                        ),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
-                                    Text(
-                                        stringResource(
-                                            R.string.luzzy_memory_compression_token,
-                                            compression.originalTokens,
-                                            compression.compressedTokens,
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    LinearProgressIndicator(
-                                        progress = {
-                                            if (compression.originalChars > 0) {
-                                                (compression.compressedChars.toFloat() /
-                                                    compression.originalChars).coerceIn(0f, 1f)
-                                            } else {
-                                                0f
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    Text(
-                                        text = compression.compressionRate?.let { rate ->
-                                            stringResource(R.string.luzzy_memory_rate, rate)
-                                        } ?: stringResource(R.string.luzzy_memory_rate_none),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Text(
-                                        stringResource(
-                                            R.string.luzzy_memory_keep_note,
-                                            compression.keepFloors,
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             item {
@@ -619,6 +607,39 @@ internal fun RpMemoryContent(
                                         }
                                     },
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+            if (target != null) {
+                item {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FormScopeTitle(title = actionScope, description = stringResource(R.string.luzzy_memory_backfill_desc))
+                        if (progress.running) {
+                            if (progress.total > 0) {
+                                LinearProgressIndicator(
+                                    progress = { (progress.completed.toFloat() / progress.total).coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        if (progress.message.isNotBlank()) {
+                            Text(progress.message, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (progress.running) {
+                                OutlinedButton(onClick = vm::stopBackfill) { Text(stringResource(R.string.luzzy_memory_stop)) }
+                            } else {
+                                FilledTonalButton(onClick = vm::startBackfill) { Text(fillLabel) }
+                                TextButton(onClick = { confirmClear = true }) {
+                                    Text(clearLabel, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }

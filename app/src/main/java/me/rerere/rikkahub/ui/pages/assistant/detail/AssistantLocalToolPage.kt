@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import android.Manifest
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -11,18 +18,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -30,7 +30,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -40,11 +39,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -56,8 +53,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Calendar03
 import me.rerere.hugeicons.stroke.AiMagic
@@ -72,7 +67,6 @@ import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Dice
 import me.rerere.hugeicons.stroke.FileEdit
-import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.GlobalSearch
 import me.rerere.hugeicons.stroke.JavaScript
 import me.rerere.hugeicons.stroke.MessageQuestion
@@ -104,7 +98,6 @@ import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isFloatingChatWindowOn
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionInfo
@@ -155,7 +148,7 @@ fun AssistantLocalToolPage(id: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.assistant_page_tool_list))
                 },
@@ -163,10 +156,6 @@ fun AssistantLocalToolPage(id: String) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -227,8 +216,8 @@ private fun AssistantLocalToolContent(
     val craftAllInstalledText = stringResource(R.string.craft_install_all_done)
     val craftAllFailedText = stringResource(R.string.craft_install_all_partial)
     var craftAppSheetId by remember { mutableStateOf<String?>(null) }
-    var selectedToolGroup by remember { mutableStateOf<String?>(null) }
-    var toolSearch by remember { mutableStateOf("") }
+    var selectedToolGroup by rememberSaveable(assistant.id.toString()) { mutableStateOf<String?>(null) }
+    var toolSearch by rememberSaveable(assistant.id.toString()) { mutableStateOf("") }
     var enableCalendarAfterPermission by remember { mutableStateOf(false) }
     var enableLocationAfterPermission by remember { mutableStateOf(false) }
     var bilibiliLogin by remember { mutableStateOf<BilibiliLoginState?>(null) }
@@ -489,42 +478,39 @@ private fun AssistantLocalToolContent(
     } + if (pythonReady) 1 else 0
     val craftComponentCount = craftApps.size + 1
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(innerPadding)
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        CardGroup {
-            formItem(
-                headlineContent = {
-                    Text(assistant.name, style = MaterialTheme.typography.titleLarge)
-                },
-                supportingContent = {
-                    Text(stringResource(R.string.assistant_tools_catalog_enabled, assistant.localTools.size))
-                },
-                leadingContent = {
-                    UIAvatar(
-                        name = assistant.name,
-                        value = assistant.avatar,
-                        modifier = Modifier.size(44.dp),
-                        shape = MaterialTheme.shapes.medium,
-                    )
-                },
-            ) {}
+    ReadingForm(innerPadding) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UIAvatar(name = assistant.name, value = assistant.avatar, modifier = Modifier.size(48.dp))
+            FormScopeTitle(
+                title = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                description = stringResource(
+                    R.string.assistant_tools_catalog_enabled,
+                    assistant.effectiveLocalTools.count { isLocalToolAvailableForRole(assistant, it) },
+                ),
+                modifier = Modifier.weight(1f),
+            )
         }
         OutlinedTextField(
             value = toolSearch,
             onValueChange = { toolSearch = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            placeholder = { Text(stringResource(R.string.assistant_tools_search)) },
+            label = { Text(stringResource(R.string.assistant_tools_search)) },
+            trailingIcon = if (toolSearch.isNotEmpty() || selectedToolGroup != null) {
+                {
+                    IconButton(onClick = {
+                        toolSearch = ""
+                        selectedToolGroup = null
+                    }) { Icon(HugeIcons.Cancel01, stringResource(R.string.reading_filter_clear)) }
+                }
+            } else null,
         )
-        Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
@@ -555,8 +541,10 @@ private fun AssistantLocalToolContent(
         val craftMatches = craftApps.filter { app ->
             matches(app.name, app.summary + " " + app.capabilities.joinToString(" ") + " " + app.formatsRead.joinToString(" ") + " " + app.formatsWrite.joinToString(" "))
         }
-        val showPresets = groupAllowed("Extensions") && settings.modeInjections.any { it.id in assistant.modeInjectionIds && matches(it.name, null) }
-        val showQuickMessages = groupAllowed("Extensions") && settings.quickMessages.any { it.id in assistant.quickMessageIds && matches(it.title.ifBlank { it.content }, it.content) }
+        val showPresets = groupAllowed("Extensions") &&
+            LuzzyPresetRules.visible(settings.modeInjections).any { matches(it.name, null) }
+        val showQuickMessages = groupAllowed("Extensions") &&
+            settings.quickMessages.any { matches(it.title.ifBlank { it.content }, it.content) }
         val boundSkills = skills.filter { skill -> assistant.hasSkillBinding(skill.name) }
         val showSkills = groupAllowed("Extensions") && boundSkills.any { matches(it.name, it.description) }
         val showStrategy = groupAllowed("Strategy") && matches(stringResource(R.string.assistant_page_tool_strategy_title), stringResource(R.string.assistant_page_tool_strategy_desc))
@@ -573,12 +561,12 @@ private fun AssistantLocalToolContent(
             Triple(option, title, description)
         }.filter { (option, _, _) -> isLocalToolAvailableForRole(assistant, option) }
             .filter { (_, title, description) -> matches(stringResource(title), stringResource(description)) }
-        val showSystem = groupAllowed("System") && systemTools.isNotEmpty()
         val showAgentTeamRpHint = assistant.memoryMode != AssistantMemoryMode.NORMAL &&
             matches(
                 stringResource(R.string.assistant_page_local_tools_agent_team_title),
                 stringResource(R.string.assistant_page_local_tools_agent_team_desc),
             )
+        val showSystem = groupAllowed("System") && (systemTools.isNotEmpty() || showAgentTeamRpHint)
         val showWorldbook = groupAllowed("Code") && LocalToolOption.Worldbook in codeMatches
         val showCraft = groupAllowed("Craft") && craftMatches.isNotEmpty()
         val rpMatches = rpOptions.filter { option ->
@@ -1203,7 +1191,7 @@ private fun ExtensionSubGroup(
                 )
             }
         }
-        Column(modifier = Modifier.padding(start = 54.dp, bottom = 4.dp)) {
+        Column(modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)) {
             content()
         }
     }

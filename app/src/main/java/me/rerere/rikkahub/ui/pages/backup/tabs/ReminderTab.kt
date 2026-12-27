@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.backup.tabs
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +46,10 @@ fun ReminderTab(vm: BackupVM) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        FormScopeTitle(
+            stringResource(R.string.backup_page_reminder),
+            stringResource(R.string.reading_reminder_scope),
+        )
         CardGroup {
             switchItem(
                 checked = config.enabled,

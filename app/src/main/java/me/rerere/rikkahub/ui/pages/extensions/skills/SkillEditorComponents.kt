@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -305,7 +305,7 @@ private fun MetadataFieldDialog(
     val invalidNumberMessage = stringResource(R.string.metadata_tree_invalid_number)
     val invalidJsonMessage = stringResource(R.string.metadata_tree_invalid_json)
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(

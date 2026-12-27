@@ -1,28 +1,25 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.components.ui.IdentityHeader
+import androidx.compose.ui.graphics.Color
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -33,9 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -65,7 +59,6 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.hooks.heroAnimation
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -90,7 +83,8 @@ fun AssistantDetailPage(id: String) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = {
                     AnimatedVisibility(
                         visible = showTitle,
@@ -108,10 +102,6 @@ fun AssistantDetailPage(id: String) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -133,8 +123,8 @@ fun AssistantDetailPage(id: String) {
             }
 
             item {
-                val containerColor = MaterialTheme.colorScheme.primaryContainer
-                val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                val containerColor = Color.Transparent
+                val contentColor = MaterialTheme.colorScheme.primary
                 CardGroup(title = { Text(stringResource(R.string.assistant_detail_group_basics)) }) {
                     item(
                         onClick = { navController.navigate(Screen.AssistantBasic(id)) },
@@ -187,8 +177,8 @@ fun AssistantDetailPage(id: String) {
             }
 
             item {
-                val containerColor = MaterialTheme.colorScheme.primaryContainer
-                val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                val containerColor = Color.Transparent
+                val contentColor = MaterialTheme.colorScheme.primary
                 CardGroup(
                     title = { Text(stringResource(R.string.setting_page_content_tools)) },
                 ) {
@@ -249,64 +239,41 @@ private fun AssistantHeader(
     tags: List<DataTag>,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        UIAvatar(
-            value = assistant.avatar,
-            name = name,
-            shape = MaterialShapes.Cookie12Sided.toShape(),
-            onUpdate = null,
-            modifier = Modifier
-                .size(136.dp)
-                .heroAnimation("assistant_${assistant.id}")
-        )
-
-        Text(
-            text = name,
-            // 名字长短不一，放不下两行时自动缩小字号
-            autoSize = TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 32.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.headlineLargeEmphasized.copy(
-                fontWeight = FontWeight.Black,
-                lineHeight = 1.2.em,
-                lineBreak = LineBreak.Heading,
-            ),
-        )
-
-        if (tags.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                tags.fastForEach { tag ->
-                    HeaderChip(text = tag.name)
+    IdentityHeader(
+        name = name,
+        modifier = modifier.padding(vertical = 10.dp),
+        summary = assistant.systemPrompt.take(100),
+        portrait = {
+            UIAvatar(
+                value = assistant.avatar,
+                name = name,
+                shape = MaterialTheme.shapes.extraLarge,
+                onUpdate = null,
+                modifier = Modifier
+                    .size(88.dp)
+                    .heroAnimation("assistant_${assistant.id}")
+            )
+        },
+        tags = {
+            if (tags.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.fastForEach { tag ->
+                        HeaderChip(text = tag.name)
+                    }
                 }
             }
-        }
-
-        if (assistant.systemPrompt.isNotBlank()) {
-            Text(
-                text = assistant.systemPrompt.take(100),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun HeaderChip(text: String) {
     Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceBright,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Text(
             text = text,

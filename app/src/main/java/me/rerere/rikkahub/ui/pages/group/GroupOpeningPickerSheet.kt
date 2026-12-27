@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.group
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -256,7 +256,7 @@ fun GroupOpeningPickerSheet(
     val htmlMarker = stringResource(R.string.luzzyri_v250_group_opening_html)
     val emptyPreview = stringResource(R.string.luzzyri_v250_group_opening_no_text)
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = { if (!creating) onDismiss() },
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,

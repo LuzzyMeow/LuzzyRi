@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -23,7 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -102,7 +107,7 @@ fun WorkspaceTerminalPage(id: String) {
 
         val pendingCloseTab = terminalState.tabs.firstOrNull { it.id == pendingCloseTabId }
         if (pendingCloseTab != null) {
-            AlertDialog(
+            ReadingDialog(
                 onDismissRequest = { pendingCloseTabId = null },
                 title = {
                     Text(
@@ -175,7 +180,7 @@ private fun WorkspaceTerminalContent(
                             selectedTabIndex = selectedIndex,
                             modifier = Modifier.fillMaxWidth(),
                             edgePadding = 0.dp,
-                            minTabWidth = 160.dp,
+                            minTabWidth = 132.dp,
                             containerColor = MaterialTheme.colorScheme.surface,
                         ) {
                             state.tabs.forEach { tab ->
@@ -190,7 +195,7 @@ private fun WorkspaceTerminalContent(
                                     onClick = { onSelectTab(tab.id) },
                                     modifier = Modifier
                                         .height(48.dp)
-                                        .widthIn(min = 160.dp, max = 240.dp)
+                                        .widthIn(min = 132.dp, max = 240.dp)
                                         .semantics {
                                             contentDescription = tabTitle
                                         },
@@ -213,7 +218,7 @@ private fun WorkspaceTerminalContent(
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = if (isSelected) TextOverflow.Clip else TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
                                         )
                                         val closeDescription = stringResource(
                                             R.string.workspace_terminal_close_tab,
@@ -412,11 +417,14 @@ private fun TerminalExtraKey(
                 } else {
                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
                 },
-                shape = RoundedCornerShape(6.dp),
+                shape = MaterialTheme.shapes.small,
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.labelMedium,
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .wrapContentSize(Alignment.Center)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
         color = if (selected) {
             MaterialTheme.colorScheme.onPrimary
         } else {

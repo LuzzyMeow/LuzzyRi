@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -60,7 +61,8 @@ class MemorySettingsVM(
     val progress = MutableStateFlow(RpMemoryBackfillProgress())
 
     private var backfillJob: Job? = null
-
+    private var refreshJob: Job? = null
+    private var pinnedId: String? = null
     private val conversationsById = MutableStateFlow<Map<String, Conversation>>(emptyMap())
     private val _conversationOptions = MutableStateFlow<List<MemoryConversationOption>>(emptyList())
     val conversationOptions: StateFlow<List<MemoryConversationOption>> = _conversationOptions
@@ -87,7 +89,7 @@ class MemorySettingsVM(
     init {
         viewModelScope.launch {
             memories
-                .map { list -> list.mapTo(HashSet()) { it.conversationId } }
+                .map { list -> list.groupingBy { it.conversationId }.eachCount() }
                 .distinctUntilChanged()
                 .collect { refreshConversations() }
         }
@@ -105,34 +107,53 @@ class MemorySettingsVM(
     }
 
     fun selectAssistant(id: String) {
-        if (selectedAssistantId.value == id) return
+        if (pinnedId != null || selectedAssistantId.value == id || backfillJob?.isActive == true) return
+        progress.value = RpMemoryBackfillProgress()
+        _conversationOptions.value = emptyList()
+        conversationsById.value = emptyMap()
         selectedAssistantId.value = id
         selectedConversationId.value = null
         refreshConversations()
     }
 
-    fun selectConversation(id: String) {
+    suspend fun openConversation(id: String): Boolean {
+        val uuid = Uuid.parseOrNull(id) ?: return false
+        val conversation = conversationRepository.getConversationById(uuid) ?: return false
+        val owner = conversation.assistantId.toString()
+        if (resolveRpMemoryTarget(settingsStore.awaitLoaded(), owner, id, conversation) == null) return false
+        pinnedId = id
+        selectedAssistantId.value = owner
+        conversationsById.value = mapOf(id to conversation)
         selectedConversationId.value = id
-        viewModelScope.launch {
-            val conversation = runCatching { Uuid.parse(id) }.getOrNull()
-                ?.let { conversationRepository.getConversationById(it) }
-            if (conversation != null) {
-                selectedAssistantId.value = conversation.assistantId.toString()
-            }
-            refreshConversations()
-        }
+        refreshConversations()
+        return true
     }
 
-    fun refreshConversations() {
-        viewModelScope.launch {
-            val counts = memories.value.groupingBy { it.conversationId }.eachCount()
-            val ids = counts.keys + listOfNotNull(selectedConversationId.value)
-            val assistantId = selectedAssistantId.value
+    fun selectConversation(id: String) {
+        if (pinnedId != null) return
+        val conversation = conversationsById.value[id] ?: return
+        if (conversation.assistantId.toString() != selectedAssistantId.value) return
+        selectedConversationId.value = id
+        refreshConversations()
+    }
+
+    private fun currentTarget(): RpMemoryTarget? = resolveRpMemoryTarget(
+        settingsStore.settingsFlow.value, selectedAssistantId.value, pinnedId, selectedConversation.value,
+    )
+
+    private fun refreshConversations() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val assistantId = selectedAssistantId.value ?: return@launch
+            val pin = pinnedId
+            val counts = memories.value.filter { it.assistantId == assistantId }
+                .groupingBy { it.conversationId }.eachCount()
+            val ids = if (pin != null) setOf(pin) else counts.keys + listOfNotNull(selectedConversationId.value)
             val loaded = ids.mapNotNull { id ->
-                runCatching { Uuid.parse(id) }.getOrNull()?.let { conversationRepository.getConversationById(it) }
-            }.filter { conversation ->
-                assistantId == null || conversation.assistantId.toString() == assistantId
-            }.associateBy { it.id.toString() }
+                Uuid.parseOrNull(id)?.let { conversationRepository.getConversationById(it) }
+            }.filter { it.assistantId.toString() == assistantId }.associateBy { it.id.toString() }
+            ensureActive()
+            if (selectedAssistantId.value != assistantId || pinnedId != pin) return@launch
             conversationsById.value = loaded
             val options = loaded.values.map { conversation ->
                 val assistantName = settings.value.assistants
@@ -148,7 +169,7 @@ class MemorySettingsVM(
                 )
             }.sortedByDescending { it.updateAt }
             _conversationOptions.value = options
-            if (selectedConversationId.value !in loaded) {
+            if (pin == null && selectedConversationId.value !in loaded) {
                 selectedConversationId.value = options.firstOrNull()?.id
             }
         }
@@ -198,12 +219,11 @@ class MemorySettingsVM(
 
     fun startBackfill() {
         if (backfillJob?.isActive == true) return
-        val assistantId = selectedAssistantId.value?.let {
-            runCatching { Uuid.parse(it) }.getOrNull()
-        }
+        val target = currentTarget() ?: return
+        progress.value = RpMemoryBackfillProgress(running = true)
         backfillJob = viewModelScope.launch {
             try {
-                memoryManager.backfillAll(assistantId) { progress.value = it }
+                memoryManager.backfillAll(target.assistantId, target.conversationId) { progress.value = it }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -222,9 +242,10 @@ class MemorySettingsVM(
     }
 
     fun retryMemory(entry: RpMemoryEntry) {
-        viewModelScope.launch {
+        if (!canEdit(entry) || backfillJob?.isActive == true) return
+        backfillJob = viewModelScope.launch {
             progress.value = RpMemoryBackfillProgress(running = true, message = "正在重新生成记忆")
-            runCatching { memoryManager.retry(entry.id) }
+            runCatching { memoryManager.retry(entry.id) }.also { ensureActive() }
                 .onSuccess {
                     progress.value = RpMemoryBackfillProgress(message = "记忆已重新生成")
                 }
@@ -237,13 +258,21 @@ class MemorySettingsVM(
     }
 
     fun deleteMemory(entry: RpMemoryEntry) {
+        if (!canEdit(entry)) return
         viewModelScope.launch { memoryManager.delete(entry.id) }
     }
 
-    fun clearAll() {
-        val assistantId = selectedAssistantId.value?.let {
-            runCatching { Uuid.parse(it) }.getOrNull()
-        } ?: return
-        viewModelScope.launch { memoryManager.clearAssistant(assistantId) }
+    private fun canEdit(entry: RpMemoryEntry): Boolean =
+        currentTarget()?.owns(entry) == true && entry.conversationId == selectedConversationId.value
+
+    internal fun clear(target: RpMemoryTarget) {
+        if (target != currentTarget() || progress.value.running) return
+        viewModelScope.launch {
+            if (target.conversationId != null) {
+                memoryManager.clearConversation(target.assistantId, target.conversationId)
+            } else {
+                memoryManager.clearAssistant(target.assistantId)
+            }
+        }
     }
 }

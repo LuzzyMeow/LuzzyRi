@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,6 @@ import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,8 +52,6 @@ import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.ui.components.ui.Tag
-import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.ui.components.ToggleSurface
 import org.koin.compose.koinInject
 
@@ -115,7 +113,7 @@ fun McpPickerButton(
         }
     }
     if (showMcpPicker) {
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = { showMcpPicker = false },
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
         ) {
@@ -261,6 +259,7 @@ fun McpPicker(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     colors: ListItemColors = ListItemDefaults.segmentedColors(),
+    header: (@Composable () -> Unit)? = null,
     onUpdateAssistant: (Assistant) -> Unit
 ) {
     val mcpManager = koinInject<McpManager>()
@@ -270,6 +269,7 @@ fun McpPicker(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
     ) {
+        if (header != null) item { header() }
         itemsIndexed(enabledServers, key = { _, server -> server.id }) { index, server ->
             val status by mcpManager.getStatus(server).collectAsStateWithLifecycle(McpStatus.Idle)
             val checked = server.id in assistant.mcpServers
@@ -278,7 +278,7 @@ fun McpPicker(
                 onCheckedChange = {
                     val newServers = assistant.mcpServers.toMutableSet()
                     if (it) newServers.add(server.id) else newServers.remove(server.id)
-                    newServers.removeIf { servers.none { s -> s.id == server.id } } // remove invalid servers
+                newServers.retainAll(servers.mapTo(mutableSetOf()) { serverConfig -> serverConfig.id })
                     onUpdateAssistant(
                         assistant.copy(
                             mcpServers = newServers.toSet()
@@ -308,13 +308,19 @@ fun McpPicker(
                 supportingContent = {
                     Text(
                         text = when (val s = status) {
-                            is McpStatus.Idle -> "Idle"
-                            is McpStatus.Connecting -> "Connecting"
-                            is McpStatus.Connected -> "Connected"
-                            is McpStatus.Reconnecting -> "Reconnecting (${s.attempt}/${s.maxAttempts})"
-                            is McpStatus.Error -> "Error: ${s.message}"
-                            is McpStatus.NeedsAuthorization -> "Needs authorization"
-                            is McpStatus.Authorizing -> "Authorizing"
+                        McpStatus.Idle -> stringResource(R.string.reading_mcp_idle)
+                        McpStatus.Connecting -> stringResource(R.string.reading_mcp_connecting)
+                        McpStatus.Connected -> stringResource(
+                            R.string.reading_mcp_connected,
+                            server.commonOptions.tools.count { it.enable },
+                            server.commonOptions.tools.size,
+                        )
+                        is McpStatus.Reconnecting -> stringResource(
+                            R.string.reading_mcp_reconnecting, s.attempt, s.maxAttempts,
+                        )
+                        is McpStatus.Error -> stringResource(R.string.reading_mcp_failed)
+                        McpStatus.NeedsAuthorization -> stringResource(R.string.reading_mcp_pending)
+                        McpStatus.Authorizing -> stringResource(R.string.reading_mcp_wait)
                         },
                         maxLines = 5,
                         overflow = TextOverflow.Ellipsis,
@@ -325,24 +331,7 @@ fun McpPicker(
                     Switch(checked = checked, onCheckedChange = null)
                 },
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = server.commonOptions.name,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (status == McpStatus.Connected) {
-                        val tools = server.commonOptions.tools
-                        val enabledTools = tools.fastFilter { it.enable }
-                        Tag(
-                            type = TagType.INFO
-                        ) {
-                            Text("${enabledTools.size}/${tools.size} tools")
-                        }
-                    }
-                }
+                Text(server.commonOptions.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

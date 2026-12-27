@@ -187,7 +187,7 @@ private fun LuzzyLaunchScene(
     // 起始帧（introProgress = 0）保持低透明度图标和无标题状态，既能让阻塞后的首帧有品牌
     // 反馈，也不会变成一张静止的完整 logo 画面。
     val imageScale = (0.86f + 0.14f * arrival) * (1f + 0.025f * revealProgress)
-    val cardShape = RoundedCornerShape(40.dp)
+    val cardShape = RoundedCornerShape(36)
 
     Box(
         modifier = Modifier
@@ -272,7 +272,7 @@ private fun LuzzyLaunchScene(
             verticalArrangement = Arrangement.Center,
         ) {
             Box(
-                modifier = Modifier.size(238.dp),
+                modifier = Modifier.size(202.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 LaunchHalo(
@@ -291,9 +291,9 @@ private fun LuzzyLaunchScene(
                             scaleX = imageScale
                             scaleY = imageScale
                         }
-                        .size(150.dp)
+                        .size(128.dp)
                         .shadow(
-                            elevation = 24.dp,
+                            elevation = 10.dp,
                             shape = cardShape,
                             ambientColor = colorScheme.primary.copy(alpha = 0.2f),
                             spotColor = colorScheme.secondary.copy(alpha = 0.14f),
@@ -304,13 +304,13 @@ private fun LuzzyLaunchScene(
                 )
             }
 
-            Spacer(Modifier.height(17.dp))
+            Spacer(Modifier.height(8.dp))
 
             Text(
                 text = "LuzzyRi",
                 color = colorScheme.onBackground,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = (1.1f - 0.55f * titleReveal).sp,
                 modifier = Modifier
                     .offset(y = 9.dp * (1f - titleReveal))
@@ -351,8 +351,14 @@ private fun LaunchHalo(
         val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
         val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
         val arcStart = 208f
-        val arcSweep = 150f * arcProgress
+        val arcSweep = 100f * arcProgress
         val arcAlpha = fadeIn * exitFade
+        drawArc(
+            color = colorScheme.tertiary.copy(alpha = 0.5f * arcAlpha),
+            startAngle = 29f, sweepAngle = 63f * arcProgress, useCenter = false,
+            topLeft = arcTopLeft, size = arcSize,
+            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
+        )
         val arcBrush = Brush.sweepGradient(
             colors = listOf(
                 colorScheme.primary.copy(alpha = 0f),

@@ -1,21 +1,16 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.components.ui.IdentityHeader
+import me.rerere.rikkahub.ui.components.ui.PortraitFrame
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -29,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -43,7 +37,6 @@ import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.files.protectedMediaReferencedBySettings
 import me.rerere.rikkahub.data.ai.compaction.CompactionProfiles
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
@@ -61,7 +54,6 @@ import me.rerere.rikkahub.ui.components.ui.TagsInput
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.hooks.heroAnimation
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.toFixed
 import me.rerere.ui.components.Select
 import org.koin.compose.koinInject
@@ -86,7 +78,7 @@ fun AssistantBasicPage(id: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.assistant_page_tab_basic))
                 },
@@ -94,10 +86,6 @@ fun AssistantBasicPage(id: String) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -137,69 +125,39 @@ internal fun AssistantBasicContent(
     )
 
     val filesManager: FilesManager = koinInject()
-    val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = koinInject()
     val adjustAvatar = useCropLauncher(
         onCroppedImageReady = { uri ->
             // 裁剪器在回调返回后立刻删除临时文件，必须先复制再更新。
             val localUri = filesManager.createProtectedFileCopy(uri, displayName = "avatar.png")
-            localUri?.let {
-                val previousUrl = (assistant.avatar as? Avatar.Image)?.url
-                val nextAssistant = assistant.copy(avatar = Avatar.Image(it.toString()))
-                onUpdate(nextAssistant)
-                if (previousUrl != null && previousUrl != it.toString()) {
-                    val snapshot = settingsStore.settingsFlow.value.let { settings ->
-                        settings.copy(
-                            assistants = settings.assistants.map { item ->
-                                if (item.id == assistant.id) nextAssistant else item
-                            },
-                        )
-                    }
-                    if (previousUrl !in protectedMediaReferencedBySettings(snapshot)) {
-                        filesManager.deleteProtectedMedia(previousUrl)
-                    }
-                }
-            }
+            // AssistantDetailVM checks references only after the settings write succeeds.
+            localUri?.let { onUpdate(assistant.copy(avatar = Avatar.Image(it.toString()))) }
         },
         aspectRatio = 1f,
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(innerPadding)
-            .padding(bottom = 16.dp)
-            .imePadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                UIAvatar(
-                    value = assistant.avatar,
-                    name = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
-                    onUpdate = if (locked) null else { avatar ->
-                        onUpdate(assistant.copy(avatar = avatar))
-                    },
-                    modifier = Modifier
-                        .size(104.dp)
-                        .heroAnimation("assistant_${assistant.id}")
-                )
-                val avatarImage = assistant.avatar as? Avatar.Image
-                if (avatarImage != null && !locked) {
-                    TextButton(onClick = { adjustAvatar(Uri.parse(avatarImage.url)) }) {
+    ReadingForm(innerPadding) {
+        IdentityHeader(
+            name = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+            portrait = {
+                PortraitFrame(Modifier.size(96.dp)) {
+                    UIAvatar(
+                        value = assistant.avatar,
+                        name = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                        onUpdate = if (locked) null else { avatar -> onUpdate(assistant.copy(avatar = avatar)) },
+                        modifier = Modifier.size(80.dp).heroAnimation("assistant_${assistant.id}"),
+                    )
+                }
+            },
+            tags = {
+                val image = assistant.avatar as? Avatar.Image
+                if (image != null && !locked) {
+                    TextButton(onClick = { adjustAvatar(Uri.parse(image.url)) }) {
                         Text(stringResource(R.string.luzzy_adjust_avatar_position))
                     }
                 }
-            }
-        }
-
-        CardGroup {
+            },
+        )
+        CardGroup(title = { Text(stringResource(R.string.reading_identity)) }) {
             formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_name)) },
             ) {
@@ -228,6 +186,91 @@ internal fun AssistantBasicContent(
                     },
                 )
             }
+        }
+
+        CardGroup {
+            switchItem(
+                checked = assistant.useGradientBackground,
+                enabled = !locked,
+                onCheckedChange = {
+                    onUpdate(
+                        assistant.copy(
+                            useGradientBackground = it
+                        )
+                    )
+                },
+                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
+                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
+            )
+
+            if (!assistant.useGradientBackground) {
+                switchItem(
+                    checked = assistant.useAvatarAsBackground,
+                    enabled = !locked,
+                    onCheckedChange = {
+                        onUpdate(
+                            assistant.copy(
+                                useAvatarAsBackground = it
+                            )
+                        )
+                    },
+                    supportingContent = { Text(stringResource(R.string.luzzy_avatar_background_desc)) },
+                    headlineContent = { Text(stringResource(R.string.luzzy_avatar_background)) },
+                )
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.assistant_page_chat_background)) },
+                    supportingContent = { Text(stringResource(R.string.assistant_page_chat_background_desc)) },
+                ) {
+                    BackgroundPicker(
+                        background = assistant.background,
+                        backgroundOpacity = assistant.backgroundOpacity,
+                        enabled = !locked,
+                        onUpdate = { background ->
+                            onUpdate(
+                                assistant.copy(
+                                    background = background
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            if (!assistant.useGradientBackground && assistant.background != null) {
+                val backgroundOpacity = assistant.backgroundOpacity.coerceIn(0f, 1f)
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.assistant_page_background_opacity)) },
+                    supportingContent = { Text(stringResource(R.string.assistant_page_background_opacity_desc)) },
+                    trailingContent = {
+                        Text(
+                            text = stringResource(
+                                R.string.assistant_page_background_opacity_value,
+                                (backgroundOpacity * 100).roundToInt()
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                ) {
+                    Slider(
+                        value = backgroundOpacity,
+                        enabled = !locked,
+                        onValueChange = {
+                            onUpdate(
+                                assistant.copy(
+                                    backgroundOpacity = it.toFixed(2).toFloatOrNull()?.coerceIn(0f, 1f) ?: 1.0f
+                                )
+                            )
+                        },
+                        valueRange = 0f..1f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        CardGroup(title = { Text(stringResource(R.string.reading_reply_style)) }) {
             // 内置鹿溪的工作区固定，只读展示，不再提供改绑入口
             val workspaceLocked = isWorkspaceLocked(assistant)
             val selectedWorkspace = workspaces.find { it.id == assistant.effectiveWorkspaceId()?.toString() }
@@ -235,12 +278,7 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text(stringResource(R.string.assistant_page_workspace)) },
                 supportingContent = {
                     if (workspaceLocked) {
-                        Text(
-                            listOfNotNull(
-                                selectedWorkspace?.name ?: stringResource(R.string.assistant_page_workspace_unbound),
-                                stringResource(R.string.assistant_page_workspace_locked),
-                            ).joinToString(" · ")
-                        )
+                        Text(stringResource(R.string.assistant_page_workspace_locked))
                     } else {
                         Text(stringResource(R.string.assistant_page_workspace_desc))
                     }
@@ -284,9 +322,6 @@ internal fun AssistantBasicContent(
                 supportingContent = { Text(stringResource(R.string.assistant_page_use_assistant_avatar_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_use_assistant_avatar)) },
             )
-        }
-
-        CardGroup {
             formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_chat_model)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_chat_model_desc)) },
@@ -341,7 +376,7 @@ internal fun AssistantBasicContent(
             }
         }
 
-        CardGroup {
+        CardGroup(title = { Text(stringResource(R.string.reading_generation)) }) {
             formItem(
                 headlineContent = { Text(stringResource(R.string.assistant_page_temperature)) },
                 supportingContent = { Text(stringResource(R.string.assistant_page_temperature_warning)) },
@@ -506,18 +541,16 @@ internal fun AssistantBasicContent(
                 OutlinedTextField(
                     value = assistant.maxTokens?.toString() ?: "",
                     onValueChange = { text ->
-                        val tokens = if (text.isBlank()) {
-                            null
-                        } else {
-                            text.toIntOrNull()?.takeIf { it > 0 }
+                        when {
+                            text.isBlank() -> onUpdate(assistant.copy(maxTokens = null))
+                            else -> text.toIntOrNull()?.takeIf { it > 0 }?.let {
+                                onUpdate(assistant.copy(maxTokens = it))
+                            }
                         }
-                        onUpdate(
-                            assistant.copy(
-                                maxTokens = tokens
-                            )
-                        )
                     },
                     modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     placeholder = {
                         Text(stringResource(R.string.assistant_page_max_tokens_no_limit))
                     },
@@ -529,88 +562,6 @@ internal fun AssistantBasicContent(
                         }
                     }
                 )
-            }
-        }
-
-        CardGroup {
-            switchItem(
-                checked = assistant.useGradientBackground,
-                enabled = !locked,
-                onCheckedChange = {
-                    onUpdate(
-                        assistant.copy(
-                            useGradientBackground = it
-                        )
-                    )
-                },
-                supportingContent = { Text(stringResource(R.string.assistant_page_gradient_background_desc)) },
-                headlineContent = { Text(stringResource(R.string.assistant_page_gradient_background)) },
-            )
-
-            if (!assistant.useGradientBackground) {
-                switchItem(
-                    checked = assistant.useAvatarAsBackground,
-                    enabled = !locked,
-                    onCheckedChange = {
-                        onUpdate(
-                            assistant.copy(
-                                useAvatarAsBackground = it
-                            )
-                        )
-                    },
-                    supportingContent = { Text(stringResource(R.string.luzzy_avatar_background_desc)) },
-                    headlineContent = { Text(stringResource(R.string.luzzy_avatar_background)) },
-                )
-                formItem(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_chat_background)) },
-                    supportingContent = { Text(stringResource(R.string.assistant_page_chat_background_desc)) },
-                ) {
-                    BackgroundPicker(
-                        background = assistant.background,
-                        backgroundOpacity = assistant.backgroundOpacity,
-                        enabled = !locked,
-                        onUpdate = { background ->
-                            onUpdate(
-                                assistant.copy(
-                                    background = background
-                                )
-                            )
-                        }
-                    )
-                }
-            }
-
-            if (!assistant.useGradientBackground && assistant.background != null) {
-                val backgroundOpacity = assistant.backgroundOpacity.coerceIn(0f, 1f)
-                formItem(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_background_opacity)) },
-                    supportingContent = { Text(stringResource(R.string.assistant_page_background_opacity_desc)) },
-                    trailingContent = {
-                        Text(
-                            text = stringResource(
-                                R.string.assistant_page_background_opacity_value,
-                                (backgroundOpacity * 100).roundToInt()
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                ) {
-                    Slider(
-                        value = backgroundOpacity,
-                        enabled = !locked,
-                        onValueChange = {
-                            onUpdate(
-                                assistant.copy(
-                                    backgroundOpacity = it.toFixed(2).toFloatOrNull()?.coerceIn(0f, 1f) ?: 1.0f
-                                )
-                            )
-                        },
-                        valueRange = 0f..1f,
-                        steps = 19,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
             }
         }
     }

@@ -71,10 +71,14 @@ class TranslatorVM(
     }
 
     fun updateInputText(text: String) {
+        if (_inputText.value != text && translating.value) cancelTranslation()
         _inputText.value = text
     }
 
     fun updateTargetLanguage(language: Locale) {
+        if (language == targetLanguage.value) return
+        cancelTranslation()
+        _translatedText.value = ""
         updateSettings { it.copy(translateTargetLanguage = language.toLanguageTag()) }
     }
 
@@ -113,14 +117,16 @@ class TranslatorVM(
             try {
                 val settings = settings.value
                 val targetLanguage = targetLanguage.value
+                val request = coroutineContext[Job]
                 translationHandler.translateText(
                     settings = settings,
                     sourceText = inputText,
                     targetLanguage = targetLanguage
                 ) { translatedText ->
-                    _translatedText.value = translatedText
+                    if (currentJob == request) _translatedText.value = translatedText
                 }.collect { /* 结果已经在 onStreamUpdate 里更新 */ }
 
+                if (currentJob != request) return@launch
                 val result = _translatedText.value
                 if (result.isNotBlank()) {
                     settings.getCurrentTranslationModel()?.id?.let { modelId ->
@@ -135,8 +141,7 @@ class TranslatorVM(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                e.printStackTrace()
-                errorFlow.emit(e)
+                if (currentJob == coroutineContext[Job]) errorFlow.emit(e)
             } finally {
                 // 被新任务替换掉时不能把新任务的状态改掉
                 if (currentJob == coroutineContext[Job]) _translating.value = false

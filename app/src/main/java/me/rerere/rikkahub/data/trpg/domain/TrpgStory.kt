@@ -266,9 +266,10 @@ data class StoryDefinitionV1(
             "ending references an unknown chapter"
         }
         require(actions.all { (id, action) -> id == action.actionId }) { "action registry key mismatch" }
-        require(actions.values.map { it.optionId ?: it.actionId }.toSet().size == actions.size) {
-            "duplicate option id"
-        }
+        // 212 validated explicit IDs only. Never rewrite a pinned revision to backfill them.
+        val optionIds = if (forPlayback) actions.values.mapNotNull { it.optionId }
+        else actions.values.map { it.optionId ?: it.actionId }
+        require(optionIds.distinct().size == optionIds.size) { "duplicate option id" }
         require(actions.values.all { action ->
             action.gate?.chapterId == null || chapters.any { it.chapterId == action.gate.chapterId }
         }) { "action references an unknown chapter" }

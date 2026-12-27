@@ -453,7 +453,7 @@ fun ChatMessage(
     val keyboardController = LocalSoftwareKeyboardController.current
     val colorScheme = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.widthIn(max = 740.dp).fillMaxWidth(),
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -476,11 +476,11 @@ fun ChatMessage(
                             value = message.authorAvatarUrl?.takeIf { it.isNotBlank() }
                                 ?.let { Avatar.Image(it) }
                                 ?: Avatar.Dummy,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                         Text(
                             text = message.authorName.orEmpty().ifBlank { stringResource(R.string.assistant_page_default_assistant) },
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1123,8 +1123,8 @@ private fun MessagePartsBlock(
     }
 }
 
-private val BubbleCorner = 20.dp
-private val BubbleTailCorner = 7.dp
+private val BubbleCorner = 19.dp
+private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
 
 /**
@@ -1142,11 +1142,11 @@ private fun ChatMessageBubble(
     val pressProgress by animatePressProgress(interactionSource)
     val corner = lerp(BubbleCorner, BubblePressedCorner, pressProgress)
     val shape = if (role == MessageRole.USER) {
-        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
+        RoundedCornerShape(topStart = corner, topEnd = corner, bottomEnd = BubbleTailCorner, bottomStart = corner)
     } else {
-        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
+        RoundedCornerShape(topStart = corner, topEnd = corner, bottomEnd = corner, bottomStart = BubbleTailCorner)
     }
-    val contentColor = contentColorFor(color)
+    val contentColor = if (role == MessageRole.USER) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     Box(
         modifier = modifier
             .clipDrawing(shape)

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -30,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -326,6 +326,7 @@ internal fun ModelField(
 @Composable
 fun ModelListSheet(
     state: ModelListState,
+    scopeLabel: String? = null,
     onSelect: (Model) -> Unit,
 ) {
     if (!state.visible) return
@@ -344,7 +345,7 @@ fun ModelListSheet(
         }
     }
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = {
             state.close()
         },
@@ -357,6 +358,16 @@ fun ModelListSheet(
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            scopeLabel?.let {
+                Text(
+                    text = it,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             ModelList(
                 currentModel = state.modelId,
                 providers = state.filteredProviders,

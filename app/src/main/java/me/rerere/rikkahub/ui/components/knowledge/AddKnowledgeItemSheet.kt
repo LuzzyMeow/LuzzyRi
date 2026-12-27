@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.knowledge
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -18,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.SheetValue
@@ -212,7 +212,7 @@ fun AddKnowledgeItemSheet(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> addFiles(uris) }
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {

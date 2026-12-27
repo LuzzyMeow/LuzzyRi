@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.extensions
 
+import kotlin.uuid.Uuid
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -28,7 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,10 +42,8 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -147,7 +148,7 @@ fun PromptPage(initialTab: Int = 0, vm: PromptVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 navigationIcon = { BackButton() },
                 title = {
                     Text(
@@ -160,10 +161,6 @@ fun PromptPage(initialTab: Int = 0, vm: PromptVM = koinViewModel()) {
                     )
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -199,15 +196,27 @@ fun PromptPage(initialTab: Int = 0, vm: PromptVM = koinViewModel()) {
                         lorebooks = settings.lorebooks,
                         assistants = settings.assistants,
                         onUpdate = { vm.updateLorebooksWithSync { latest -> latest.copy(lorebooks = it) } },
-                        onAssistantsUpdate = { updated ->
+                        onCommit = { book, changes ->
                             vm.updateLorebooksWithSync { latest ->
-                                val byId = updated.associateBy { it.id }
                                 latest.copy(
-                                    assistants = latest.assistants.map { current ->
-                                        byId[current.id]?.let { next ->
-                                            current.copy(lorebookIds = next.lorebookIds)
-                                        } ?: current
-                                    }
+                                    lorebooks = if (latest.lorebooks.any { it.id == book.id })
+                                        latest.lorebooks.map { if (it.id == book.id) book else it }
+                                    else latest.lorebooks + book,
+                                    assistants = latest.assistants.map { role ->
+                                        when (changes[role.id]) {
+                                            true -> role.copy(lorebookIds = role.lorebookIds + book.id)
+                                            false -> role.copy(lorebookIds = role.lorebookIds - book.id)
+                                            null -> role
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                        onDeleteBook = { id ->
+                            vm.updateLorebooksWithSync { latest ->
+                                latest.copy(
+                                    lorebooks = latest.lorebooks.filterNot { it.id == id },
+                                    assistants = latest.assistants.map { it.copy(lorebookIds = it.lorebookIds - id) },
                                 )
                             }
                         },
@@ -359,7 +368,7 @@ private fun ModeInjectionCard(
     Card(
         onClick = onEdit,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
@@ -392,10 +401,14 @@ private fun ModeInjectionCard(
                 Text(
                     text = injection.name.ifEmpty { stringResource(R.string.prompt_page_unnamed) },
                     style = MaterialTheme.typography.titleMediumEmphasized,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
+                if (injection.content.isNotBlank()) {
+                    Text(injection.content.take(180).trim(), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Tag(type = TagType.INFO) {
@@ -461,7 +474,7 @@ private fun ModeInjectionEditSheet(
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         sheetGesturesEnabled = false,
@@ -644,7 +657,8 @@ private fun LorebookTab(
     lorebooks: List<Lorebook>,
     assistants: List<Assistant>,
     onUpdate: (List<Lorebook>) -> Unit,
-    onAssistantsUpdate: (List<Assistant>) -> Unit,
+    onCommit: (Lorebook, Map<Uuid, Boolean>) -> Unit,
+    onDeleteBook: (Uuid) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
@@ -659,13 +673,9 @@ private fun LorebookTab(
         newList.add(to.index, item)
         onUpdate(newList)
     }
+    var bindingChanges by remember { mutableStateOf<Map<Uuid, Boolean>>(emptyMap()) }
     val editState = useEditState<Lorebook> { edited ->
-        val index = lorebooks.indexOfFirst { it.id == edited.id }
-        if (index >= 0) {
-            onUpdate(lorebooks.toMutableList().apply { set(index, edited) })
-        } else {
-            onUpdate(lorebooks + edited)
-        }
+        onCommit(edited, bindingChanges)
         appScope.launch {
             runCatching {
                 knowledgeRepository.ensureBaseForLorebook(
@@ -715,16 +725,10 @@ private fun LorebookTab(
                     ) { isDragging ->
                         LorebookCard(
                             book = book,
+                            bindings = assistants.count { book.id in it.lorebookIds },
                             modifier = longPressReorder(isDragging),
                             onEdit = { editState.open(book) },
-                            onDelete = {
-                                onUpdate(lorebooks - book)
-                                onAssistantsUpdate(
-                                    assistants.map { assistant ->
-                                        assistant.copy(lorebookIds = assistant.lorebookIds - book.id)
-                                    }
-                                )
-                            }
+                            onDelete = { onDeleteBook(book.id) }
                         )
                     }
                 }
@@ -766,9 +770,8 @@ private fun LorebookTab(
                 book = state,
                 isPersisted = lorebooks.any { it.id == state.id },
                 assistants = assistants,
-                onAssistantsUpdate = onAssistantsUpdate,
                 onDismiss = { editState.dismiss() },
-                onConfirm = { editState.confirm() },
+                onConfirm = { changes -> bindingChanges = changes; editState.confirm() },
                 onEdit = { editState.currentState = it }
             )
         }
@@ -778,6 +781,7 @@ private fun LorebookTab(
 @Composable
 private fun LorebookCard(
     book: Lorebook,
+    bindings: Int,
     modifier: Modifier = Modifier,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -834,7 +838,13 @@ private fun LorebookCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(
+                Text(
+                    stringResource(R.string.ui_script_bound_count, bindings) + " · " +
+                        stringResource(if (book.enabled && book.knowledgeRecallEnabled) R.string.reading_recall_on else R.string.reading_recall_off),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Tag(type = TagType.INFO) {
@@ -897,11 +907,14 @@ private fun LorebookEditSheet(
     book: Lorebook,
     isPersisted: Boolean,
     assistants: List<Assistant>,
-    onAssistantsUpdate: (List<Assistant>) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (Map<Uuid, Boolean>) -> Unit,
     onEdit: (Lorebook) -> Unit
 ) {
+    val initialBindings = remember(book.id) {
+        assistants.filter { book.id in it.lorebookIds }.map { it.id }.toSet()
+    }
+    var bindings by remember(book.id) { mutableStateOf(initialBindings) }
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     val entryEditState = useEditState<PromptInjection.RegexInjection> { edited ->
@@ -913,7 +926,7 @@ private fun LorebookEditSheet(
         }
     }
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         sheetGesturesEnabled = false,
@@ -932,7 +945,7 @@ private fun LorebookEditSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.95f)
-                .padding(16.dp),
+                .imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
@@ -968,20 +981,14 @@ private fun LorebookEditSheet(
                             checked = book.enabled,
                             onCheckedChange = { enabled ->
                                 onEdit(book.copy(enabled = enabled))
-                                if (!enabled) {
-                                    onAssistantsUpdate(
-                                        assistants.map { assistant ->
-                                            assistant.copy(lorebookIds = assistant.lorebookIds - book.id)
-                                        }
-                                    )
-                                }
+                            if (!enabled) bindings = emptySet()
                             }
                         )
                     }
                 )
 
                 Text(
-                    text = stringResource(R.string.worldbook_bound_characters),
+                    text = stringResource(R.string.worldbook_bound_characters) + " · ${bindings.size}",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
@@ -1000,23 +1007,9 @@ private fun LorebookEditSheet(
                     )
                 } else {
                     avatarAssistants.forEach { assistant ->
-                        val selected = book.id in assistant.lorebookIds
+                        val selected = assistant.id in bindings
                         val applySelection = { checked: Boolean ->
-                            onAssistantsUpdate(
-                                assistants.map { item ->
-                                    if (item.id != assistant.id) {
-                                        item
-                                    } else {
-                                        item.copy(
-                                            lorebookIds = if (checked) {
-                                                item.lorebookIds + book.id
-                                            } else {
-                                                item.lorebookIds - book.id
-                                            }
-                                        )
-                                    }
-                                }
-                            )
+                            bindings = if (checked) bindings + assistant.id else bindings - assistant.id
                             if (checked && !book.enabled) {
                                 onEdit(book.copy(enabled = true))
                             }
@@ -1049,7 +1042,7 @@ private fun LorebookEditSheet(
                 if (isPersisted) {
                     WorldbookKnowledgeSection(
                         book = book,
-                        assistant = assistants.firstOrNull { book.id in it.lorebookIds },
+                        assistant = assistants.firstOrNull { it.id in bindings },
                         onBookEdit = onEdit,
                     )
                 } else {
@@ -1113,7 +1106,10 @@ private fun LorebookEditSheet(
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.prompt_page_cancel))
                 }
-                Button(onClick = onConfirm) {
+                Button(onClick = {
+                    val changed = (initialBindings - bindings) + (bindings - initialBindings)
+                    onConfirm(changed.associateWith { it in bindings })
+                }) {
                     Text(stringResource(R.string.prompt_page_confirm))
                 }
             }
@@ -1202,7 +1198,7 @@ private fun RegexInjectionEditDialog(
 ) {
     var newKeyword by remember { mutableStateOf("") }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.prompt_page_edit_entry)) },
         text = {

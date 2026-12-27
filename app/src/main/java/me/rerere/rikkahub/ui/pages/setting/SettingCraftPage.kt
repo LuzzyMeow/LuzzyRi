@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import androidx.compose.material3.FilterChip
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -32,15 +37,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -90,7 +92,6 @@ import java.time.Instant
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -179,6 +180,7 @@ fun SettingCraftPage() {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var appToDelete by remember { mutableStateOf<String?>(null) }
+    var installedOnly by remember { mutableStateOf(false) }
     val installedMessage = stringResource(R.string.craft_install_complete_snackbar)
     val installedAppName = installedAppId?.let { stringResourceForApp(it) }
     val installedCount = state.installed.size
@@ -224,7 +226,7 @@ fun SettingCraftPage() {
     }
 
     error?.let { message ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = vm::dismissError,
             title = { Text(stringResource(R.string.craft_operation_failed)) },
             text = { Text(message.ifBlank { stringResource(R.string.craft_operation_failed) }) },
@@ -237,7 +239,7 @@ fun SettingCraftPage() {
     }
 
     appToDelete?.let { appId ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { appToDelete = null },
             title = { Text(stringResource(R.string.craft_delete_title, stringResourceForApp(appId))) },
             text = { Text(stringResource(R.string.craft_delete_message, stringResourceForApp(appId))) },
@@ -257,16 +259,13 @@ fun SettingCraftPage() {
         )
     }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = { Text(stringResource(R.string.setting_page_craft)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -283,12 +282,18 @@ fun SettingCraftPage() {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "intro") {
-                Text(
-                    text = stringResource(R.string.setting_craft_intro),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            item(key = "library") {
+                FormScopeTitle(
+                    stringResource(R.string.craft_storage_summary, installedCount, formatMegabytes(installedBytes)),
+                    stringResource(R.string.setting_craft_intro),
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !installedOnly, onClick = { installedOnly = false },
+                        label = { Text(stringResource(R.string.reading_all)) })
+                    FilterChip(selected = installedOnly, onClick = { installedOnly = true },
+                        label = { Text(stringResource(R.string.reading_installed)) })
+                }
+                if (installedOnly && installedCount == 0) Text(stringResource(R.string.reading_none_installed))
             }
             item(key = "overview") {
                 CraftBatchOverviewCard(
@@ -310,6 +315,7 @@ fun SettingCraftPage() {
             }
             craftGroups.forEach { group ->
                 val apps = group.appIds.mapNotNull { id -> manifest.apps.firstOrNull { it.id == id } }
+                    .filter { !installedOnly || it.id in state.installed || progress?.appId == it.id }
                 if (apps.isNotEmpty()) {
                     item(key = group.titleRes) {
                         CardGroup(title = { Text(stringResource(group.titleRes)) }) {
@@ -358,20 +364,8 @@ fun SettingCraftPage() {
                 }
             }
             item(key = "footer") {
-                CardGroup {
-                    item(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(
-                                    R.string.craft_storage_summary,
-                                    installedCount,
-                                    formatMegabytes(installedBytes),
-                                )
-                            )
-                        },
-                        supportingContent = { Text(stringResource(R.string.craft_recommendation)) },
-                    )
-                }
+                Text(stringResource(R.string.craft_recommendation), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

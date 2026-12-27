@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.trpg.rules
 
+import me.rerere.rikkahub.data.trpg.domain.ActionGateV1
+import me.rerere.rikkahub.data.trpg.domain.ActionIntentV1
 import me.rerere.rikkahub.data.trpg.domain.Attributes
+import me.rerere.rikkahub.data.trpg.domain.ChapterDefV1
 import me.rerere.rikkahub.data.trpg.domain.ChapterOutcome
 import me.rerere.rikkahub.data.trpg.domain.CheckDegree
 import me.rerere.rikkahub.data.trpg.domain.CheckRequestV1
@@ -9,6 +12,8 @@ import me.rerere.rikkahub.data.trpg.domain.ConditionV1
 import me.rerere.rikkahub.data.trpg.domain.Difficulty
 import me.rerere.rikkahub.data.trpg.domain.PcBuildV1
 import me.rerere.rikkahub.data.trpg.domain.ProjectionV1
+import me.rerere.rikkahub.data.trpg.domain.ResourceKind
+import me.rerere.rikkahub.data.trpg.domain.SaveStateV1
 import me.rerere.rikkahub.data.trpg.domain.StoryDefinitionV1
 import me.rerere.rikkahub.data.trpg.domain.TrpgCheckRules
 import me.rerere.rikkahub.data.trpg.domain.TypedEffectOp
@@ -20,6 +25,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrpgWorldReducerTest {
+    @Test
+    fun sharedSignalsApplyOnlyToTheCurrentChapterAndRespectOtherGates() {
+        val first = TypedEffectV1(TypedEffectOp.CHAPTER_SIGNAL, chapterId = "a", chapterSignal = ChapterOutcome.COMPLETED)
+        val second = first.copy(chapterId = "b", chapterSignal = ChapterOutcome.PARTIAL)
+        val shared = ActionIntentV1(
+            actionId = "cross", fromLocationId = "harbor", gate = ActionGateV1(condition = ConditionV1(minHp = 2)),
+            effects = listOf(second, TypedEffectV1(TypedEffectOp.RESOURCE_DELTA, resource = ResourceKind.HP, delta = -1), first),
+        )
+        val single = shared.copy(actionId = "once", effects = listOf(first))
+        val story = StoryDefinitionV1.starter().copy(
+            initialChapterId = "a",
+            chapters = listOf(
+                ChapterDefV1("a", releaseNodeId = "harbor", successors = listOf("b")),
+                ChapterDefV1("b", releaseNodeId = "harbor", successors = listOf("c")),
+                ChapterDefV1("c", releaseNodeId = "harbor"),
+            ),
+            actions = mapOf("cross" to shared, "once" to single),
+        )
+        val reducer = TrpgWorldReducer(story)
+        val pc = projection()
+        val start = reducer.initialState(pc)
+        fun available(state: SaveStateV1, action: ActionIntentV1) =
+            reducer.availableOptions(state).single { it.actionId == action.actionId }.isAvailable
+        fun reject(state: SaveStateV1, action: ActionIntentV1) {
+            assertFalse(available(state, action))
+            val result = reducer.advance(state, state.playNo, "base", pc, action)
+            assertEquals("FAILED_RULE:OPTION_UNAVAILABLE", (result as ReducerResult.Rejected).message)
+        }
+        reject(start.copy(locationId = "archive"), shared)
+        reject(start.copy(hp = 1), shared)
+        assertTrue(available(start, single))
+        assertTrue(available(start, shared))
+        val a = (reducer.advance(start, 0, "base", pc, shared) as ReducerResult.Applied).plan
+        assertEquals("b", a.openedChapter)
+        assertEquals(start.hp - 1, a.afterState.hp)
+        assertEquals(ChapterOutcome.COMPLETED, a.afterState.chapterOutcomes.single { it.chapterId == "a" }.outcome)
+        assertEquals(ChapterOutcome.ACTIVE, a.afterState.chapterOutcomes.single { it.chapterId == "b" }.outcome)
+        reject(a.afterState, single)
+        assertTrue(available(a.afterState, shared))
+        val b = (reducer.advance(a.afterState, 1, a.afterHash, pc, shared) as ReducerResult.Applied).plan
+        assertEquals("c", b.openedChapter)
+        assertEquals(ChapterOutcome.PARTIAL, b.afterState.chapterOutcomes.single { it.chapterId == "b" }.outcome)
+        assertEquals(a.afterState.chapterOutcomes.single { it.chapterId == "a" }, b.afterState.chapterOutcomes.single { it.chapterId == "a" })
+        reject(b.afterState, shared)
+    }
+
     @Test
     fun playbackSkipsLegacySelfEdgesAndAllowsAnExplicitEarlyEnding() {
         val template = StoryDefinitionV1.starter()

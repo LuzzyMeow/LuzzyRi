@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.theme
 
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,8 +36,8 @@ val LocalThemeComponentOptions = compositionLocalOf { ThemeComponentOptions() }
 
 val LocalThemeShapeOptions = compositionLocalOf { ThemeShapeOptions() }
 
-internal val StudioComposerShape = RoundedCornerShape(17.dp)
-internal val StudioControlShape = RoundedCornerShape(13.dp)
+internal val StudioComposerShape = RoundedCornerShape(24.dp)
+internal val StudioControlShape = RoundedCornerShape(18.dp)
 
 @Serializable
 enum class ColorMode {
@@ -73,8 +74,8 @@ fun RikkahubTheme(
     val typographyOptions = theme.effectiveTypographyOptions()
     val shapeOptions = theme.effectiveShapeOptions()
     val componentOptions = theme.effectiveComponentOptions()
-    val typography = buildThemeTypography(typographyOptions)
-    val shapes = shapeOptions.toShapes()
+    val typography = remember(typographyOptions) { buildThemeTypography(typographyOptions) }
+    val shapes = remember(shapeOptions) { shapeOptions.toShapes() }
 
     // 更新状态栏图标颜色
     val view = LocalView.current

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.mediacreation
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import android.Manifest
 import android.app.Application
 import android.content.ClipData
@@ -12,7 +14,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,7 +58,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +69,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -380,8 +379,10 @@ fun ImageStudioScreen(
                             )
                         }
                     } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            ImageStudioCanvasPane(
+                        var showParameters by rememberSaveable { mutableStateOf(true) }
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        val compactHeight = availableHeight < 440.dp
+                        if (!compactHeight || !showParameters) ImageStudioCanvasPane(
                                 state = state,
                                 actions = actions,
                                 resolveFile = resolveFile,
@@ -394,17 +395,32 @@ fun ImageStudioScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
                             )
-                            ImageStudioComposerPane(
-                                state = state,
-                                actions = actions,
-                                resolveFile = resolveFile,
-                                onOpenModelPicker = { showModelPicker = true },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = availableHeight * 0.52f)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            TextButton(
+                            onClick = { showParameters = !showParameters },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (showParameters) R.string.studio_expand_canvas
+                                    else R.string.studio_show_parameters,
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         }
+                        if (showParameters) {
+                            ImageStudioComposerPane(
+                                    state = state,
+                                    actions = actions,
+                                    resolveFile = resolveFile,
+                                    onOpenModelPicker = { showModelPicker = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                    .then(if (compactHeight) Modifier.weight(1f)
+                                        else Modifier.heightIn(max = (availableHeight - 48.dp) * 0.58f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                        }
+                    }
                     }
                 }
             }
@@ -458,7 +474,8 @@ private fun ImageStudioTopBar(
     val subtitle = state.selectedModel?.let {
         stringResource(R.string.image_studio_model_summary, it.providerLabel, it.displayName)
     } ?: stringResource(R.string.image_studio_subtitle)
-    TopAppBar(
+    ReadingHeader(
+        expanded = false,
         title = {
             Column {
                 Text(
@@ -518,20 +535,20 @@ private fun ImageStudioComposerPane(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
-        Column(
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compact = maxHeight < 260.dp
+            Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(16.dp),
         ) {
             Column(
                 modifier = Modifier
-                    .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .then(if (compact) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState())),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -584,6 +601,7 @@ private fun ImageStudioComposerPane(
             Spacer(Modifier.height(10.dp))
 
             ImageStudioGenerateBar(state, actions)
+            }
         }
     }
 }

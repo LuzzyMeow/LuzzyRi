@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
@@ -7,23 +8,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,7 +35,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -72,7 +67,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -121,7 +115,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.setting_page_preferences_ui))
                 },
@@ -129,10 +123,6 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -143,6 +133,9 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item("chat-preview") {
+                MessageSample(displaySetting, chatFontFamily)
+            }
             item {
                 CardGroup(
                     title = { Text(stringResource(R.string.setting_page_message_display_settings)) },
@@ -339,22 +332,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             steps = 11,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        // 预览放在凹下去的底色里，和设置项本身区分开
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                        ) {
-                            MarkdownBlock(
-                                content = stringResource(R.string.setting_display_page_font_size_preview),
-                                modifier = Modifier.padding(12.dp),
-                                style = LocalTextStyle.current.copy(
-                                    fontSize = LocalTextStyle.current.fontSize * displaySetting.fontSizeRatio,
-                                    lineHeight = LocalTextStyle.current.lineHeight * displaySetting.fontSizeRatio,
-                                    fontFamily = chatFontFamily
-                                )
-                            )
-                        }
+                            MessageSample(displaySetting, chatFontFamily)
                     }
                 }
             }
@@ -484,5 +462,33 @@ private fun deleteCustomChatFontInternal(context: Context, relativePath: String)
     val fontFile = runCatching { File(filesDir, relativePath).canonicalFile }.getOrNull() ?: return
     if (fontFile.path.startsWith("${filesDir.path}${File.separator}")) {
         fontFile.delete()
+    }
+}
+
+@Composable
+private fun MessageSample(display: DisplaySetting, family: FontFamily) {
+    val base = MaterialTheme.typography.bodyLarge
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(R.string.setting_theme_page_preview) + " · ${(display.fontSizeRatio * 100).roundToInt()}%",
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+        )
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = if (display.showAssistantBubble) MaterialTheme.colorScheme.surfaceContainerHigh
+                .copy(alpha = display.bubbleOpacity.coerceIn(0f, 1f)) else MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            MarkdownBlock(
+                content = stringResource(R.string.reading_sample),
+                enableBracketHighlight = display.enableBracketHighlight,
+                modifier = Modifier.padding(14.dp),
+                style = base.copy(
+                    fontSize = base.fontSize * display.fontSizeRatio,
+                    lineHeight = base.lineHeight * display.fontSizeRatio,
+                    fontFamily = family,
+                ),
+            )
+        }
     }
 }

@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.translator
 
+import androidx.compose.material3.Button
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import android.content.ClipData
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
@@ -27,7 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -44,7 +47,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,14 +113,15 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
     val modelMissing = !settings.init && settings.getCurrentTranslationModel() == null
 
     LaunchedEffect(Unit) {
-        vm.errorFlow.collect { error ->
-            toaster.show(error.message ?: errorText, type = ToastType.Error)
+        vm.errorFlow.collect {
+            toaster.show(errorText, type = ToastType.Error)
         }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = {
                     Text(stringResource(R.string.translator_page_title))
                 },
@@ -139,16 +142,16 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
             )
         },
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
+                .consumeWindowInsets(innerPadding).imePadding()
         ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (modelMissing) {
@@ -158,6 +161,8 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                 }
 
                 item(key = "input") {
+                    Text(stringResource(R.string.reading_source), style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(bottom = 8.dp))
                     InputCard(
                         text = inputText,
                         onTextChange = vm::updateInputText,
@@ -187,7 +192,10 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                             }
                             context.startActivity(Intent.createChooser(intent, null))
                         },
-                        onUseAsInput = vm::useResultAsInput,
+                        onUseAsInput = {
+                            vm.useResultAsInput()
+                            scope.launch { listState.animateScrollToItem(0) }
+                        },
                     )
                 }
 
@@ -222,12 +230,12 @@ fun TranslatorPage(vm: TranslatorVM = koinViewModel()) {
                 onLanguageSelected = vm::updateTargetLanguage,
                 translating = translating,
                 canTranslate = inputText.isNotBlank() && !modelMissing,
-                onTranslate = vm::translate,
+                onTranslate = {
+                    vm.translate()
+                    scope.launch { listState.animateScrollToItem(1) }
+                },
                 onCancel = vm::cancelTranslation,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .imePadding()
-                    .offset(y = -ScreenOffset),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
@@ -261,7 +269,7 @@ private fun InputCard(
 ) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.animateContentSize()) {
@@ -271,7 +279,7 @@ private fun InputCard(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text(stringResource(R.string.translator_page_input_placeholder)) },
                 textStyle = adaptiveTextStyle(text),
-                minLines = 3,
+                minLines = 3, maxLines = 10,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
@@ -321,13 +329,9 @@ private fun ResultCard(
     onUseAsInput: () -> Unit,
 ) {
     val hasResult = text.isNotBlank()
-    val containerColor by animateColorAsState(
-        if (hasResult) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
-    )
-
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = containerColor,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -337,8 +341,8 @@ private fun ResultCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = translationLanguageName(targetLanguage),
-                style = MaterialTheme.typography.labelLargeEmphasized,
+                text = stringResource(R.string.reading_result, translationLanguageName(targetLanguage)),
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
 
@@ -398,34 +402,15 @@ private fun TranslateToolbar(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    HorizontalFloatingToolbar(
-        expanded = true,
-        modifier = modifier,
-        colors = CustomColors.floatingToolbarColors,
-        floatingActionButton = {
-            FloatingToolbarDefaults.VibrantFloatingActionButton(
-                onClick = {
-                    when {
-                        translating -> onCancel()
-                        canTranslate -> onTranslate()
-                    }
-                },
-            ) {
-                AnimatedContent(translating) { isTranslating ->
-                    if (isTranslating) {
-                        Icon(HugeIcons.Stop, contentDescription = stringResource(R.string.translator_page_cancel))
-                    } else {
-                        Icon(HugeIcons.Translate, contentDescription = stringResource(R.string.translator_page_translate))
-                    }
-                }
-            }
-        },
+    Row(
+        modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box {
+        Box(Modifier.weight(1f)) {
             TextButton(
                 onClick = { menuExpanded = true },
-                // 默认是 primary，在 vibrant 工具栏上看不清
-                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+                enabled = !translating,
             ) {
                 Icon(
                     imageVector = HugeIcons.LanguageCircle,
@@ -433,7 +418,8 @@ private fun TranslateToolbar(
                     modifier = Modifier.size(ButtonDefaults.IconSize),
                 )
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                Text(translationLanguageName(targetLanguage))
+                Text(translationLanguageName(targetLanguage), Modifier.weight(1f, fill = false),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.width(ButtonDefaults.IconSpacing))
                 Icon(
                     imageVector = HugeIcons.ArrowDown01,
@@ -442,7 +428,7 @@ private fun TranslateToolbar(
                 )
             }
 
-            DropdownMenu(
+            ReadingMenu(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
             ) {
@@ -456,6 +442,13 @@ private fun TranslateToolbar(
                     )
                 }
             }
+        }
+        Button(
+            onClick = if (translating) onCancel else onTranslate,
+            enabled = translating || canTranslate,
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(stringResource(if (translating) R.string.translator_page_cancel else R.string.translator_page_translate))
         }
     }
 }

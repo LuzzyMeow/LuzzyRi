@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.activity
 
+import androidx.compose.foundation.layout.heightIn
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import androidx.compose.material3.HorizontalDivider
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -27,7 +32,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,12 +39,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -180,19 +182,20 @@ class SafeModeActivity : ComponentActivity() {
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     topBar = {
-                        TopAppBar(title = { Text(stringResource(R.string.safe_mode_title)) })
+                        ReadingHeader(title = { Text(stringResource(R.string.safe_mode_title)) }, expanded = false)
                     }
                 ) { innerPadding ->
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
-                            .padding(16.dp),
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.safe_mode_description),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
@@ -220,6 +223,7 @@ class SafeModeActivity : ComponentActivity() {
                             Text(stringResource(R.string.safe_mode_switch_assistant))
                         }
 
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
                         OutlinedButton(
                             onClick = {
                                 val timestamp = LocalDateTime.now()
@@ -293,7 +297,7 @@ class SafeModeActivity : ComponentActivity() {
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f),
+                                    .heightIn(min = 160.dp, max = 360.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant
                                 )
@@ -315,7 +319,7 @@ class SafeModeActivity : ComponentActivity() {
                 }
 
                 if (showImportConfirm) {
-                    AlertDialog(
+                    ReadingDialog(
                         onDismissRequest = { showImportConfirm = false },
                         title = { Text(stringResource(R.string.backup_page_local_backup_import)) },
                         text = { Text(stringResource(R.string.backup_page_import_overwrite_confirm)) },
@@ -342,7 +346,7 @@ class SafeModeActivity : ComponentActivity() {
                 }
 
                 pendingClearKey?.let { key ->
-                    AlertDialog(
+                    ReadingDialog(
                         onDismissRequest = { pendingClearKey = null },
                         title = { Text("Clear ${storedFieldLabel(key)}?") },
                         text = {
@@ -413,7 +417,7 @@ private fun AssistantPickerSheet(
         else settings.assistants.filter { it.tags.any { id -> id in selectedTagIds } }
     }
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {

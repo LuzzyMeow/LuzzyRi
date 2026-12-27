@@ -28,7 +28,7 @@ fun FormItem(
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
@@ -36,12 +36,12 @@ fun FormItem(
             modifier = Modifier.weight(1f)
         ) {
             ProvideTextStyle(
-                value = MaterialTheme.typography.titleSmall
+                value = MaterialTheme.typography.titleMedium
             ) {
                 label()
             }
             ProvideTextStyle(
-                value = MaterialTheme.typography.bodySmall.copy(
+                value = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             ) {

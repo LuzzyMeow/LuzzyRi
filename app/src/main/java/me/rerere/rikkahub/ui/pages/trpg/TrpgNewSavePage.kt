@@ -1,41 +1,37 @@
 package me.rerere.rikkahub.ui.pages.trpg
 
-import androidx.compose.foundation.clickable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -43,12 +39,10 @@ import me.rerere.rikkahub.data.trpg.domain.Difficulty
 import me.rerere.rikkahub.data.trpg.repository.TrpgContentRepository
 import me.rerere.rikkahub.data.trpg.repository.TrpgPcSummary
 import me.rerere.rikkahub.data.trpg.repository.TrpgStorySummary
-import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.StudioPageSurface
+import me.rerere.rikkahub.ui.components.ui.StudioHeading
 import me.rerere.rikkahub.ui.components.ui.StudioSectionHeading
 import me.rerere.rikkahub.ui.components.ui.StudioStatusPanel
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.utils.plus
 import org.koin.compose.koinInject
 
 /**
@@ -84,83 +78,82 @@ fun TrpgNewSavePage() {
     ) { innerPadding, _ ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item("new-save-story-heading") { StudioPageSurface { StudioSectionHeading(stringResource(R.string.trpg_pick_story)) } }
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item("new-save-story-heading") { StudioSectionHeading("01   " + stringResource(R.string.trpg_pick_story)) }
             if (stories.isEmpty()) {
                 item("new-save-no-story") {
-                    StudioPageSurface {
-                        StudioStatusPanel(stringResource(R.string.trpg_no_stories), stringResource(R.string.trpg_no_stories_desc))
+                    StudioStatusPanel(stringResource(R.string.trpg_no_stories), stringResource(R.string.trpg_no_stories_desc)) {
+                        Button(onClick = { navController.navigate(Screen.TrpgStories) }) {
+                            Text(stringResource(R.string.trpg_story_library))
+                        }
                     }
                 }
             } else {
                 items(stories, key = { "story-${it.card.storyCardId}" }) { story ->
-                    StudioPageSurface {
-                        SelectableCard(
-                            title = story.card.title,
-                            subtitle = story.definition?.opening.orEmpty(),
-                            meta = stringResource(R.string.trpg_story_meta, story.saveCount, story.revision?.revision ?: 0),
-                            selected = storyId == story.card.storyCardId,
-                            onClick = { storyId = story.card.storyCardId },
-                        )
-                    }
+                    SaveOptionRow(
+                        title = story.card.title,
+                        subtitle = story.definition?.opening.orEmpty(),
+                        meta = stringResource(R.string.trpg_story_meta, story.saveCount, story.revision?.revision ?: 0),
+                        selected = storyId == story.card.storyCardId,
+                        onClick = { storyId = story.card.storyCardId },
+                    )
                 }
             }
-            item("new-save-pc-heading") { StudioPageSurface { StudioSectionHeading(stringResource(R.string.trpg_pick_pc)) } }
+            item("new-save-pc-heading") { StudioSectionHeading("02   " + stringResource(R.string.trpg_pick_pc)) }
             if (pcs.isEmpty()) {
                 item("new-save-no-pc") {
-                    StudioPageSurface {
-                        StudioStatusPanel(stringResource(R.string.trpg_no_pcs), stringResource(R.string.trpg_no_pcs_desc)) {
-                            Button(onClick = { navController.navigate(Screen.TrpgPcNew) }) {
-                                Text(stringResource(R.string.trpg_create_pc))
-                            }
+                    StudioStatusPanel(stringResource(R.string.trpg_no_pcs), stringResource(R.string.trpg_no_pcs_desc)) {
+                        Button(onClick = { navController.navigate(Screen.TrpgPcNew) }) {
+                            Text(stringResource(R.string.trpg_create_pc))
                         }
                     }
                 }
             } else {
                 items(pcs, key = { "pc-${it.pc.pcId}" }) { pc ->
-                    StudioPageSurface {
-                        SelectableCard(
-                            title = pc.pc.name,
-                            subtitle = "${professionDisplayName(pc.pc.professionId)} · Lv.${pc.level}",
-                            meta = "余额 ${"%.1f".format(pc.balanceUnits / 4.0)} GP",
-                            selected = pcId == pc.pc.pcId,
-                            onClick = { pcId = pc.pc.pcId },
-                        )
-                    }
+                    SaveOptionRow(
+                        title = pc.pc.name,
+                        subtitle = "${professionDisplayName(pc.pc.professionId)} · Lv.${pc.level}",
+                        meta = "余额 ${"%.1f".format(pc.balanceUnits / 4.0)} GP",
+                        selected = pcId == pc.pc.pcId,
+                        onClick = { pcId = pc.pc.pcId },
+                    )
                 }
             }
             item("new-save-difficulty") {
-                StudioPageSurface {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StudioSectionHeading(stringResource(R.string.trpg_pick_difficulty))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Difficulty.entries.forEach { option ->
-                                FilterChip(
-                                    selected = difficulty == option,
-                                    onClick = { difficulty = option },
-                                    label = { Text(option.label()) },
-                                )
-                            }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioSectionHeading("03   " + stringResource(R.string.trpg_pick_difficulty))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Difficulty.entries.forEach { option ->
+                            FilterChip(
+                                selected = difficulty == option,
+                                onClick = { difficulty = option },
+                                label = { Text(option.label()) },
+                            )
                         }
                     }
                 }
             }
             if (error != null) {
                 item("new-save-error") {
-                    StudioPageSurface {
-                        StudioStatusPanel(
-                            stringResource(R.string.trpg_error_title),
-                            error,
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
+                    StudioStatusPanel(
+                        stringResource(R.string.trpg_error_title),
+                        error,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
                 }
             }
             item("new-save-submit") {
-                StudioPageSurface {
+                val selectedStory = stories.firstOrNull { it.card.storyCardId == storyId }
+                val selectedPc = pcs.firstOrNull { it.pc.pcId == pcId }
+                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HorizontalDivider()
+                    StudioHeading(
+                        title = selectedStory?.card?.title ?: stringResource(R.string.trpg_pick_story),
+                        description = (selectedPc?.pc?.name ?: stringResource(R.string.trpg_pick_pc)) + "  ·  " + difficulty.label(),
+                    )
                     Button(
                         onClick = {
                             val story = storyId ?: return@Button
@@ -174,7 +167,7 @@ fun TrpgNewSavePage() {
                             }
                         },
                         enabled = !busy && storyId != null && pcId != null,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text(if (busy) stringResource(R.string.trpg_creating) else stringResource(R.string.trpg_create_save))
                     }
@@ -185,30 +178,24 @@ fun TrpgNewSavePage() {
 }
 
 @Composable
-private fun SelectableCard(
+private fun SaveOptionRow(
     title: String,
     subtitle: String,
     meta: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-    ) {
+    Column {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
-            modifier = Modifier.padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .padding(vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RadioButton(selected = selected, onClick = onClick)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            RadioButton(selected = selected, onClick = null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 if (subtitle.isNotBlank()) {
                     Text(
@@ -219,7 +206,7 @@ private fun SelectableCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(meta, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
     }

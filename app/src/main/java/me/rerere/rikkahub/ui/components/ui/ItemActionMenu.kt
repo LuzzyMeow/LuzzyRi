@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,7 +48,7 @@ fun ItemActionMenu(
                 contentDescription = stringResource(R.string.more_options),
             )
         }
-        DropdownMenu(
+        ReadingMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {

@@ -26,10 +26,11 @@ fun RikkaConfirmDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text(title) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         text = text,
         confirmButton = {
-            FilledTonalButton(onClick = onConfirm, enabled = confirmEnabled) {
+            FilledTonalButton(onClick = onConfirm, enabled = confirmEnabled, shape = MaterialTheme.shapes.medium) {
                 Text(confirmText)
             }
         },

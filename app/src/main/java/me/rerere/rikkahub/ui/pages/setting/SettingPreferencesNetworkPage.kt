@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,11 +13,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -56,7 +56,6 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -104,12 +103,15 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     }
 
     fun saveProxy() {
+        val address = proxyUrlDraft.trim()
+        val account = proxyUsernameDraft
+        val secret = proxyPasswordDraft
         vm.updateSettings {
             it.copy(
                 networkSetting = it.networkSetting.copy(
-                    proxyUrl = proxyUrlDraft,
-                    proxyUsername = proxyUsernameDraft,
-                    proxyPassword = proxyPasswordDraft,
+                    proxyUrl = address,
+                    proxyUsername = account,
+                    proxyPassword = secret,
                 ),
             )
         }
@@ -151,12 +153,9 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     resources.getString(R.string.backup_page_connection_success),
                     type = ToastType.Success,
                 )
-            }.onFailure { error ->
+            }.onFailure {
                 toaster.show(
-                    resources.getString(
-                        R.string.backup_page_connection_failed,
-                        error.message.orEmpty(),
-                    ),
+                    resources.getString(R.string.reading_remote_failed),
                     type = ToastType.Error,
                 )
             }
@@ -165,7 +164,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (proxyDialogVisible) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { proxyDialogVisible = false },
             modifier = Modifier.imePadding(),
             title = {
@@ -226,7 +225,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                                     } else {
                                         HugeIcons.View
                                     },
-                                    contentDescription = null,
+                                contentDescription = stringResource(if (proxyPasswordVisible) R.string.reading_hide else R.string.reading_show),
                                 )
                             }
                         },
@@ -260,14 +259,10 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = { Text(stringResource(R.string.setting_page_preferences_network)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -322,7 +317,7 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                                     )
                                 )
                             },
-                            singleLine = true,
+                            minLines = 2, maxLines = 5,
                         )
                         TextButton(
                             onClick = { updateUserAgent("") },
@@ -358,7 +353,8 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                                         R.string.setting_page_preferences_network_proxy_desc
                                     )
                                 } else {
-                                    proxyUrl
+                                    if (proxyUrl.toProxyOrNull() == null) stringResource(R.string.setting_page_preferences_network_proxy_invalid)
+                                    else stringResource(R.string.reading_proxy_active)
                                 }
                             )
                         },
@@ -369,6 +365,9 @@ fun SettingPreferencesNetworkPage(vm: SettingVM = koinViewModel()) {
                     item(
                         headlineContent = {
                             Text(stringResource(R.string.setting_provider_page_test_connection))
+                        },
+                        supportingContent = {
+                            Text(stringResource(if (proxyTesting) R.string.reading_testing else R.string.reading_proxy_test))
                         },
                         trailingContent = {
                             FilledTonalButton(

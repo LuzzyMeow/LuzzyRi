@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.knowledge
 
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -16,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -491,7 +491,7 @@ private fun TextStyleMenuButton(
             selected = expanded || headingLevel > 0,
             onClick = { expanded = true },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ReadingMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf(
                 R.string.knowledge_note_md_text_style_body to 0,
                 R.string.knowledge_note_md_h1 to 1,

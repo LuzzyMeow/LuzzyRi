@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import androidx.compose.foundation.layout.FlowRow
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,9 +19,7 @@ import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -122,16 +123,13 @@ fun SkillsPage() {
         filteredSkills.groupBy { skillCategoryLabel(it, uncategorized) }
     }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = { Text(stringResource(R.string.skills_page_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -234,6 +232,21 @@ fun SkillsPage() {
                             )
                         }
 
+            item(key = "results") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.reading_skills, filteredSkills.size, groupedSkills.size),
+                        style = MaterialTheme.typography.titleMedium)
+                    if (selectedCategory != null || selectedTag != null || searchQuery.isNotEmpty()) {
+                        TextButton(onClick = { selectedCategory = null; selectedTag = null; searchQuery = "" }) {
+                            Text(stringResource(R.string.reading_clear_filters))
+                        }
+                    }
+                }
+            }
                         item(key = "filters") {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -469,15 +482,14 @@ private fun SkillCard(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    itemVerticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = skill.name,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     skill.version?.takeIf { it.isNotBlank() }?.let {
@@ -486,8 +498,8 @@ private fun SkillCard(
                         }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    itemVerticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Tag {

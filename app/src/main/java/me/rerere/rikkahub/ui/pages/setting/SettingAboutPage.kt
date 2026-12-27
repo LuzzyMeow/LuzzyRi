@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.IdentityHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -8,17 +11,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -40,7 +39,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.center
 import androidx.compose.ui.unit.dp
@@ -63,7 +61,6 @@ import me.rerere.rikkahub.ui.components.ui.drawAppLogo
 import me.rerere.rikkahub.ui.components.ui.logoMorphShape
 import me.rerere.rikkahub.ui.components.ui.rememberAppLogoLayers
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.SoundEffectPlayer
 import me.rerere.rikkahub.utils.UpdateCheckResult
 import me.rerere.rikkahub.utils.UpdateCheckStatus
@@ -124,9 +121,11 @@ fun SettingAboutPage() {
         }
     }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
+                translucent = true,
                 title = {
                     Text(stringResource(R.string.about_page_title))
                 },
@@ -134,10 +133,6 @@ fun SettingAboutPage() {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -168,59 +163,44 @@ fun SettingAboutPage() {
                         targetValue = shapeIndex.toFloat(),
                         animationSpec = MaterialTheme.motionScheme.slowSpatialSpec(),
                     )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, bottom = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(136.dp)
-                                .semantics { contentDescription = "Logo" }
-                                .onGloballyPositioned { logoCoordinates = it }
-                                .graphicsLayer {
-                                    scaleX = logoScale
-                                    scaleY = logoScale
-                                    shape = logoMorphShape(shapePosition)
-                                    clip = true
-                                }
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = LocalIndication.current,
-                                ) {
-                                    val host = hostCoordinates
-                                    val logo = logoCoordinates
-                                    if (host != null && logo != null && host.isAttached && logo.isAttached) {
-                                        onBurst(host.localPositionOf(logo, logo.size.center.toOffset()))
+                    IdentityHeader(
+                        name = stringResource(R.string.app_name),
+                        summary = "v${BuildConfig.VERSION_NAME}  ·  ${BuildConfig.VERSION_CODE}",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp),
+                        portrait = {
+                            Box(
+                                modifier = Modifier
+                                    .size(86.dp)
+                                    .semantics { contentDescription = "Logo" }
+                                    .onGloballyPositioned { logoCoordinates = it }
+                                    .graphicsLayer {
+                                        scaleX = logoScale
+                                        scaleY = logoScale
+                                        shape = logoMorphShape(shapePosition)
+                                        clip = true
                                     }
-                                    soundEffectPlayer.play(soundOptions.random())
-                                    shapeIndex++
-                                }
-                                .drawAppLogo(logoLayers)
-                        )
-
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineLargeEmphasized.copy(
-                                fontWeight = FontWeight.Black,
-                            ),
-                        )
-                    }
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = LocalIndication.current,
+                                    ) {
+                                        val host = hostCoordinates
+                                        val logo = logoCoordinates
+                                        if (host != null && logo != null && host.isAttached && logo.isAttached) {
+                                            onBurst(host.localPositionOf(logo, logo.size.center.toOffset()))
+                                        }
+                                        soundEffectPlayer.play(soundOptions.random())
+                                        shapeIndex++
+                                    }
+                                    .drawAppLogo(logoLayers)
+                            )
+                        },
+                    )
                 }
 
                 item {
                     val containerColor = MaterialTheme.colorScheme.primaryContainer
                     val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     CardGroup {
-                        item(
-                            leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = {
-                                Text("${BuildConfig.VERSION_NAME} / ${BuildConfig.VERSION_CODE}")
-                            },
-                            headlineContent = { Text(stringResource(R.string.about_page_version)) },
-                        )
                         item(
                             onClick = { checkForUpdates() },
                             leadingContent = { CardGroupIcon(HugeIcons.Refresh01, containerColor = containerColor, contentColor = contentColor) },

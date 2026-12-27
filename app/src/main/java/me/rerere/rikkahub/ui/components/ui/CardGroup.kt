@@ -31,7 +31,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -215,13 +214,13 @@ fun cardGroupItemShape(index: Int, count: Int, corner: Dp = CardGroupCorner): Sh
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
-// 列表项开头带圆形底色的图标
+// 默认使用线性图标，仅保留由调用方显式指定的底色。
 @Composable
 fun CardGroupIcon(
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    containerColor: Color = Color.Transparent,
+    contentColor: Color = MaterialTheme.colorScheme.primary,
 ) {
     val animatedContainerColor by animateColorAsState(
         targetValue = containerColor,
@@ -233,14 +232,14 @@ fun CardGroupIcon(
     )
     Box(
         modifier = modifier
-            .size(36.dp)
+            .size(28.dp)
             .background(animatedContainerColor, MaterialTheme.shapes.small),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(22.dp),
             tint = animatedContentColor,
         )
     }
@@ -302,7 +301,7 @@ private fun CardGroupFormItem(
                         verticalArrangement = Arrangement.spacedBy(2.dp * tokens.spacingScale),
                     ) {
                         item.headlineContent?.let { headline ->
-                            ProvideTextStyle(MaterialTheme.typography.bodyLarge, headline)
+                            ProvideTextStyle(MaterialTheme.typography.titleMedium, headline)
                         }
                         item.supportingContent?.let { supporting ->
                             CompositionLocalProvider(
@@ -346,7 +345,9 @@ private fun CardGroupListItem(
     val safeBottomCorner = bottomCorner.coerceAtLeast(0.dp)
 
     ListItem(
-        headlineContent = item.headlineContent ?: {},
+        headlineContent = {
+            item.headlineContent?.let { ProvideTextStyle(MaterialTheme.typography.titleMedium, it) }
+        },
         modifier = item.modifier
             .fillMaxWidth()
             .clip(
@@ -390,13 +391,13 @@ fun CardGroup(
 
     Column(modifier = modifier) {
         if (title != null) {
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                ProvideTextStyle(MaterialTheme.typography.labelLarge) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                ProvideTextStyle(MaterialTheme.typography.titleLarge) {
                     Box(
                         modifier = Modifier
                             .padding(
-                                start = 4.dp * tokens.spacingScale,
-                                top = 8.dp * tokens.spacingScale,
+                                start = 2.dp * tokens.spacingScale,
+                                top = 16.dp * tokens.spacingScale,
                                 bottom = 8.dp * tokens.spacingScale,
                             )
                             .semantics { heading() }
@@ -436,7 +437,10 @@ fun CardGroup(
                         }
                         if (index != count - 1) {
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                modifier = Modifier.padding(
+                                    start = if (item.leadingContent != null) 60.dp else 16.dp, end = 16.dp,
+                                ),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f)
                             )
                         }
                     }

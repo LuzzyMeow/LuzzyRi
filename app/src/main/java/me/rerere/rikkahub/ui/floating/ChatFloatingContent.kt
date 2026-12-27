@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.floating
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
@@ -223,8 +225,9 @@ fun ChatFloatingPanel(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 8.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -237,6 +240,7 @@ fun ChatFloatingPanel(
                     onDismiss = onDismiss,
                 )
                 // 多个审批、横屏或大字体时放不下，中间这段滚动，标题和输入栏始终可见
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (state.preview.isNotEmpty() || state.pendingTools.isNotEmpty() || state.queuedCount > 0) {
                     Column(
                         modifier = Modifier
@@ -282,51 +286,56 @@ private fun PanelHeader(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (state.generating) {
-            ContainedLoadingIndicator(modifier = Modifier.size(40.dp))
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (state.failed) colors.errorContainer else colors.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = state.statusIcon(),
-                    contentDescription = null,
-                    tint = if (state.failed) colors.onErrorContainer else colors.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.generating) {
+                ContainedLoadingIndicator(modifier = Modifier.size(40.dp))
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(if (state.failed) colors.errorContainer else colors.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = state.statusIcon(),
+                        contentDescription = null,
+                        tint = if (state.failed) colors.onErrorContainer else colors.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = state.statusText(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (state.failed) colors.error else colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = state.title.ifBlank { stringResource(R.string.chat_page_new_chat) },
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = state.statusText(),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (state.failed) colors.error else colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        IconButton(onClick = onOpenConversation) {
-            Icon(HugeIcons.Fullscreen, contentDescription = stringResource(R.string.floating_chat_open_conversation))
-        }
-        IconButton(onClick = onCollapse) {
-            Icon(HugeIcons.Remove01, contentDescription = stringResource(R.string.floating_chat_collapse))
-        }
-        IconButton(onClick = onDismiss) {
-            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.floating_chat_close))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            IconButton(onClick = onOpenConversation) {
+                Icon(HugeIcons.Fullscreen, contentDescription = stringResource(R.string.floating_chat_open_conversation))
+            }
+            IconButton(onClick = onCollapse) {
+                Icon(HugeIcons.Remove01, contentDescription = stringResource(R.string.floating_chat_collapse))
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.floating_chat_close))
+            }
         }
     }
 }

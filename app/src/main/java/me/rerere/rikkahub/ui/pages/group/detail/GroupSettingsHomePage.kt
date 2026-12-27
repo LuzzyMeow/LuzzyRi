@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.group.detail
 
+import me.rerere.rikkahub.ui.components.ui.IdentityHeader
+import androidx.compose.ui.graphics.Color
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,19 +13,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -37,9 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -120,7 +115,8 @@ fun GroupSettingsHomePage(groupId: String) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = {
                     AnimatedVisibility(
                         visible = showTitle,
@@ -132,10 +128,6 @@ fun GroupSettingsHomePage(groupId: String) {
                 },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -159,8 +151,8 @@ fun GroupSettingsHomePage(groupId: String) {
             }
 
             item {
-                val containerColor = MaterialTheme.colorScheme.primaryContainer
-                val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                val containerColor = Color.Transparent
+                val contentColor = MaterialTheme.colorScheme.primary
                 CardGroup(title = { Text(stringResource(R.string.assistant_detail_group_basics)) }) {
                     item(
                         onClick = { navController.navigate(Screen.GroupBasic(groupId)) },
@@ -219,8 +211,8 @@ fun GroupSettingsHomePage(groupId: String) {
             }
 
             item {
-                val containerColor = MaterialTheme.colorScheme.primaryContainer
-                val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                val containerColor = Color.Transparent
+                val contentColor = MaterialTheme.colorScheme.primary
                 CardGroup(title = { Text(stringResource(R.string.setting_page_content_tools)) }) {
                     item(
                         onClick = { navController.navigate(Screen.Prompts(0)) },
@@ -341,55 +333,35 @@ private fun GroupHeader(
     onUpdateAvatar: (Avatar) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        UIAvatar(
-            value = group.avatar,
-            name = name,
-            shape = MaterialShapes.Cookie12Sided.toShape(),
-            onUpdate = onUpdateAvatar,
-            modifier = Modifier.size(136.dp),
-        )
-        Text(
-            text = name,
-            autoSize = TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = 32.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.headlineLargeEmphasized.copy(
-                fontWeight = FontWeight.Black,
-                lineHeight = 1.2.em,
-                lineBreak = LineBreak.Heading,
-            ),
-        )
-        if (tags.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                tags.forEach { tag -> GroupHeaderChip(tag.name) }
-            }
-        }
-        val summary = group.description.ifBlank { memberNames.joinToString("、") }
-        if (summary.isNotBlank()) {
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+    IdentityHeader(
+        name = name,
+        modifier = modifier.padding(vertical = 10.dp),
+        summary = group.description.ifBlank { memberNames.joinToString("、") },
+        portrait = {
+            UIAvatar(
+                value = group.avatar,
+                name = name,
+                shape = MaterialTheme.shapes.extraLarge,
+                onUpdate = onUpdateAvatar,
+                modifier = Modifier.size(88.dp),
             )
-        }
-    }
+        },
+        tags = {
+            if (tags.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tags.forEach { tag -> GroupHeaderChip(tag.name) }
+                }
+            }
+        },
+    )
 }
 
 @Composable
 private fun GroupHeaderChip(text: String) {
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceBright) {
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),

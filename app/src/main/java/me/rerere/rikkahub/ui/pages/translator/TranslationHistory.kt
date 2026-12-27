@@ -1,12 +1,12 @@
 package me.rerere.rikkahub.ui.pages.translator
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,7 +53,7 @@ fun TranslationHistoryHeader(
     }
 
     if (showClearDialog) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text(stringResource(R.string.translator_page_clear_history_title)) },
             text = { Text(stringResource(R.string.translator_page_clear_history_message)) },
@@ -91,13 +91,20 @@ fun TranslationHistoryItem(
         Surface(
             onClick = onClick,
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Text(
+                    text = "${translationLanguageName(Locale.forLanguageTag(entry.targetLanguage))} · " +
+                        Instant.ofEpochMilli(entry.createAt).toLocalDateTime(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
                 Text(
                     text = entry.sourceText,
                     style = MaterialTheme.typography.bodyMedium,
@@ -110,13 +117,6 @@ fun TranslationHistoryItem(
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${translationLanguageName(Locale.forLanguageTag(entry.targetLanguage))} · " +
-                        Instant.ofEpochMilli(entry.createAt).toLocalDateTime(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }

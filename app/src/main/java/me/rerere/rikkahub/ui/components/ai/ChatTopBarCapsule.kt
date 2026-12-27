@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.ui.readingGlass
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
@@ -42,7 +43,7 @@ fun ChatTopBarCapsule(
                     .matchParentSize()
                     .graphicsLayer { alpha = backgroundAlpha }
                     .clip(shape)
-                    .chatInputHaze(
+                    .readingGlass(
                         hazeState = hazeState,
                         displaySetting = displaySetting,
                         containerColor = containerColor,

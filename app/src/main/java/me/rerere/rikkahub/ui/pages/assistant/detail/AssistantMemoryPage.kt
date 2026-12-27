@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.foundation.layout.heightIn
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import android.text.format.DateUtils
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -10,18 +14,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -66,7 +67,6 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.memory.resultText
 import me.rerere.rikkahub.ui.pages.setting.MemorySettingsVM
 import me.rerere.rikkahub.ui.pages.setting.RpMemoryContent
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -100,7 +100,7 @@ fun AssistantMemoryPage(id: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.assistant_page_tab_memory))
                 },
@@ -108,17 +108,13 @@ fun AssistantMemoryPage(id: String) {
                     BackButton()
                 },
                 actions = {
-                    if (assistant.memoryMode == AssistantMemoryMode.NORMAL) {
+                    if (assistant.id.toString() == id && assistant.memoryMode == AssistantMemoryMode.NORMAL) {
                         IconButton(onClick = { navController.navigate(Screen.MemoryFile(vm.memoryId, null)) }) {
                             Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.add))
                         }
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -129,41 +125,15 @@ fun AssistantMemoryPage(id: String) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                CardGroup {
-                    item(
-                        headlineContent = { Text(stringResource(R.string.luzzy_memory_mode)) },
-                        supportingContent = {
-                            Text(
-                                stringResource(
-                                    if (assistant.isBuiltIn) {
-                                        R.string.luzzy_memory_builtin_fixed
-                                    } else {
-                                        R.string.luzzy_memory_mode_locked
-                                    }
-                                )
-                            )
-                        },
-                        trailingContent = {
-                            Text(
-                                text = stringResource(
-                                    when (assistant.memoryMode) {
-                                        AssistantMemoryMode.RP -> R.string.luzzy_memory_mode_rp
-                                        AssistantMemoryMode.NORMAL -> R.string.luzzy_memory_mode_normal
-                                    }
-                                ),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                    )
-                }
-            }
+            if (assistant.id.toString() != id) return@Column
 
             when (assistant.memoryMode) {
                 AssistantMemoryMode.RP -> RpMemoryContent(
                     vm = rpVm,
                     modifier = Modifier.fillMaxSize(),
+                    header = {
+                        item { RoleMemoryHeading(assistant, 0) }
+                    },
                     footer = {
                         item {
                             TimeReminderCard(
@@ -192,6 +162,26 @@ fun AssistantMemoryPage(id: String) {
 }
 
 @Composable
+private fun RoleMemoryHeading(assistant: Assistant, fileCount: Int) {
+    val rp = assistant.memoryMode == AssistantMemoryMode.RP
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        FormScopeTitle(
+            title = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+            description = if (rp) stringResource(R.string.reading_memory_rp)
+                else stringResource(R.string.reading_memory_normal, fileCount),
+        )
+        Text(
+            text = listOf(
+                stringResource(if (rp) R.string.luzzy_memory_mode_rp else R.string.luzzy_memory_mode_normal),
+                stringResource(if (assistant.isBuiltIn) R.string.luzzy_memory_builtin_fixed else R.string.luzzy_memory_mode_locked),
+            ).joinToString(" · "),
+            modifier = Modifier.padding(top = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+@Composable
 private fun NormalMemoryTab(
     assistant: Assistant,
     memories: List<MemoryFile>,
@@ -212,6 +202,7 @@ private fun NormalMemoryTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        RoleMemoryHeading(assistant, memories.size)
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             CardGroup {
                 switchItem(
@@ -273,7 +264,7 @@ private fun NormalMemoryTab(
         }
 
         if (memoryGroups.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp)) {
                 ExtensionEmptyState(
                     message = stringResource(R.string.assistant_page_memory_empty),
                     description = stringResource(
@@ -328,7 +319,7 @@ private fun NormalMemoryTab(
                                         }
                                         entries.fastForEach { entry ->
                                             Text(
-                                                text = "· $entry",
+                                            text = entry,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
@@ -340,7 +331,7 @@ private fun NormalMemoryTab(
                                                 relativeTimeOf(memory.updatedAt),
                                             ),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.outline,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 },
@@ -374,7 +365,7 @@ private fun NormalMemoryTab(
         onDismiss = { pendingDeleteMemory = null },
         text = {
             Text(
-                text = pendingDeleteMemory?.path.orEmpty(),
+                text = listOf(assistant.name, pendingDeleteMemory?.path.orEmpty()).joinToString("\n"),
                 maxLines = 8,
                 overflow = TextOverflow.Ellipsis
             )
@@ -393,7 +384,7 @@ private fun TimeReminderCard(
 
     if (showIntervalDialog) {
         val interval = intervalInput.toIntOrNull()?.takeIf { it > 0 }
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showIntervalDialog = false },
             title = { Text(stringResource(R.string.assistant_page_time_reminder_interval)) },
             text = {

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.animation.ValueAnimator
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -34,14 +36,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -821,7 +821,7 @@ internal fun CraftAppSheet(
     var confirmDelete by remember(appId) { mutableStateOf(false) }
     val reducedMotion = remember { !ValueAnimator.areAnimatorsEnabled() }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ReadingSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -888,7 +888,7 @@ internal fun CraftAppSheet(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(stringResource(R.string.craft_delete_title, stringResource(row.titleRes))) },
             text = { Text(stringResource(R.string.craft_delete_message, stringResource(row.titleRes))) },

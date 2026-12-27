@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.backup.components
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.remember
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,7 +40,6 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -161,71 +164,28 @@ internal fun RemoteBackupLayout(
     onBackup: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(true) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
+    Column(
+        Modifier.fillMaxSize().imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .floatingToolbarVerticalNestedScroll(
-                    expanded = expanded,
-                    onExpand = { expanded = true },
-                    onCollapse = { expanded = false },
-                )
-                .verticalScroll(rememberScrollState())
-                // 底部留出悬浮工具栏的位置
-                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
+            modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().weight(1f)
+                .verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             content = content,
         )
-
-        // 键盘弹出时收起，不然会盖住正在输入的那一行
-        AnimatedVisibility(
-            visible = !WindowInsets.isImeVisible,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = -ScreenOffset),
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 0.8f),
-        ) {
-            HorizontalFloatingToolbar(
-                expanded = expanded,
-                colors = CustomColors.floatingToolbarColors,
-                leadingContent = {
-                    IconButton(onClick = onTestConnection) {
-                        Icon(HugeIcons.Connect, stringResource(R.string.backup_page_test_connection))
-                    }
-                },
+        if (!WindowInsets.isImeVisible) {
+            Row(
+                Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Button(
-                    onClick = onBackup,
-                    enabled = !isBackingUp,
-                ) {
-                    if (isBackingUp) {
-                        CircularWavyProgressIndicator(modifier = Modifier.size(ButtonDefaults.IconSize))
-                    } else {
-                        Icon(
-                            imageVector = HugeIcons.CloudUpload,
-                            contentDescription = stringResource(R.string.backup_page_backup_now),
-                            modifier = Modifier.size(ButtonDefaults.IconSize),
-                        )
-                    }
-                    AnimatedVisibility(expanded) {
-                        Row {
-                            Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
-                            Text(
-                                if (isBackingUp) {
-                                    stringResource(R.string.backup_page_backing_up)
-                                } else {
-                                    stringResource(R.string.backup_page_backup_now)
-                                }
-                            )
-                        }
-                    }
+                TextButton(onClick = onTestConnection, enabled = !isBackingUp, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.backup_page_test_connection))
+                }
+                Button(onClick = onBackup, enabled = !isBackingUp, modifier = Modifier.weight(1f)) {
+                    if (isBackingUp) CircularWavyProgressIndicator(Modifier.size(ButtonDefaults.IconSize))
+                    Text(stringResource(if (isBackingUp) R.string.backup_page_backing_up else R.string.backup_page_backup_now))
                 }
             }
         }
@@ -250,7 +210,7 @@ internal fun <T> BackupFilesSheet(
     onRestore: (T) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
@@ -305,7 +265,7 @@ internal fun <T> BackupFilesSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = stringResource(R.string.backup_page_loading_failed, state.error.message ?: ""),
+                            text = stringResource(R.string.reading_remote_failed),
                             color = MaterialTheme.colorScheme.error,
                             textAlign = TextAlign.Center,
                         )
@@ -337,6 +297,27 @@ private fun BackupFileItem(
     onDelete: () -> Unit,
     onRestore: () -> Unit,
 ) {
+    var confirmRestore by remember(info.name, info.lastModified, info.size) { mutableStateOf<Boolean?>(null) }
+    confirmRestore?.let { restore ->
+        val label = stringResource(if (restore) R.string.backup_page_restore else R.string.backup_page_delete)
+        ReadingDialog(
+            onDismissRequest = { confirmRestore = null },
+            title = { Text(label) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(info.name, maxLines = 4)
+                    Text(stringResource(if (restore) R.string.backup_page_import_overwrite_confirm else R.string.reading_remote_remove))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = enabled, onClick = {
+                    confirmRestore = null
+                    if (restore) onRestore() else onDelete()
+                }) { Text(label) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestore = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = cardGroupItemShape(index, count),
@@ -372,14 +353,14 @@ private fun BackupFileItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
-                    onClick = onDelete,
+                    onClick = { confirmRestore = false },
                     enabled = enabled,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Text(stringResource(R.string.backup_page_delete))
                 }
                 FilledTonalButton(
-                    onClick = onRestore,
+                    onClick = { confirmRestore = true },
                     enabled = enabled,
                 ) {
                     if (isRestoring) {

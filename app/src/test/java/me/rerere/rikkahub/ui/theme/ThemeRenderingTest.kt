@@ -245,11 +245,14 @@ class ThemeRenderingTest {
             )
         )
 
-        assertEquals(ThemeComponentOptions(), LuzzyThemePreset.effectiveComponentOptions())
-        assertEquals(ThemeShapeOptions(), LuzzyThemePreset.effectiveShapeOptions())
+        // Keep serialized custom-theme defaults separate from the built-in reading theme.
+        assertEquals(2f, ThemeComponentOptions().shadowElevationDp, 0.001f)
+        assertEquals(17f, ThemeShapeOptions().largeDp, 0.001f)
+        assertEquals(ThemeComponentOptions(shadowElevationDp = 0f), LuzzyThemePreset.effectiveComponentOptions())
+        assertEquals(ThemeShapeOptions(6f, 11f, 16f, 22f, 30f), LuzzyThemePreset.effectiveShapeOptions())
         assertEquals(ThemeSystemOptions(), LuzzyThemePreset.effectiveSystemOptions())
         assertEquals(ThemeTypographyOptions(), LuzzyThemePreset.effectiveTypographyOptions())
-        assertEquals(17f, LuzzyThemePreset.effectiveShapeOptions().toShapes().large.let { shape ->
+        assertEquals(22f, LuzzyThemePreset.effectiveShapeOptions().toShapes().large.let { shape ->
             val outline = shape.createOutline(
                 Size(100f, 100f),
                 LayoutDirection.Ltr,
@@ -257,6 +260,6 @@ class ThemeRenderingTest {
             ) as Outline.Rounded
             outline.roundRect.topLeftCornerRadius.x
         }, 0.01f)
-        assertEquals(17.dp.value, LuzzyThemePreset.effectiveShapeOptions().largeDp, 0.001f)
+        assertEquals(22.dp.value, LuzzyThemePreset.effectiveShapeOptions().largeDp, 0.001f)
     }
 }

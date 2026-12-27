@@ -1,5 +1,16 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import androidx.compose.runtime.derivedStateOf
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.R
+import androidx.compose.ui.res.stringResource
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -14,7 +25,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,7 +43,6 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.ui.webview.WebView
 import me.rerere.ui.webview.rememberWebViewState
@@ -66,13 +75,37 @@ fun WorkspaceFileEditorPage(
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val nav = LocalNavController.current
+    var original by remember(textState) { mutableStateOf("") }
+    var discard by remember(textState) { mutableStateOf(false) }
+    var reload by remember(textState) { mutableStateOf(0) }
+    val dirty by remember(textState) { derivedStateOf {
+        editable && !textState.text.contentEquals(original)
+    } }
+    fun leave() {
+        if (saving) return
+        if (dirty) discard = true else nav.popBackStack()
+    }
+    BackHandler(enabled = dirty || saving) { leave() }
+    if (discard) ReadingDialog(
+        onDismissRequest = { discard = false },
+        title = { Text(stringResource(R.string.reading_discard_title)) },
+        text = { Text(fileName, maxLines = 4, overflow = TextOverflow.Ellipsis) },
+        confirmButton = {
+            TextButton(onClick = { discard = false; nav.popBackStack() }) {
+                Text(stringResource(R.string.reading_discard))
+            }
+        },
+        dismissButton = { TextButton(onClick = { discard = false }) { Text(stringResource(R.string.cancel)) } },
+    )
 
-    LaunchedEffect(id, area, path) {
+    LaunchedEffect(id, area, path, reload) {
         loading = true
         loadError = null
         runCatching {
             repository.readTextForPreview(id, area, path)
         }.onSuccess { content ->
+            original = content
             textState.setTextAndPlaceCursorAtEnd(content)
             loading = false
         }.onFailure {
@@ -83,15 +116,16 @@ fun WorkspaceFileEditorPage(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = {
                     Text(
-                        text = fileName,
+                        text = (if (dirty) "• " else "") + fileName,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
-                navigationIcon = { BackButton() },
+                navigationIcon = { BackButton(onBack = ::leave) },
                 actions = {
                     if (supportsPreview && !loading && loadError == null) {
                         TextButton(onClick = { showPreview = !showPreview }) {
@@ -102,16 +136,18 @@ fun WorkspaceFileEditorPage(
                         TextButton(
                             onClick = {
                                 if (saving) return@TextButton
+                                val submitted = textState.text.toString()
                                 saving = true
                                 scope.launch {
                                     runCatching {
                                         repository.writeText(
                                             id = id,
                                             path = path,
-                                            text = textState.text.toString(),
+                                            text = submitted,
                                             overwrite = true,
                                         )
                                     }.onSuccess {
+                                        original = submitted
                                         toaster.show("已保存", type = ToastType.Success)
                                     }.onFailure {
                                         toaster.show(it.message ?: "保存失败", type = ToastType.Error)
@@ -119,16 +155,12 @@ fun WorkspaceFileEditorPage(
                                     saving = false
                                 }
                             },
-                            enabled = !saving,
+                            enabled = dirty && !saving,
                         ) {
-                            Text("Save")
+                            Text(stringResource(if (saving) R.string.reading_saving else R.string.common_save))
                         }
                     }
                 },
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         containerColor = MaterialTheme.colorScheme.surface,
@@ -149,10 +181,10 @@ fun WorkspaceFileEditorPage(
                     .padding(innerPadding)
                     .padding(16.dp),
             ) {
-                Text(
-                    text = loadError ?: "",
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(loadError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { reload++ }) { Text(stringResource(R.string.skills_page_load_retry)) }
+                }
             }
 
             showPreview -> WorkspaceWebPreview(
@@ -165,14 +197,14 @@ fun WorkspaceFileEditorPage(
                 state = textState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(innerPadding).consumeWindowInsets(innerPadding)
                     .imePadding(),
                 readOnly = !editable,
                 lineLimits = TextFieldLineLimits.MultiLine(),
                 textStyle = LocalTextStyle.current.copy(
                     fontFamily = JetbrainsMono,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
                 ),
             )
         }

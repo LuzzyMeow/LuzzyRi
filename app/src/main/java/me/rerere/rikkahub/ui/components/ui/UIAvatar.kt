@@ -17,12 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -201,7 +199,7 @@ fun UIAvatar(
     }
 
     if (showPickOption) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = {
                 showPickOption = false
             },
@@ -264,7 +262,7 @@ fun UIAvatar(
     }
 
     if (showEmojiPicker) {
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = {
                 showEmojiPicker = false
             },
@@ -284,7 +282,7 @@ fun UIAvatar(
     }
 
     if (showUrlInput) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = {
                 showUrlInput = false
             },

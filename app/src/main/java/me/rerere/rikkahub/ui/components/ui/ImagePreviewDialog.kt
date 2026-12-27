@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.res.stringResource
+import me.rerere.hugeicons.stroke.Cancel01
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -67,9 +74,14 @@ fun ImagePreviewDialog(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .zIndex(1f)
-                    .padding(8.dp),
+                    .navigationBarsPadding().padding(12.dp)
+                    .background(Color.Black.copy(alpha = .72f), MaterialTheme.shapes.extraLarge)
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                IconButton(onClick = onDismissRequest) {
+                    Icon(HugeIcons.Cancel01, stringResource(R.string.cancel), tint = Color.White)
+                }
                 IconButton(
                     onClick = {
                         lifecycleOwner.lifecycleScope.launch {
@@ -92,7 +104,7 @@ fun ImagePreviewDialog(
                         }
                     }
                 ) {
-                    Icon(HugeIcons.Download01, null, tint = Color.White)
+                    Icon(HugeIcons.Download01, stringResource(R.string.common_save), tint = Color.White)
                 }
                 actions(state.currentPage)
             }

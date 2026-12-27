@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.log
 
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.TextButton
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.content.ClipData
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -22,9 +28,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -66,28 +70,35 @@ fun LogPage() {
     val scope = rememberCoroutineScope()
     var logs by remember { mutableStateOf(Logging.getRecentLogs()) }
     val requestLoggingEnabled = settings.requestLoggingEnabled
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) ReadingDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text(stringResource(R.string.reading_clear_logs)) },
+        text = { Text(stringResource(R.string.reading_clear_message, logs.size)) },
+        confirmButton = {
+            TextButton(onClick = {
+                Logging.clear()
+                logs = Logging.getRecentLogs()
+                confirmClear = false
+            }) { Text(stringResource(R.string.delete)) }
+        },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) } },
+    )
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Logs") },
+            ReadingHeader(
+                title = { Text(stringResource(R.string.reading_logs)) },
                 navigationIcon = { BackButton() },
                 actions = {
                     IconButton(
-                        onClick = {
-                            Logging.clear()
-                            logs = Logging.getRecentLogs()
-                        }
+                        onClick = { confirmClear = true }, enabled = logs.isNotEmpty(),
                     ) {
-                        Icon(HugeIcons.Delete01, null)
+                        Icon(HugeIcons.Delete01, stringResource(R.string.reading_clear_logs))
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -119,7 +130,18 @@ private fun UnifiedLogList(
     var selectedLog by remember { mutableStateOf<LogEntry.RequestLog?>(null) }
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
-    val sortedLogs = remember(logs) { logs.sortedByDescending { it.timestamp } }
+    var filter by remember { mutableStateOf(R.string.reading_all) }
+    val sortedLogs = remember(logs, filter) {
+        logs.filter { entry ->
+            when (filter) {
+                R.string.reading_requests -> entry is LogEntry.RequestLog
+                R.string.reading_events -> entry is LogEntry.TextLog
+                R.string.reading_failed -> entry is LogEntry.RequestLog &&
+                    (entry.error != null || (entry.responseCode ?: 0) >= 400)
+                else -> true
+            }
+        }.sortedByDescending { it.timestamp }
+    }
 
     LazyColumn(
         modifier = modifier,
@@ -133,6 +155,15 @@ private fun UnifiedLogList(
             )
         }
 
+        item("filters") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(R.string.reading_all, R.string.reading_requests, R.string.reading_failed, R.string.reading_events).forEach { label ->
+                    FilterChip(selected = filter == label, onClick = { filter = label },
+                        label = { Text(stringResource(label)) })
+                }
+            }
+            if (sortedLogs.isEmpty()) Text(stringResource(R.string.reading_no_results))
+        }
         items(sortedLogs, key = { it.id }, contentType = { it.javaClass.simpleName }) { log ->
             when (log) {
                 is LogEntry.RequestLog -> RequestLogCard(
@@ -149,7 +180,7 @@ private fun UnifiedLogList(
     }
 
     selectedLog?.let { log ->
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = { selectedLog = null },
             sheetState = sheetState
         ) {
@@ -434,7 +465,7 @@ private fun HeaderItem(key: String, value: String) {
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = value,
+            text = if (key.contains(Regex("(?i)authorization|cookie|key|token|secret")) ) "••••" else value,
             style = MaterialTheme.typography.bodySmall,
             fontFamily = JetbrainsMono
         )
@@ -457,7 +488,7 @@ private fun TextLogCard(log: LogEntry.TextLog) {
                 ) {
                     Text(
                         text = log.tag,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )

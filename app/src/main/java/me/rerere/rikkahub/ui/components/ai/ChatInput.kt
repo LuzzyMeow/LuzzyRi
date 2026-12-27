@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
+import me.rerere.rikkahub.ui.components.ui.readingGlass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -48,7 +52,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.BasicAlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -280,23 +283,19 @@ fun ChatInput(
                 onResume = onResumeMessageQueue,
             )
             leadingContent?.invoke()
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
+            Box(
+                Modifier.fillMaxWidth()
+                    .shadow(if (composerFocused) 6.dp else 3.dp, containerShape)
                     .clip(containerShape)
-                    .chatInputHaze(
-                        hazeState = hazeState,
-                        displaySetting = settings.displaySetting,
-                        containerColor = containerColor,
-                        shape = containerShape,
-                    ),
-                shape = containerShape,
-                tonalElevation = 0.dp,
-                border = BorderStroke(1.dp, composerBorder),
-                color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else containerColor,
+                    .border(if (composerFocused) 1.5.dp else 1.dp, composerBorder, containerShape)
             ) {
+                Box(
+                    Modifier.matchParentSize().readingGlass(
+                        hazeState, settings.displaySetting, containerColor, containerShape,
+                    )
+                )
                 Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (voiceState.phase != VoicePhase.Off) {
@@ -331,6 +330,15 @@ fun ChatInput(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        ActionIconButton(
+                            onClick = onMoreClick
+                        ) {
+                            Icon(
+                                imageVector = moreIcon,
+                                contentDescription = moreContentDescription ?: stringResource(R.string.more_options)
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
@@ -378,15 +386,6 @@ fun ChatInput(
                                     onClick = onShowBackgroundTasks,
                                 )
                             }
-                        }
-
-                        ActionIconButton(
-                            onClick = onMoreClick
-                        ) {
-                            Icon(
-                                imageVector = moreIcon,
-                                contentDescription = moreContentDescription ?: stringResource(R.string.more_options)
-                            )
                         }
 
                         if (enabled && !voiceState.isActive && (asrState.isAvailable || asrState.isRecording)) {
@@ -457,7 +456,7 @@ private fun SendButton(
 ) {
     val showStop = loading && empty
     val canInteract = enabled || showStop
-    val shape = MaterialTheme.shapes.medium
+    val shape = RoundedCornerShape(50)
     val containerColor = when {
         showStop -> MaterialTheme.colorScheme.errorContainer
         empty || !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
@@ -479,10 +478,6 @@ private fun SendButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .testTag("chat_send_button")
             .clip(shape)
             .combinedClickable(
@@ -494,7 +489,10 @@ private fun SendButton(
             )
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale
+                scaleY = 1f + (1f - scale) * 0.28f
+            },
             shape = shape,
             color = containerColor,
             content = {},
@@ -877,7 +875,7 @@ private fun QuickMessageButton(
             expanded = !expanded
         }) {
         Icon(HugeIcons.Zap, null)
-        DropdownMenu(
+        ReadingMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             modifier = Modifier

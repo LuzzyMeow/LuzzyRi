@@ -1,33 +1,35 @@
 package me.rerere.rikkahub.ui.pages.history
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,15 +38,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlin.uuid.Uuid
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.hugeicons.stroke.CheckList
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.GlobalSearch
 import me.rerere.hugeicons.stroke.MessageAdd01
@@ -65,11 +73,11 @@ import me.rerere.rikkahub.ui.pages.group.newChatDestinationFor
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
+import me.rerere.rikkahub.utils.toLocalTime
 import me.rerere.ui.components.RikkaConfirmDialog
 import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-import kotlin.uuid.Uuid
 
 @Composable
 fun HistoryPage(vm: HistoryVM = koinViewModel()) {
@@ -99,54 +107,41 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
         selectedIds = selectedIds?.let { if (id in it) it - id else it + id }
     }
 
-    Scaffold(
+    val zone = ZoneId.systemDefault()
+    val days = remember(conversations, zone) {
+        conversations.groupBy { if (it.isPinned) null else it.updateAt.atZone(zone).toLocalDate() }
+    }
+    val today = LocalDate.now(zone)
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    ReadingScaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                translucent = true,
+                scrollBehavior = scroll,
                 title = {
-                    val selected = selectedIds
-                    if (selected != null) {
-                        Text(stringResource(R.string.history_page_selected_count, selected.size))
-                    } else {
-                        Text(stringResource(R.string.history_page_title))
-                    }
+                    val count = selectedIds?.size
+                    Text(
+                        if (count == null) stringResource(R.string.history_page_title)
+                        else stringResource(R.string.history_page_selected_count, count),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
                 navigationIcon = {
-                    BackButton()
-                },
-                actions = {
-                    if (selectedIds == null) {
-                        IconButton(
-                            onClick = {
-                                navController.navigate(Screen.MessageSearch)
-                            }
-                        ) {
-                            Icon(
-                                HugeIcons.GlobalSearch,
-                                contentDescription = stringResource(R.string.history_page_search_messages)
-                            )
-                        }
-                        if (conversations.isNotEmpty()) {
-                            val selectLabel = stringResource(R.string.history_page_select)
-                            Tooltip(tooltip = { Text(selectLabel) }) {
-                                IconButton(onClick = { selectedIds = emptySet() }) {
-                                    Icon(HugeIcons.CheckList, contentDescription = selectLabel)
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                showDeleteAllDialog = true
-                            }
-                        ) {
-                            Icon(
-                                HugeIcons.Delete01,
-                                contentDescription = stringResource(R.string.history_page_delete_all),
-                                // 破坏性操作单独用错误色，和旁边的搜索、多选区分开
-                                tint = MaterialTheme.colorScheme.error,
-                            )
+                    if (selectedIds == null) BackButton() else {
+                        IconButton(onClick = { selectedIds = null }) {
+                            Icon(HugeIcons.Cancel01, stringResource(R.string.history_page_exit_selection))
                         }
                     }
-                }
+                },
+                actions = {
+                    if (selectedIds == null && conversations.isNotEmpty()) {
+                        TextButton(onClick = { selectedIds = emptySet() }) {
+                            Text(stringResource(R.string.history_page_select))
+                        }
+                    }
+                },
             )
         },
         bottomBar = {
@@ -164,8 +159,34 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     ) { contentPadding ->
         LazyColumn(
             contentPadding = contentPadding + PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.Top,
         ) {
+            item("find") {
+                if (selectedIds == null) {
+                    assistant?.name?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = it,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                    Surface(
+                        onClick = { navController.navigate(Screen.MessageSearch) },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(HugeIcons.GlobalSearch, null, tint = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.history_page_search_messages))
+                        }
+                    }
+                }
+            }
             if (conversations.isEmpty()) {
                 item("empty-history") {
                     StudioDestination(
@@ -181,34 +202,63 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                                 NewChatDestination.OpenPlainNewChat -> navigateToChatPage(navController)
                             }
                         },
+                        modifier = Modifier.padding(top = 24.dp),
                         emphasized = true,
                     )
                 }
             }
-            items(conversations, key = { it.id }) { conversation ->
-                val selected = selectedIds
-                ConversationItem(
-                    conversation = conversation,
-                    selected = selected?.let { conversation.id in it },
-                    onClick = {
-                        if (selected != null) {
-                            toggleSelection(conversation.id)
-                        } else {
-                            navigateToChatPage(navController, conversation.id)
-                        }
-                    },
-                    onLongClick = {
-                        if (selected != null) {
-                            toggleSelection(conversation.id)
-                        } else {
-                            selectedIds = setOf(conversation.id)
-                        }
-                    },
-                    onTogglePin = { vm.togglePinStatus(conversation.id) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItem()
-                )
+            days.forEach { (day, entries) ->
+                item("day-$day") {
+                    Text(
+                        when (day) {
+                            null -> stringResource(R.string.pinned_chats)
+                            today -> stringResource(R.string.chat_page_today)
+                            today.minusDays(1) -> stringResource(R.string.chat_page_yesterday)
+                            else -> day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+                        },
+                        modifier = Modifier.padding(top = 28.dp, bottom = 8.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                items(entries, key = { it.id.toString() }) { conversation ->
+                    val selected = selectedIds
+                    ConversationItem(
+                        conversation = conversation,
+                        selected = selected?.let { conversation.id in it },
+                        onClick = {
+                            if (selected != null) {
+                                toggleSelection(conversation.id)
+                            } else {
+                                navigateToChatPage(navController, conversation.id)
+                            }
+                        },
+                        onLongClick = {
+                            if (selected != null) {
+                                toggleSelection(conversation.id)
+                            } else {
+                                selectedIds = setOf(conversation.id)
+                            }
+                        },
+                        onTogglePin = { vm.togglePinStatus(conversation.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem()
+                    )
+                }
+            }
+            if (conversations.isNotEmpty() && selectedIds == null) {
+                item("clear") {
+                    TextButton(
+                        onClick = { showDeleteAllDialog = true },
+                        modifier = Modifier.padding(top = 24.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(HugeIcons.Delete01, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.history_page_delete_all_conversations))
+                    }
+                }
             }
         }
     }
@@ -229,7 +279,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     }
 
     if (showDeleteAllDialog) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showDeleteAllDialog = false },
             title = { Text(stringResource(R.string.history_page_delete_all_conversations)) },
             text = { Text(stringResource(R.string.history_page_delete_all_confirmation)) },
@@ -325,63 +375,50 @@ private fun ConversationItem(
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
 ) {
-    val shape = MaterialTheme.shapes.large
-    Surface(
-        color = if (selected == true) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-        shape = shape,
-        modifier = modifier
-            .clip(shape)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = stringResource(R.string.history_page_select),
-            )
-    ) {
-        ListItem(
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            headlineContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (conversation.isPinned) {
-                        Icon(
-                            imageVector = HugeIcons.Pin,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+    val colors = MaterialTheme.colorScheme
+    Column(modifier) {
+        HorizontalDivider(color = colors.outlineVariant)
+        Surface(
+            color = if (selected == true) colors.primaryContainer else colors.surface,
+            modifier = Modifier
+                .semantics { if (selected != null) this.selected = selected }
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                    onLongClickLabel = stringResource(R.string.history_page_select),
+                ),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f).padding(start = 4.dp), Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = conversation.title.ifBlank { stringResource(R.string.history_page_new_conversation) }
-                            .trim(),
-                        maxLines = 2,
+                        conversation.title.trim().ifBlank { stringResource(R.string.history_page_new_conversation) },
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    Text(
+                        if (conversation.isPinned) conversation.updateAt.toLocalDateTime()
+                        else conversation.updateAt.toLocalTime(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (selected == true) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    )
                 }
-            },
-            supportingContent = {
-                Text(conversation.createAt.toLocalDateTime())
-            },
-            trailingContent = {
                 if (selected != null) {
-                    Checkbox(checked = selected, onCheckedChange = null)
+                    Checkbox(checked = selected, onCheckedChange = null, modifier = Modifier.size(48.dp))
                 } else {
-                    IconButton(
-                        onClick = onTogglePin
-                    ) {
+                    IconButton(onClick = onTogglePin) {
                         Icon(
                             if (conversation.isPinned) HugeIcons.PinOff else HugeIcons.Pin,
-                            contentDescription = if (conversation.isPinned) {
-                                stringResource(R.string.history_page_unpin)
-                            } else {
-                                stringResource(R.string.history_page_pin)
-                            }
+                            stringResource(if (conversation.isPinned) R.string.history_page_unpin else R.string.history_page_pin),
+                            tint = if (conversation.isPinned) colors.primary else colors.onSurfaceVariant,
                         )
                     }
                 }
             }
-        )
+        }
     }
 }

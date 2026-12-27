@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.update
 
+import androidx.compose.foundation.layout.FlowRow
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -18,7 +20,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,7 +131,7 @@ fun UpdateDownloadSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
     ) {
@@ -222,7 +223,7 @@ fun UpdateDownloadSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = manager::pause) {
                                 Text(stringResource(R.string.luzzy_update_sheet_pause))
                             }
@@ -244,7 +245,7 @@ fun UpdateDownloadSheet(
                             text = stringResource(R.string.luzzy_update_sheet_paused),
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { manager.start(download) }) {
                                 Text(stringResource(R.string.luzzy_update_sheet_resume))
                             }
@@ -305,7 +306,7 @@ fun UpdateDownloadSheet(
                                 Text(stringResource(R.string.luzzy_update_sheet_open_settings))
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = install) {
                                 Text(stringResource(R.string.luzzy_update_sheet_install))
                             }
@@ -339,7 +340,7 @@ fun UpdateDownloadSheet(
                                 totalBytes = current.totalBytes,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { manager.retry(download) }) {
                                 Text(
                                     stringResource(

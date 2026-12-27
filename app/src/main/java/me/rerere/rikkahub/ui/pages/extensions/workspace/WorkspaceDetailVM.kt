@@ -151,16 +151,12 @@ class WorkspaceDetailVM(
         refresh()
     }
 
-    fun goUp() {
+    fun goUp() = goToParent(state.value.path.substringBeforeLast('/', missingDelimiterValue = ""))
+
+    fun goToParent(parent: String) {
         val path = state.value.path
-        if (path.isBlank()) return
-        _state.update {
-            it.copy(
-                path = path.substringBeforeLast('/', missingDelimiterValue = ""),
-                entries = emptyList(),
-                error = null,
-            )
-        }
+        if (!isWorkspaceParent(path, parent)) return
+        _state.update { it.copy(path = parent, entries = emptyList(), error = null) }
         refresh()
     }
 
@@ -177,10 +173,12 @@ class WorkspaceDetailVM(
                     area = state.value.area,
                     path = state.value.path,
                 )
+                ensureActive()
                 _state.update { it.copy(entries = entries, loading = false) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                ensureActive()
                 _state.update {
                     it.copy(
                         entries = emptyList(),
@@ -418,3 +416,8 @@ sealed interface WorkspaceTerminalEntry {
     data class Result(val result: WorkspaceCommandResult) : WorkspaceTerminalEntry
     data class Error(val message: String) : WorkspaceTerminalEntry
 }
+
+internal fun isWorkspaceParent(path: String, parent: String): Boolean =
+    path.isNotBlank() && (parent.isEmpty() || (
+        path.startsWith("$parent/") && parent.split('/').none { it.isBlank() || it == "." || it == ".." || '\\' in it }
+    ))

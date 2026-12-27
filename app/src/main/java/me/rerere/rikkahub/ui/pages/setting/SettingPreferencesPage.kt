@@ -1,12 +1,14 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.StudioDestination
+import androidx.compose.material3.HorizontalDivider
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -22,8 +24,6 @@ import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.CardGroup
-import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.utils.plus
 
@@ -32,9 +32,10 @@ fun SettingPreferencesPage() {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = {
                     Text(stringResource(R.string.setting_page_preferences))
                 },
@@ -42,10 +43,6 @@ fun SettingPreferencesPage() {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -54,37 +51,42 @@ fun SettingPreferencesPage() {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            item {
-                val containerColor = MaterialTheme.colorScheme.primaryContainer
-                val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.SettingPreferencesNotification) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Notification01, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_desc)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingPreferencesGeneral) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Settings03, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_general)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_preferences_general_desc)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingPreferencesUI) },
-                        leadingContent = { CardGroupIcon(HugeIcons.PaintBoard, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_ui)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_preferences_ui_desc)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingPreferencesNetwork) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Internet, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_network)) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_preferences_network_desc)) },
-                    )
-                }
+            item("SettingPreferencesNotification") {
+                StudioDestination(
+                    HugeIcons.Notification01,
+                    stringResource(R.string.setting_page_preferences_notification),
+                    stringResource(R.string.setting_page_preferences_notification_desc),
+                    onClick = { navController.navigate(Screen.SettingPreferencesNotification) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            item("SettingPreferencesGeneral") {
+                StudioDestination(
+                    HugeIcons.Settings03,
+                    stringResource(R.string.setting_page_preferences_general),
+                    stringResource(R.string.setting_page_preferences_general_desc),
+                    onClick = { navController.navigate(Screen.SettingPreferencesGeneral) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            item("SettingPreferencesUI") {
+                StudioDestination(
+                    HugeIcons.PaintBoard,
+                    stringResource(R.string.setting_page_preferences_ui),
+                    stringResource(R.string.setting_page_preferences_ui_desc),
+                    onClick = { navController.navigate(Screen.SettingPreferencesUI) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            item("SettingPreferencesNetwork") {
+                StudioDestination(
+                    HugeIcons.Internet,
+                    stringResource(R.string.setting_page_preferences_network),
+                    stringResource(R.string.setting_page_preferences_network_desc),
+                    onClick = { navController.navigate(Screen.SettingPreferencesNetwork) },
+                )
             }
         }
     }

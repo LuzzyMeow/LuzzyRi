@@ -1,17 +1,18 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.ui.components.RikkaConfirmDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -124,35 +125,22 @@ fun TextArea(
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelLarge
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
                 ) {
                     if (enableFullscreen) {
-                        Icon(
-                            imageVector = HugeIcons.Fullscreen,
-                            contentDescription = stringResource(R.string.text_area_fullscreen_edit),
-                            modifier = Modifier
-                                .onClick(onClick = {
-                                    isFullScreen = true
-                                })
-                                .size(24.dp)
-                        )
+                        IconButton(onClick = { isFullScreen = true }) {
+                            Icon(HugeIcons.Fullscreen, stringResource(R.string.text_area_fullscreen_edit))
+                        }
                     }
 
                     if (enabled && !readOnly) {
-                        Icon(
-                            imageVector = HugeIcons.FileImport,
-                            contentDescription = stringResource(R.string.text_area_import_from_file),
-                            modifier = Modifier
-                                .onClick(onClick = {
-                                    filePickerLauncher.launch(supportedFileTypes)
-                                })
-                                .size(24.dp)
-                        )
+                        IconButton(onClick = { filePickerLauncher.launch(supportedFileTypes) }) {
+                            Icon(HugeIcons.FileImport, stringResource(R.string.text_area_import_from_file))
+                        }
                     }
                 }
             }
@@ -199,49 +187,62 @@ private fun FullScreenTextEditor(
         mutableStateOf(state.text.toString())
     }
 
+    var discard by remember { mutableStateOf(false) }
+    fun closeEditor() {
+        if (editable && editingText != state.text.toString()) discard = true else onDismiss()
+    }
     BasicAlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::closeEditor,
         properties = DialogProperties(
             usePlatformDefaultWidth = false
         ),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Bottom
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Bottom,
         ) {
             Surface(
                 modifier = Modifier
                     .widthIn(max = 800.dp)
-                    .fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+                    .fillMaxSize(),
+                color = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.large,
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(8.dp)
+                        .imePadding()
+                        .padding(12.dp)
                         .fillMaxSize(),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (editable) {
-                        Row {
-                            TextButton(
-                                onClick = {
-                                    state.setTextAndPlaceCursorAtEnd(editingText)
-                                    onDismiss()
-                                }
-                            ) {
-                                Text(stringResource(R.string.text_area_save))
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = ::closeEditor) { Text(stringResource(R.string.cancel)) }
+                        Text(
+                            text = label,
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (editable) {
+                            TextButton(onClick = {
+                                state.setTextAndPlaceCursorAtEnd(editingText)
+                                onDismiss()
+                            }) { Text(stringResource(R.string.text_area_save)) }
                         }
                     }
                     TextField(
                         value = editingText,
                         onValueChange = { editingText = it },
-                        enabled = editable,
                         readOnly = !editable,
                         modifier = Modifier
-                            .imePadding()
-                            .fillMaxSize(),
+                            .weight(1f)
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         placeholder = if (placeholder.isNotEmpty()) {
                             { Text(placeholder) }
@@ -259,4 +260,12 @@ private fun FullScreenTextEditor(
             }
         }
     }
+    RikkaConfirmDialog(
+        show = discard,
+        title = stringResource(R.string.knowledge_note_discard_title),
+        confirmText = stringResource(R.string.knowledge_note_discard_confirm),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = { discard = false; onDismiss() },
+        onDismiss = { discard = false },
+    ) { Text(stringResource(R.string.reading_changes_lost)) }
 }

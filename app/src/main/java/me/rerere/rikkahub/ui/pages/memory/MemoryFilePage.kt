@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.memory
 
+import androidx.compose.material3.HorizontalDivider
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,23 +10,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -49,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.ui.toast.ToastType
-import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -61,8 +58,6 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.MemoryFileSimilarity
 import me.rerere.rikkahub.data.ai.memoryRecallTestSnippet
 import me.rerere.rikkahub.data.ai.runMemoryRecallTest
-import me.rerere.rikkahub.data.datastore.findModelById
-import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.MemoryWriteResult
@@ -73,7 +68,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.rememberUserSettingsState
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.toLocalDateTime
@@ -115,7 +109,11 @@ fun MemoryFilePage(memoryId: String, path: String?) {
     // 别名输入框里还没加进列表的那个
     var draftAliasInput by rememberSaveable { mutableStateOf("") }
     var draftBody by rememberSaveable { mutableStateOf("") }
-    var showDeleteDialog by remember { mutableStateOf(false) }
+    var editingVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteVersion by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val conflictMessage = stringResource(R.string.reading_file_changed)
 
     val pathConflictMessage = stringResource(R.string.memory_file_page_path_conflict)
 
@@ -138,13 +136,20 @@ fun MemoryFilePage(memoryId: String, path: String?) {
     val currentSize = remember(file) { file?.content?.toByteArray()?.size ?: 0 }
     val draftSize = draftContent.toByteArray().size
     val draftContentValid = draftSize <= MemoryFile.MAX_BYTES || draftSize <= currentSize
-    val canSave = draftContentValid && if (isNew) draftPathValid else draftContent != unchangedContent
+    val changed = if (isNew) {
+        draftPath.isNotEmpty() || draftTitle.isNotEmpty() || draftDescription.isNotEmpty() ||
+            draftAliases.isNotEmpty() || draftAliasInput.isNotEmpty() || draftBody.isNotEmpty()
+    } else draftContent != unchangedContent
+    val stale = !isNew && editing && state !is MemoryFileState.Loading &&
+        (editingVersion == null || editingVersion != file?.version)
+    val canSave = !saving && draftContentValid && if (isNew) draftPathValid else changed && !stale && file != null && editingVersion != null
 
     fun onSaved(result: MemoryWriteResult) {
+        saving = false
         when (result) {
             is MemoryWriteResult.Success -> if (isNew) navController.popBackStack() else editing = false
             is MemoryWriteResult.Conflict -> toaster.show(
-                message = pathConflictMessage,
+                message = if (isNew) pathConflictMessage else conflictMessage,
                 type = ToastType.Error,
             )
 
@@ -152,12 +157,19 @@ fun MemoryFilePage(memoryId: String, path: String?) {
         }
     }
 
-    // 编辑已有文件时，返回是放弃修改回到详情，而不是离开页面
-    BackHandler(enabled = editing && !isNew) { editing = false }
+    fun leaveEditor() {
+        if (isNew) navController.popBackStack() else editing = false
+    }
+    fun requestExit() {
+        if (saving) return
+        if (changed) confirmDiscard = true else leaveEditor()
+    }
+    BackHandler(enabled = editing) { requestExit() }
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                expanded = !editing,
                 title = {
                     Text(
                         text = (file?.title ?: MemoryFile(path = path ?: draftPath, content = "", updatedAt = 0).title)
@@ -172,9 +184,9 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                     }
                 },
                 navigationIcon = {
-                    if (editing && !isNew) {
+                    if (editing) {
                         FilledTonalIconButton(
-                            onClick = { editing = false },
+                            onClick = ::requestExit,
                             shapes = IconButtonDefaults.shapes(),
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -194,10 +206,12 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                         TextButton(
                             enabled = canSave,
                             onClick = {
+                                if (saving) return@TextButton
+                                saving = true
                                 if (isNew) {
                                     vm.create(draftPath, draftContent, ::onSaved)
                                 } else {
-                                    vm.save(draftContent, ::onSaved)
+                                    vm.save(draftContent, editingVersion ?: return@TextButton, ::onSaved)
                                 }
                             },
                         ) {
@@ -206,6 +220,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                     } else if (file != null) {
                         IconButton(
                             onClick = {
+                                editingVersion = file.version
                                 draftTitle = file.title
                                 draftDescription = file.description
                                 draftAliases = file.aliases
@@ -219,7 +234,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                                 contentDescription = stringResource(R.string.edit),
                             )
                         }
-                        IconButton(onClick = { showDeleteDialog = true }) {
+                        IconButton(onClick = { deleteVersion = file.version }) {
                             Icon(
                                 imageVector = HugeIcons.Delete01,
                                 contentDescription = stringResource(R.string.delete),
@@ -228,10 +243,6 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -240,6 +251,9 @@ fun MemoryFilePage(memoryId: String, path: String?) {
         when {
             editing -> MemoryFileEditor(
                 innerPadding = innerPadding,
+                byteSize = draftSize,
+                stale = stale,
+                saving = saving,
                 path = draftPath.takeIf { isNew },
                 onPathChange = { draftPath = it },
                 pathValid = draftPathValid,
@@ -260,7 +274,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
             file != null -> MemoryFileDetail(
                 innerPadding = innerPadding,
                 file = file,
-                recallContent = { MemoryRecallTestCard(files = files) },
+                recallContent = { MemoryRecallTestCard(files = files, memoryId = memoryId) },
             )
 
             state is MemoryFileState.Missing -> Box(
@@ -280,15 +294,31 @@ fun MemoryFilePage(memoryId: String, path: String?) {
     }
 
     RikkaConfirmDialog(
-        show = showDeleteDialog,
+        show = confirmDiscard,
+        title = stringResource(R.string.knowledge_note_discard_title),
+        confirmText = stringResource(R.string.knowledge_note_discard_confirm),
+        dismissText = stringResource(R.string.cancel),
+        onConfirm = {
+            confirmDiscard = false
+            leaveEditor()
+        },
+        onDismiss = { confirmDiscard = false },
+    ) { Text(stringResource(R.string.reading_changes_lost)) }
+
+    RikkaConfirmDialog(
+        show = deleteVersion != null,
         title = stringResource(R.string.confirm_delete),
         confirmText = stringResource(R.string.confirm),
         dismissText = stringResource(R.string.cancel),
         onConfirm = {
-            showDeleteDialog = false
-            vm.delete { navController.popBackStack() }
+            deleteVersion?.let { version ->
+                vm.delete(version) { result ->
+                    if (result is MemoryWriteResult.Success) navController.popBackStack() else onSaved(result)
+                }
+            }
+            deleteVersion = null
         },
-        onDismiss = { showDeleteDialog = false },
+        onDismiss = { deleteVersion = null },
         text = {
             Text(text = file?.path.orEmpty())
         }
@@ -301,49 +331,27 @@ private fun MemoryFileDetail(
     file: MemoryFile,
     recallContent: @Composable () -> Unit = {},
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(innerPadding)
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        CardGroup {
-            item(
-                overlineContent = { Text(stringResource(R.string.memory_file_page_last_updated)) },
-                headlineContent = { Text(Instant.ofEpochMilli(file.updatedAt).toLocalDateTime()) },
+    ReadingForm(innerPadding) {
+        Text(
+            text = stringResource(R.string.memory_file_page_last_updated) + " · " +
+                Instant.ofEpochMilli(file.updatedAt).toLocalDateTime(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (file.description.isNotEmpty()) {
+            Text(file.description, style = MaterialTheme.typography.titleMedium)
+        }
+        if (file.aliases.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.memory_file_page_aliases) + " · " + file.aliases.joinToString(", "),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.bodyMedium,
             )
-            if (file.description.isNotEmpty()) {
-                item(
-                    overlineContent = { Text(stringResource(R.string.memory_file_page_summary)) },
-                    headlineContent = { Text(file.description) },
-                )
-            }
-            if (file.aliases.isNotEmpty()) {
-                item(
-                    overlineContent = { Text(stringResource(R.string.memory_file_page_aliases)) },
-                    headlineContent = { Text(file.aliases.joinToString(", ")) },
-                )
-            }
-            if (file.body.isNotBlank()) {
-                formItem {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        // 和上面几项的 overline 保持一致
-                        Text(
-                            text = stringResource(R.string.memory_file_page_details),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SelectableContent {
-                            MarkdownBlock(
-                                content = file.displayBody,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
+        }
+        if (file.body.isNotBlank()) {
+            HorizontalDivider()
+            SelectableContent {
+                MarkdownBlock(content = file.displayBody, modifier = Modifier.fillMaxWidth())
             }
         }
         recallContent()
@@ -356,17 +364,15 @@ private fun formatSimilarity(value: Float): String = String.format(Locale.US, "%
  * Scores memory files with the configured embedding provider without updating the cache.
  */
 @Composable
-private fun MemoryRecallTestCard(files: List<MemoryFile>) {
+private fun MemoryRecallTestCard(files: List<MemoryFile>, memoryId: String) {
     val providerManager = koinInject<ProviderManager>()
     val settings by rememberUserSettingsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val embeddingModel = settings.findModelById(settings.rpMemory.embeddingModelId)
-        ?.takeIf { it.type == ModelType.EMBEDDING }
-        ?: settings.providers.asSequence().filter { it.enabled }.flatMap { it.models.asSequence() }
-            .firstOrNull { it.type == ModelType.EMBEDDING }
-    val embeddingProvider = embeddingModel?.findProvider(settings.providers) as? ProviderSetting.OpenAI
+    val resolution = remember(settings, memoryId) { resolveFileRecall(settings, memoryId) }
+    val embeddingModel = resolution?.model
+    val embeddingProvider = resolution?.providerSetting as? ProviderSetting.OpenAI
 
     var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
@@ -383,6 +389,14 @@ private fun MemoryRecallTestCard(files: List<MemoryFile>) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (embeddingProvider != null && embeddingModel != null) {
+                    Text(
+                        listOf(embeddingProvider.name, embeddingModel.displayName.ifBlank { embeddingModel.modelId })
+                            .joinToString(" · "),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -433,7 +447,7 @@ private fun MemoryRecallTestCard(files: List<MemoryFile>) {
 
                 if (embeddingProvider == null) {
                     Text(
-                        text = stringResource(R.string.embed_check_recall_no_model),
+                        text = stringResource(R.string.reading_recall_model),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.extendColors.red6,
                     )
@@ -504,21 +518,13 @@ private fun MemoryFileEditor(
     body: String,
     onBodyChange: (String) -> Unit,
     contentValid: Boolean,
+    byteSize: Int,
+    stale: Boolean,
+    saving: Boolean,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            // 导航栏那一段已经在 innerPadding 里了，不标成用掉的话 imePadding 会再留一次
-            .consumeWindowInsets(innerPadding)
-            // 放在滚动外面：键盘弹出时可滚动的区域跟着变矮，正在输入的那一行才会被滚到键盘上方
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // 紧跟在顶栏的标题下面，左边和标题对齐
+    ReadingForm(innerPadding) {
+        if (saving) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        if (stale) Text(stringResource(R.string.reading_file_changed), color = MaterialTheme.colorScheme.error)
         Text(
             text = stringResource(R.string.memory_file_page_edit_warning),
             style = MaterialTheme.typography.bodySmall,
@@ -531,6 +537,7 @@ private fun MemoryFileEditor(
                 ) {
                     OutlinedTextField(
                         value = path,
+                    enabled = !saving,
                         onValueChange = onPathChange,
                         placeholder = { Text("/topics/food.md") },
                         isError = path.isNotEmpty() && !pathValid,
@@ -544,6 +551,7 @@ private fun MemoryFileEditor(
             ) {
                 OutlinedTextField(
                     value = title,
+                    enabled = !saving,
                     onValueChange = onTitleChange,
                     placeholder = { Text(titlePlaceholder) },
                     singleLine = true,
@@ -555,6 +563,7 @@ private fun MemoryFileEditor(
             ) {
                 OutlinedTextField(
                     value = description,
+                    enabled = !saving,
                     onValueChange = onDescriptionChange,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -571,6 +580,7 @@ private fun MemoryFileEditor(
                         aliases.forEach { alias ->
                             InputChip(
                                 selected = false,
+                                enabled = !saving,
                                 onClick = { onAliasesChange(aliases - alias) },
                                 label = { Text(text = alias, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 trailingIcon = {
@@ -586,12 +596,13 @@ private fun MemoryFileEditor(
                 }
                 OutlinedTextField(
                     value = aliasInput,
+                    enabled = !saving,
                     onValueChange = onAliasInputChange,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { addAlias() }),
                     trailingIcon = {
-                        IconButton(onClick = addAlias, enabled = aliasInput.isNotBlank()) {
+                        IconButton(onClick = addAlias, enabled = !saving && aliasInput.isNotBlank()) {
                             Icon(
                                 imageVector = HugeIcons.Add01,
                                 contentDescription = stringResource(R.string.add),
@@ -602,20 +613,18 @@ private fun MemoryFileEditor(
                 )
             }
         }
-        CardGroup {
-            formItem(
-                headlineContent = { Text(stringResource(R.string.memory_file_page_details)) },
-            ) {
-                OutlinedTextField(
-                    value = body,
-                    onValueChange = onBodyChange,
-                    isError = !contentValid,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetbrainsMono),
-                    minLines = 8,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
+        OutlinedTextField(
+            value = body,
+            onValueChange = onBodyChange,
+            enabled = !saving,
+            label = { Text(stringResource(R.string.memory_file_page_details)) },
+            isError = !contentValid,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = JetbrainsMono),
+            minLines = 10,
+            maxLines = 24,
+            modifier = Modifier.fillMaxWidth(),
+            supportingText = { Text(stringResource(R.string.reading_file_length, byteSize, MemoryFile.MAX_BYTES)) },
+        )
     }
 }
 

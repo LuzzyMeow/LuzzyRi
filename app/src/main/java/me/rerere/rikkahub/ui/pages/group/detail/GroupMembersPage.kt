@@ -1,13 +1,17 @@
 package me.rerere.rikkahub.ui.pages.group.detail
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.HorizontalDivider
+import me.rerere.hugeicons.stroke.PencilEdit01
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +21,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +55,6 @@ import me.rerere.rikkahub.data.groups.withGroupMembers
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
-import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import kotlin.uuid.Uuid
@@ -88,8 +90,11 @@ fun GroupMembersPage(groupId: String) {
         )
         ModelListSheet(
             state = modelListState,
+            scopeLabel = members.firstOrNull { it.id == editingMemberId }?.let {
+                stringResource(R.string.reading_member_model, it.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) })
+            },
             onSelect = { model ->
-                editingMemberId?.let { memberId ->
+                editingMemberId?.takeIf { it in memberIds }?.let { memberId ->
                     state.updateGroup {
                         it.withGroupMemberRoute(
                             GroupMemberRoute(
@@ -105,116 +110,108 @@ fun GroupMembersPage(groupId: String) {
 
         var showAddMembers by remember { mutableStateOf(false) }
         var addSelection by remember { mutableStateOf<List<Uuid>>(emptyList()) }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(innerPadding)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CardGroup(title = { Text(stringResource(R.string.group_page_members)) }) {
-                item(
-                    headlineContent = { Text(stringResource(R.string.group_page_members)) },
-                    supportingContent = { Text(stringResource(R.string.group_page_members_desc)) },
-                )
-                members.forEachIndexed { index, member ->
-                    val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id }
-                    val model = route?.let { settings.groupMemberModel(it) }
-                    val activeOverride = route?.let { settings.groupMemberOverrideModel(it) } != null
-                    item(
-                        onClick = {
+        var pendingRemoval by remember(group.id) { mutableStateOf<Assistant?>(null) }
+        ReadingForm(innerPadding) {
+            FormScopeTitle(
+                title = stringResource(R.string.reading_group_count, members.size),
+                description = stringResource(R.string.group_page_members_desc),
+            )
+            Text(
+                text = stringResource(R.string.luzzyri_v250_group_models_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            members.forEachIndexed { index, member ->
+                val route = group.groupMemberRoutes().firstOrNull { it.memberId == member.id }
+                val model = route?.let { settings.groupMemberModel(it) }
+                val activeOverride = route?.let { settings.groupMemberOverrideModel(it) } != null
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable {
                             editingMemberId = member.id
                             modelListState.open()
-                        },
-                        leadingContent = {
-                            UIAvatar(value = member.avatar, name = member.name, modifier = Modifier.size(36.dp))
-                        },
-                        headlineContent = {
+                        }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        UIAvatar(value = member.avatar, name = member.name, modifier = Modifier.size(44.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = member.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
-                                maxLines = 1,
+                                text = stringResource(
+                                    R.string.reading_member_order, index + 1,
+                                    member.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                        supportingContent = {
-                            Column {
-                                Text(
-                                    text = model?.let {
-                                        val providerName = it.findProvider(settings.providers)?.name
-                                        val modelName = it.displayName.ifBlank { it.modelId }
-                                        if (providerName.isNullOrBlank()) modelName else "$providerName · $modelName"
-                                    } ?: stringResource(R.string.luzzyri_v250_group_models_unavailable),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = stringResource(
-                                        if (route?.modelId == null) {
-                                            R.string.luzzyri_v250_group_models_following
-                                        } else if (!activeOverride) {
-                                            R.string.luzzyri_v250_group_models_route_unavailable
-                                        } else {
-                                            R.string.luzzyri_v250_group_models_override
-                                        }
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (route?.modelId != null) {
-                                    TextButton(
-                                        onClick = {
-                                            state.updateGroup {
-                                                it.withGroupMemberRoute(GroupMemberRoute(memberId = member.id))
-                                            }
-                                        },
-                                        contentPadding = PaddingValues(0.dp),
-                                    ) {
-                                        Text(stringResource(R.string.group_page_follow_member_self))
+                            Text(
+                                text = model?.let {
+                                    val providerName = it.findProvider(settings.providers)?.name
+                                    val modelName = it.displayName.ifBlank { it.modelId }
+                                    if (providerName.isNullOrBlank()) modelName else "$providerName · $modelName"
+                                } ?: stringResource(R.string.luzzyri_v250_group_models_unavailable),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (route?.modelId == null) {
+                                        R.string.luzzyri_v250_group_models_following
+                                    } else if (!activeOverride) {
+                                        R.string.luzzyri_v250_group_models_route_unavailable
+                                    } else {
+                                        R.string.luzzyri_v250_group_models_override
                                     }
-                                }
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(HugeIcons.PencilEdit01, stringResource(R.string.luzzyri_v250_group_models_button))
+                    }
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (route?.modelId != null) {
+                            TextButton(onClick = {
+                                state.updateGroup { it.withGroupMemberRoute(GroupMemberRoute(memberId = member.id)) }
+                            }) {
+                                Text(stringResource(R.string.group_page_follow_member_self))
                             }
-                        },
-                        trailingContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    enabled = index > 0,
-                                    onClick = { moveGroupMember(state.updateGroup, member.id, -1) },
-                                ) {
-                                    Icon(
-                                        imageVector = HugeIcons.ArrowUp01,
-                                        contentDescription = stringResource(R.string.luzzyri_v250_group_member_move_up),
-                                    )
-                                }
-                                IconButton(
-                                    enabled = index < members.lastIndex,
-                                    onClick = { moveGroupMember(state.updateGroup, member.id, 1) },
-                                ) {
-                                    Icon(
-                                        imageVector = HugeIcons.ArrowDown01,
-                                        contentDescription = stringResource(R.string.luzzyri_v250_group_member_move_down),
-                                    )
-                                }
-                                if (members.size > 2) {
-                                    IconButton(
-                                        onClick = {
-                                            state.updateGroup {
-                                                it.withGroupMembers(it.groupMemberIds() - member.id)
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = HugeIcons.Delete01,
-                                            contentDescription = stringResource(R.string.group_page_remove_member),
-                                        )
-                                    }
-                                }
+                        }
+                        IconButton(
+                            enabled = index > 0,
+                            onClick = { moveGroupMember(state.updateGroup, member.id, -1) },
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArrowUp01,
+                                contentDescription = stringResource(R.string.luzzyri_v250_group_member_move_up),
+                            )
+                        }
+                        IconButton(
+                            enabled = index < members.lastIndex,
+                            onClick = { moveGroupMember(state.updateGroup, member.id, 1) },
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.ArrowDown01,
+                                contentDescription = stringResource(R.string.luzzyri_v250_group_member_move_down),
+                            )
+                        }
+                        if (members.size > 2) {
+                            IconButton(
+                                onClick = { pendingRemoval = member },
+                            ) {
+                                Icon(
+                                    imageVector = HugeIcons.Delete01,
+                                    contentDescription = stringResource(R.string.group_page_remove_member),
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
+            }
+            CardGroup {
                 item(
                     onClick = {
                         addSelection = emptyList()
@@ -239,9 +236,27 @@ fun GroupMembersPage(groupId: String) {
             }
         }
 
+        pendingRemoval?.let { member ->
+            RikkaConfirmDialog(
+                show = true,
+                title = stringResource(R.string.group_page_remove_member),
+                confirmText = stringResource(R.string.confirm),
+                dismissText = stringResource(R.string.cancel),
+                onConfirm = {
+                    state.updateGroup { current ->
+                        val ids = current.groupMemberIds()
+                        if (ids.size > 2 && member.id in ids) current.withGroupMembers(ids - member.id) else current
+                    }
+                    pendingRemoval = null
+                },
+                onDismiss = { pendingRemoval = null },
+            ) {
+                Text(member.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) })
+            }
+        }
         if (showAddMembers) {
             val candidates = settings.assistants.filter { !it.isGroup && it.id !in memberIds }
-            ModalBottomSheet(
+            ReadingSheet(
                 onDismissRequest = { showAddMembers = false },
                 sheetState = rememberBottomSheetState(
                     initialValue = SheetValue.Hidden,
@@ -259,7 +274,7 @@ fun GroupMembersPage(groupId: String) {
                     if (candidates.isEmpty()) {
                         Text(stringResource(R.string.group_page_no_available_members))
                     } else {
-                        Column(modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                             candidates.forEach { candidate ->
                                 val checked = candidate.id in addSelection
                                 Row(
@@ -288,7 +303,7 @@ fun GroupMembersPage(groupId: String) {
                             }
                         }
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message.tools
 
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -18,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -319,7 +319,7 @@ internal fun FileEditSummaryCard(
     }
 
     selectedEntry?.let { entry ->
-        ModalBottomSheet(onDismissRequest = { selectedEntry = null }) {
+        ReadingSheet(onDismissRequest = { selectedEntry = null }) {
             FileEditDiffContent(
                 title = entry.fileName,
                 subtitle = entry.path,
@@ -329,7 +329,7 @@ internal fun FileEditSummaryCard(
     }
 
     if (showAllChanges) {
-        ModalBottomSheet(onDismissRequest = { showAllChanges = false }) {
+        ReadingSheet(onDismissRequest = { showAllChanges = false }) {
             FileEditDiffContent(
                 title = stringResource(R.string.file_edit_changes_title),
                 subtitle = null,

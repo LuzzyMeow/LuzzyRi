@@ -1,12 +1,14 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.material3.TextButton
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -28,7 +30,6 @@ import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.McpPicker
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -46,7 +47,7 @@ fun AssistantMcpPage(id: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.assistant_page_tab_mcp))
                 },
@@ -54,10 +55,6 @@ fun AssistantMcpPage(id: String) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -66,8 +63,11 @@ fun AssistantMcpPage(id: String) {
         if (mcpServerConfigs.none { it.commonOptions.enable }) {
             Box(modifier = Modifier.padding(innerPadding)) {
                 ExtensionEmptyState(
-                    message = stringResource(R.string.setting_mcp_page_no_mcp_servers_found),
-                    buttonText = stringResource(R.string.mcp_picker_title),
+                    message = stringResource(
+                        if (mcpServerConfigs.isEmpty()) R.string.setting_mcp_page_no_mcp_servers_found
+                        else R.string.reading_mcp_inactive
+                    ),
+                    buttonText = stringResource(R.string.reading_mcp_manage),
                     onAction = { navController.navigate(Screen.SettingMcp) },
                     icon = HugeIcons.McpServer,
                 )
@@ -84,7 +84,18 @@ fun AssistantMcpPage(id: String) {
                 end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
                 bottom = innerPadding.calculateBottomPadding() + 16.dp,
             ),
-            // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
+            header = {
+                val active = mcpServerConfigs.filter { it.commonOptions.enable }
+                FormScopeTitle(
+                    title = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+                    description = stringResource(
+                        R.string.reading_mcp_count, active.count { it.id in assistant.mcpServers }, active.size,
+                    ),
+                )
+                TextButton(onClick = { navController.navigate(Screen.SettingMcp) }) {
+                    Text(stringResource(R.string.reading_mcp_manage))
+                }
+            },
             colors = ListItemDefaults.segmentedColors(
                 containerColor = MaterialTheme.colorScheme.surfaceBright,
             ),

@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.TextButton
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -47,8 +50,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -122,16 +123,16 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
     var showTopDeleteDialog by remember { mutableStateOf(false) }
 
     val onSave = {
-        // 只合并基础设置里能改的字段，工具列表和 OAuth 状态以后台同步写回的为准
+        val submitted = draft
         vm.updateSettings { latest ->
             latest.copy(
                 mcpServers = latest.mcpServers.map { server ->
                     if (server.id == id) {
-                        draft.clone(
+                        submitted.clone(
                             commonOptions = server.commonOptions.copy(
-                                enable = draft.commonOptions.enable,
-                                name = draft.commonOptions.name,
-                                headers = draft.commonOptions.headers,
+                                enable = submitted.commonOptions.enable,
+                                name = submitted.commonOptions.name,
+                                headers = submitted.commonOptions.headers,
                             )
                         )
                     } else {
@@ -178,7 +179,8 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 navigationIcon = {
                     BackButton()
                 },
@@ -187,10 +189,6 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                         Icon(HugeIcons.Delete01, contentDescription = stringResource(R.string.delete))
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
                 title = {
                     Text(
                         text = config.commonOptions.name.ifBlank { "MCP" },
@@ -264,67 +262,25 @@ private fun McpBasicSettingsTab(
     onDelete: () -> Unit,
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(true) }
     val canSave = draft.commonOptions.name.isNotBlank() && isValidMcpName(draft.commonOptions.name)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
+    Column(
+        Modifier.fillMaxSize().imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         McpCommonOptionsConfigure(
             config = draft,
             update = onEdit,
-            modifier = Modifier.floatingToolbarVerticalNestedScroll(
-                expanded = expanded,
-                onExpand = { expanded = true },
-                onCollapse = { expanded = false },
-            ),
+            modifier = Modifier.widthIn(max = 760.dp).weight(1f),
         )
-
-        // 键盘弹出时收起，不然会盖住正在输入的那一行
-        AnimatedVisibility(
-            visible = !WindowInsets.isImeVisible,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = -ScreenOffset),
-            enter = fadeIn() + scaleIn(initialScale = 0.8f),
-            exit = fadeOut() + scaleOut(targetScale = 0.8f),
+        Row(
+            Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            HorizontalFloatingToolbar(
-                expanded = expanded,
-                colors = CustomColors.floatingToolbarColors,
-                leadingContent = {
-                    IconButton(
-                        onClick = {
-                            showDeleteDialog = true
-                        },
-                    ) {
-                        Icon(HugeIcons.Delete01, stringResource(R.string.delete))
-                    }
-                },
-            ) {
-                Button(
-                    onClick = onSave,
-                    enabled = canSave,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            HugeIcons.FloppyDisk,
-                            contentDescription = stringResource(R.string.setting_mcp_page_save)
-                        )
-                        AnimatedVisibility(expanded) {
-                            Row {
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(stringResource(R.string.setting_mcp_page_save))
-                            }
-                        }
-                    }
-                }
+            TextButton(onClick = { showDeleteDialog = true }) {
+                Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
             }
+            Button(onClick = onSave, enabled = canSave) { Text(stringResource(R.string.setting_mcp_page_save)) }
         }
     }
 
@@ -353,8 +309,7 @@ private fun McpCommonOptionsConfigure(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            // 底部留出悬浮工具栏的位置
-            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 启用/禁用开关
@@ -525,8 +480,7 @@ private fun McpCommonOptionsConfigure(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     config.env.forEachIndexed { index, (envName, envValue) ->
-                        val isSecret = me.rerere.rikkahub.data.ai.mcp.McpSecretPolicy.isSensitiveEnv(envName)
-                        var valueVisible by rememberSaveable(envName) { mutableStateOf(false) }
+                        var valueVisible by remember(envName, index) { mutableStateOf(false) }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -552,21 +506,19 @@ private fun McpCommonOptionsConfigure(
                                     },
                                     label = { Text(stringResource(R.string.setting_mcp_page_header_value)) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    visualTransformation = if (!isSecret || valueVisible) {
+                                    visualTransformation = if (valueVisible) {
                                         VisualTransformation.None
                                     } else {
                                         PasswordVisualTransformation()
                                     },
-                                    trailingIcon = if (isSecret) {
-                                        {
+                                    trailingIcon = {
                                             IconButton(onClick = { valueVisible = !valueVisible }) {
                                                 Icon(
                                                     if (valueVisible) HugeIcons.ViewOff else HugeIcons.View,
-                                                    contentDescription = null,
+                                                contentDescription = stringResource(if (valueVisible) R.string.reading_hide else R.string.reading_show),
                                                 )
                                             }
-                                        }
-                                    } else null,
+                                    },
                                 )
                             }
                             IconButton(onClick = {
@@ -640,7 +592,7 @@ private fun McpCommonOptionsConfigure(
                     config.commonOptions.headers.forEachIndexed { index, header ->
                     var headerName by remember(header.first) { mutableStateOf(header.first) }
                     var headerValue by remember(header.second) { mutableStateOf(header.second) }
-                    var headerValueVisible by rememberSaveable { mutableStateOf(false) }
+                        var headerValueVisible by remember(header.first, index) { mutableStateOf(false) }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -678,7 +630,7 @@ private fun McpCommonOptionsConfigure(
                                     IconButton(onClick = { headerValueVisible = !headerValueVisible }) {
                                         Icon(
                                             if (headerValueVisible) HugeIcons.ViewOff else HugeIcons.View,
-                                            contentDescription = null
+                                            contentDescription = stringResource(if (headerValueVisible) R.string.reading_hide else R.string.reading_show)
                                         )
                                     }
                                 },

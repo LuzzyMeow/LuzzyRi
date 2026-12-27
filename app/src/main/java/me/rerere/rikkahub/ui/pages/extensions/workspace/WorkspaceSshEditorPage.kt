@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import android.net.Uri
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -33,7 +35,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +68,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.workspace.ssh.SshAuthType
 import me.rerere.workspace.ssh.SshHostKey
 import org.koin.androidx.compose.koinViewModel
@@ -96,7 +96,8 @@ fun WorkspaceSshEditorPage(id: String?) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = { Text(if (vm.isNew) stringResource(R.string.workspace_ssh_editor_title_new) else stringResource(R.string.workspace_ssh_editor_title_edit)) },
                 navigationIcon = { BackButton() },
                 actions = {
@@ -104,10 +105,6 @@ fun WorkspaceSshEditorPage(id: String?) {
                         Icon(HugeIcons.Tick02, contentDescription = stringResource(R.string.workspace_ssh_editor_save))
                     }
                 },
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         containerColor = MaterialTheme.colorScheme.surface,
@@ -124,6 +121,12 @@ fun WorkspaceSshEditorPage(id: String?) {
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("connection-state") {
+                FormScopeTitle(
+                    stringResource(R.string.workspace_ssh_editor_connection),
+                    stringResource(R.string.reading_ssh_scope),
+                )
+            }
             item {
                 CardGroup(title = { Text(stringResource(R.string.workspace_ssh_editor_basic)) }) {
                     formItem(headlineContent = { Text(stringResource(R.string.workspace_ssh_editor_name)) }) {
@@ -160,6 +163,8 @@ fun WorkspaceSshEditorPage(id: String?) {
                                 vm.update { it.copy(port = value.filter(Char::isDigit).take(5)) }
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            isError = (state.port.toIntOrNull() ?: 0) !in 1..65535,
+                            supportingText = { Text(stringResource(R.string.reading_port)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         )
@@ -260,7 +265,7 @@ fun WorkspaceSshEditorPage(id: String?) {
             is SshEditorError.Resource -> stringResource(error.id)
             is SshEditorError.Message -> error.text
         }
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = vm::dismissError,
             title = { Text(
                     if (state.canSaveAnyway) {
@@ -337,6 +342,8 @@ private fun JumpHostSection(
                 value = jump.port,
                 onValueChange = { value -> onUpdate { it.copy(port = value.filter(Char::isDigit).take(5)) } },
                 modifier = Modifier.fillMaxWidth(),
+                        isError = (jump.port.toIntOrNull() ?: 0) !in 1..65535,
+                        supportingText = { Text(stringResource(R.string.reading_port)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             )
@@ -420,7 +427,9 @@ private fun CardGroupScope.authItems(
                     value = privateKey,
                     onValueChange = onPrivateKeyChange,
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(privateKeyPlaceholder ?: "-----BEGIN OPENSSH PRIVATE KEY-----") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    placeholder = { Text(privateKeyPlaceholder ?: stringResource(R.string.workspace_ssh_editor_private_key)) },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     minLines = 3,
                     maxLines = 8,
@@ -485,7 +494,8 @@ private fun SecretTextField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         trailingIcon = {
             IconButton(onClick = { visible = !visible }) {
-                Icon(if (visible) HugeIcons.ViewOff else HugeIcons.View, contentDescription = null)
+                Icon(if (visible) HugeIcons.ViewOff else HugeIcons.View,
+                    contentDescription = stringResource(if (visible) R.string.reading_hide else R.string.reading_show))
             }
         },
     )
@@ -550,7 +560,7 @@ private fun HostKeyDialog(
     onDismiss: () -> Unit,
 ) {
     val changed = pending.expected != null
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(HugeIcons.Key01, contentDescription = null) },
         title = {

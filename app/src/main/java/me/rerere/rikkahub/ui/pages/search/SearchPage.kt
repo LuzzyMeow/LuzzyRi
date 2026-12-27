@@ -1,39 +1,35 @@
 package me.rerere.rikkahub.ui.pages.search
 
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Refresh01
-import me.rerere.hugeicons.stroke.Sorting01
-import androidx.compose.foundation.layout.Arrangement
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,40 +40,46 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.stringResource
+import kotlin.uuid.Uuid
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.GlobalSearch
+import me.rerere.hugeicons.stroke.Refresh01
+import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
 import org.koin.androidx.compose.koinViewModel
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import kotlin.uuid.Uuid
 
 @Composable
 fun SearchPage(vm: SearchVM = koinViewModel()) {
     val navController = LocalNavController.current
     val focusRequester = remember { FocusRequester() }
     var showRebuildDialog by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val focus = LocalFocusManager.current
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
 
     if (showRebuildDialog) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showRebuildDialog = false },
             title = { Text(stringResource(R.string.search_page_rebuild_index)) },
             text = { Text(stringResource(R.string.search_page_rebuild_index_desc)) },
@@ -101,9 +103,12 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                expanded = false,
                 navigationIcon = { BackButton() },
-                title = { Text(stringResource(R.string.search_page_title)) },
+                title = {
+                    Text(stringResource(R.string.search_page_title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
                 actions = {
                     SortMenuButton(
                         current = vm.sortOrder,
@@ -119,14 +124,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                         )
                     }
                 },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.surface,
     ) { contentPadding ->
         Column(
@@ -141,131 +141,118 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .focusRequester(focusRequester),
-                placeholder = { Text(stringResource(R.string.search_page_placeholder)) },
-                shape = RoundedCornerShape(50),
+                placeholder = {
+                    Text(stringResource(R.string.search_page_placeholder), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                leadingIcon = { Icon(HugeIcons.GlobalSearch, null) },
+                trailingIcon = {
+                    if (vm.searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { vm.onQueryChange("") }) {
+                            Icon(HugeIcons.Cancel01, stringResource(R.string.skills_page_clear_search))
+                        }
+                    }
+                },
+                shape = MaterialTheme.shapes.large,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
-                    onSearch = { vm.search() }
+                    onSearch = {
+                        focus.clearFocus()
+                        vm.search()
+                    }
                 ),
             )
 
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 8.dp),
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
             ) {
-                MessageSearchScope.entries.forEachIndexed { index, scope ->
-                    SegmentedButton(
-                        selected = vm.searchScope == scope,
-                        onClick = { vm.onScopeChange(scope) },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = MessageSearchScope.entries.size,
-                        ),
-                    ) {
-                        Text(
-                            stringResource(
-                                when (scope) {
-                                    MessageSearchScope.CURRENT_ASSISTANT -> R.string.search_page_scope_current_assistant
-                                    MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
+                item("scope") {
+                    Row(Modifier.fillMaxWidth().selectableGroup()) {
+                        MessageSearchScope.entries.forEach { scope ->
+                            val active = vm.searchScope == scope
+                            Column(
+                                modifier = Modifier.weight(1f)
+                                    .selectable(
+                                        selected = active,
+                                        role = Role.Tab,
+                                        onClick = { vm.onScopeChange(scope) },
+                                    ),
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        stringResource(
+                                            when (scope) {
+                                                MessageSearchScope.CURRENT_ASSISTANT -> R.string.search_page_scope_current_assistant
+                                                MessageSearchScope.ALL_ASSISTANTS -> R.string.search_page_scope_all_assistants
+                                            }
+                                        ),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        textAlign = TextAlign.Center,
+                                        color = if (active) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                            )
-                        )
-                    }
-                }
-            }
-
-            Box(modifier = Modifier.weight(1f)) {
-                if (vm.isLoading || vm.isRebuilding) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-
-                when {
-                    vm.isRebuilding -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val (current, total) = vm.rebuildProgress
-                            Text(
-                                text = if (total > 0) stringResource(
-                                    R.string.search_page_rebuilding,
-                                    current,
-                                    total
-                                ) else stringResource(R.string.search_page_rebuilding_simple),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    vm.searchQuery.isBlank() -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stringResource(R.string.search_page_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    vm.results.isEmpty() && !vm.isLoading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stringResource(R.string.search_page_no_results),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    else -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            items(vm.results) { result ->
-                                SearchResultItem(
-                                    result = result,
-                                    onClick = {
-                                        navigateToChatPage(
-                                            navController,
-                                            chatId = Uuid.parse(result.conversationId),
-                                            nodeId = Uuid.parse(result.nodeId),
-                                        )
-                                    }
+                                HorizontalDivider(
+                                    thickness = 2.dp,
+                                    color = if (active) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outlineVariant,
                                 )
                             }
-                            if (vm.hasMore) {
-                                item(key = "load_more") {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        TextButton(
-                                            onClick = { vm.loadMore() },
-                                            enabled = !vm.isLoadingMore,
-                                        ) {
-                                            Text(
-                                                stringResource(
-                                                    if (vm.isLoadingMore) {
-                                                        R.string.search_page_loading_more
-                                                    } else {
-                                                        R.string.search_page_load_more
-                                                    }
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
+                        }
+                    }
+                    if (vm.isLoading || vm.isRebuilding) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                if (vm.isRebuilding || vm.searchQuery.isBlank() || vm.results.isEmpty()) {
+                    item("status") {
+                        val (current, total) = vm.rebuildProgress
+                        val hint = when {
+                            vm.isRebuilding && total > 0 -> stringResource(R.string.search_page_rebuilding, current, total)
+                            vm.isRebuilding -> stringResource(R.string.search_page_rebuilding_simple)
+                            vm.searchQuery.isBlank() -> stringResource(R.string.search_page_hint)
+                            vm.isLoading -> null
+                            else -> stringResource(R.string.search_page_no_results)
+                        }
+                        if (hint != null) {
+                            Text(
+                                hint,
+                                modifier = Modifier.padding(top = 32.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    items(vm.results) { result ->
+                        SearchResultItem(
+                            result = result,
+                            onClick = {
+                                navigateToChatPage(
+                                    navController,
+                                    chatId = Uuid.parse(result.conversationId),
+                                    nodeId = Uuid.parse(result.nodeId),
+                                )
+                            },
+                        )
+                    }
+                    if (vm.hasMore) {
+                        item(key = "load_more") {
+                            TextButton(
+                                onClick = { vm.loadMore() },
+                                enabled = !vm.isLoadingMore,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (vm.isLoadingMore) R.string.search_page_loading_more
+                                        else R.string.search_page_load_more
+                                    )
+                                )
                             }
                         }
                     }
@@ -288,7 +275,7 @@ private fun SortMenuButton(
                 contentDescription = stringResource(R.string.search_page_sort)
             )
         }
-        DropdownMenu(
+        ReadingMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
@@ -326,7 +313,8 @@ private fun SearchResultItem(
     result: MessageSearchResult,
     onClick: () -> Unit,
 ) {
-    val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
+    val highlightColor = MaterialTheme.colorScheme.primaryContainer
+    val highlightInk = MaterialTheme.colorScheme.onPrimaryContainer
     val untitled = stringResource(R.string.search_page_untitled)
     val snippetText = buildAnnotatedString {
         val snippet = result.snippet
@@ -346,7 +334,7 @@ private fun SearchResultItem(
                 break
             }
             val matched = snippet.substring(start + 1, end)
-            withStyle(SpanStyle(background = highlightColor)) {
+            withStyle(SpanStyle(background = highlightColor, color = highlightInk, fontWeight = FontWeight.SemiBold)) {
                 append(matched)
             }
             index = end + 1
@@ -358,30 +346,29 @@ private fun SearchResultItem(
 
     Surface(
         onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier
-                .padding(16.dp)
-                .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = result.title.ifBlank { untitled },
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        Column {
             Text(
                 text = snippetText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 20.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = result.title.ifBlank { untitled },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = formattedTime,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
             )
+            HorizontalDivider()
         }
     }
 }

@@ -1,8 +1,11 @@
 package me.rerere.rikkahub.ui.pages.trpg
 
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -12,9 +15,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,7 +52,7 @@ fun TrpgChatScaffold(
     ) {
         AssistantBackground(setting = settings, modifier = Modifier.fillMaxSize().hazeSource(hazeState))
         Scaffold(
-            containerColor = Color.Transparent,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -59,7 +64,7 @@ fun TrpgChatScaffold(
                             modifier = Modifier.padding(start = 8.dp, end = 4.dp),
                         ) {
                             IconButton(onClick = { navController.popBackStack() }) {
-                                Icon(HugeIcons.ArrowLeft01, contentDescription = "Back")
+                                Icon(HugeIcons.ArrowLeft01, contentDescription = "返回")
                             }
                         }
                     },
@@ -67,14 +72,15 @@ fun TrpgChatScaffold(
                         Column {
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.semantics { heading() },
+                                style = MaterialTheme.typography.titleLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (!subtitle.isNullOrBlank()) {
                                 Text(
                                     text = subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -93,7 +99,11 @@ fun TrpgChatScaffold(
                 )
             },
         ) { innerPadding ->
-            content(innerPadding, hazeState)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.widthIn(max = 760.dp)) {
+                    content(innerPadding, hazeState)
+                }
+            }
         }
     }
 }

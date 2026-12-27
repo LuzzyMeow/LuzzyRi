@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.assistant
 
+import me.rerere.rikkahub.ui.components.ui.DirectoryItem
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Add01
@@ -25,18 +29,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -146,9 +145,10 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
             filtered.filterNot { it.isBuiltIn }
     }
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = {
                     Text(stringResource(R.string.studio_roles_library))
                 },
@@ -167,10 +167,6 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -262,17 +258,13 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     }
                     items(existingGroups, key = { group -> "group-${group.id}" }) { group ->
                         val members = settings.groupMembers(group)
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { navController.navigate(Screen.GroupDetail(group.id.toString())) },
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                        ) {
+                        DirectoryItem(onClick = { navController.navigate(Screen.GroupDetail(group.id.toString())) }) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                UIAvatar(value = group.avatar, name = group.name, modifier = Modifier.size(44.dp))
+                                UIAvatar(value = group.avatar, name = group.name, modifier = Modifier.size(52.dp), shape = MaterialTheme.shapes.large)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(group.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
@@ -368,7 +360,7 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
     )
 
     if (showCreateGroup) {
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = { showCreateGroup = false },
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
         ) {
@@ -606,7 +598,7 @@ private fun AssistantCreationSheet(
             },
         )
 
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = {
                 state.dismiss()
             },
@@ -679,26 +671,20 @@ private fun AssistantItem(
     onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        onClick = onEdit,
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
+    DirectoryItem(onClick = onEdit, modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
+                .padding(start = 4.dp, top = 14.dp, end = 4.dp, bottom = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             UIAvatar(
                 name = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
                 value = assistant.avatar,
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(52.dp)
                     .heroAnimation("assistant_${assistant.id}")
             )
 
@@ -709,7 +695,7 @@ private fun AssistantItem(
 
                 Text(
                     text = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
-                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -723,7 +709,7 @@ private fun AssistantItem(
                             if (assistant.memoryMode == AssistantMemoryMode.RP) R.string.luzzy_memory_mode_rp
                             else R.string.luzzy_memory_mode_normal,
                         ),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (settings.rpMemory.enabled || assistant.enableMemory) {
@@ -744,14 +730,14 @@ private fun AssistantItem(
                                 Text(
                                     text = tag.name,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
                             }
                         }
                         if (assistant.tags.size > 2) {
                             Text(
                                 text = "+${assistant.tags.size - 2}",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

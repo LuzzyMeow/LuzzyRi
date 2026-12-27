@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,7 +97,7 @@ fun UpdateAvailableDialog(
     val client: OkHttpClient = koinInject()
     val imageLoader = remember(client) { ReleaseNoteImageLoader(client) }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismissRequest,
         title = {
             Text(
@@ -179,7 +179,7 @@ fun UpdateAvailableDialog(
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 TextButton(onClick = onIgnore) {
                     Text(stringResource(R.string.luzzy_update_dialog_ignore_version))
                 }

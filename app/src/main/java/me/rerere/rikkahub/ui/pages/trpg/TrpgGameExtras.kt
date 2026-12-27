@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.trpg
 
+import androidx.compose.runtime.key
+import me.rerere.rikkahub.data.trpg.repository.TrpgCommittedTurnView
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.TextButton
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +24,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -106,6 +111,10 @@ fun TrpgAdventureSheet(
     state: SaveStateV1,
     projection: ProjectionV1?,
     story: StoryDefinitionV1?,
+    turns: List<TrpgCommittedTurnView>,
+    hasEarlier: Boolean,
+    loadingEarlier: Boolean,
+    onLoadEarlier: () -> Unit,
     selectedTab: TrpgPanelTab,
     onSelectTab: (TrpgPanelTab) -> Unit,
     memories: List<TrpgMemoryEntity>,
@@ -115,14 +124,14 @@ fun TrpgAdventureSheet(
     onOpenPc: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val tabs = rememberGameTabs()
+    val tabs = TrpgPanelTab.entries
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val locationLabel = story?.locations?.get(state.locationId) ?: state.locationId
     val chapterLabel = state.activeChapterId?.let { chapterId ->
         story?.chapters?.firstOrNull { it.chapterId == chapterId }?.title ?: chapterId
     } ?: stringResource(R.string.trpg_no_active_chapter)
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
@@ -195,6 +204,27 @@ fun TrpgAdventureSheet(
                 }
             }
 
+            if (selectedTab == TrpgPanelTab.LOG) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (turns.isEmpty()) item { Text(stringResource(R.string.reading_turns_empty)) }
+                    items(turns.asReversed(), key = { it.sequence }) { turn ->
+                        val result = turn.result
+                        TrpgSectionCard(
+                            "#${turn.sequence}  ${result.actionText}",
+                            result.facts.joinToString("\n").ifBlank { "—" },
+                        )
+                    }
+                    if (hasEarlier) item {
+                        TextButton(onClick = onLoadEarlier, enabled = !loadingEarlier) {
+                            Text(stringResource(R.string.trpg_load_older_turns))
+                        }
+                    }
+                }
+            } else key(selectedTab) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -240,10 +270,7 @@ fun TrpgAdventureSheet(
                     TrpgPanelTab.LOG -> Unit
                 }
             }
+            }
         }
     }
 }
-
-@Composable
-private fun rememberGameTabs(): List<TrpgPanelTab> =
-    TrpgPanelTab.entries.filterNot { it == TrpgPanelTab.LOG }

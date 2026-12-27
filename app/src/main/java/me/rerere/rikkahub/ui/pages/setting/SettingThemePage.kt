@@ -1,5 +1,19 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.theme.CustomTheme
+import me.rerere.rikkahub.ui.theme.PresetTheme
+import me.rerere.rikkahub.ui.theme.ThemeRevision
+import me.rerere.rikkahub.ui.theme.normalizeThemeRevisions
+import me.rerere.rikkahub.data.datastore.Settings
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,10 +41,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -64,9 +76,24 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
         settings.customThemes.filter { it.id.isNotBlank() && it.id != LuzzyThemePreset.id }.distinctBy { it.id }
     }
     var mode by rememberColorMode()
-    Scaffold(
+    val custom = packages.firstOrNull { it.id == active.id }
+    var editing by remember { mutableStateOf<CustomTheme?>(null) }
+    editing?.let { original ->
+        ThemeAdjustments(
+            original = original,
+            current = custom,
+            onDismiss = { editing = null },
+            onSave = { name, scale ->
+                vm.updateSettings { latest -> latest.editReadingTheme(original, name, scale) }
+                editing = null
+            },
+        )
+    }
+    ReadingScaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
+                translucent = true,
                 title = { Text(stringResource(R.string.setting_page_theme_setting)) },
                 navigationIcon = { BackButton() },
             )
@@ -84,12 +111,22 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
-                            text = packages.firstOrNull { it.id == active.id }?.let { it.name.ifBlank { it.id } }
-                                ?: stringResource(R.string.luzzy_theme),
-                            style = MaterialTheme.typography.headlineMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            stringResource(R.string.reading_active_theme),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = custom?.name?.ifBlank { custom.id } ?: stringResource(R.string.luzzy_theme),
+                                style = MaterialTheme.typography.headlineSmall,
+                                modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (custom != null) {
+                                TextButton(onClick = { editing = custom }) {
+                                    Text(stringResource(R.string.setting_theme_page_edit_theme))
+                                }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             for (option in listOf(ColorMode.LIGHT, ColorMode.DARK)) {
                                 val dark = option == ColorMode.DARK
@@ -151,7 +188,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                     item {
                         ThemeChoice(
                             name = stringResource(R.string.luzzy_theme),
-                            swatch = LuzzyThemePreset.standardLight.primary,
+                            palette = LuzzyThemePreset,
                             selected = active.id == LuzzyThemePreset.id,
                             onClick = { vm.updateSettings { it.copy(themeId = LuzzyThemePreset.id) } },
                         )
@@ -159,7 +196,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                     items(packages, key = { it.id }) { theme ->
                         ThemeChoice(
                             name = theme.name.ifBlank { theme.id },
-                            swatch = Color(theme.primaryColorArgb.toInt()).copy(alpha = 1f),
+                            palette = rememberSelectedTheme(theme.id, packages),
                             selected = active.id == theme.id,
                             onClick = {
                                 vm.updateSettings { latest ->
@@ -176,7 +213,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
 }
 
 @Composable
-private fun ThemeChoice(name: String, swatch: Color, selected: Boolean, onClick: () -> Unit) {
+private fun ThemeChoice(name: String, palette: PresetTheme, selected: Boolean, onClick: () -> Unit) {
     Surface(
         selected = selected,
         onClick = onClick,
@@ -191,7 +228,11 @@ private fun ThemeChoice(name: String, swatch: Color, selected: Boolean, onClick:
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(20.dp).background(swatch, CircleShape))
+                listOf(palette.standardLight, palette.standardDark).forEach { sample ->
+                    Box(Modifier.size(28.dp).background(sample.surface, CircleShape), contentAlignment = Alignment.Center) {
+                        Spacer(Modifier.size(16.dp).background(sample.primary, CircleShape))
+                    }
+                }
                 Spacer(Modifier.weight(1f))
                 RadioButton(selected = selected, onClick = null)
             }
@@ -215,7 +256,7 @@ private fun ThemePreview(palette: ColorScheme) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Spacer(Modifier.size(17.dp).background(palette.secondary, CircleShape))
-            Spacer(Modifier.fillMaxWidth(0.55f).height(5.dp).background(palette.onSurface, CircleShape))
+            Text("Aa", style = MaterialTheme.typography.titleMedium, color = palette.onSurface, maxLines = 1)
         }
         Spacer(Modifier.align(Alignment.End).fillMaxWidth(0.63f).height(22.dp)
             .background(palette.primaryContainer, RoundedCornerShape(10.dp, 10.dp, 2.dp, 10.dp)))
@@ -232,4 +273,61 @@ private fun ThemePreview(palette: ColorScheme) {
             Spacer(Modifier.align(Alignment.CenterEnd).size(16.dp).background(palette.primary, CircleShape))
         }
     }
+}
+
+internal fun Settings.editReadingTheme(original: CustomTheme, name: String, scale: Float): Settings {
+    val clean = name.trim()
+    if (original.id == LuzzyThemePreset.id || themeId != original.id ||
+        customThemes.singleOrNull { it.id == original.id } != original ||
+        clean.length !in 1..60 || scale !in 0.75f..1.5f
+    ) return this
+    if (clean == original.name && scale == original.typography.fontSizeScale) return this
+    val edited = original.copy(
+        name = clean, typography = original.typography.copy(fontSizeScale = scale),
+        revision = original.revision + 1L, updatedAt = System.currentTimeMillis(),
+    )
+    val history = ThemeRevision(themeId = original.id, reason = "settings", theme = original)
+    return copy(
+        customThemes = customThemes.map { if (it.id == original.id) edited else it },
+        themeRevisions = normalizeThemeRevisions(themeRevisions + history),
+    )
+}
+
+@Composable
+private fun ThemeAdjustments(
+    original: CustomTheme,
+    current: CustomTheme?,
+    onDismiss: () -> Unit,
+    onSave: (String, Float) -> Unit,
+) {
+    var name by remember(original) { mutableStateOf(original.name) }
+    var scale by remember(original) { mutableStateOf(original.typography.fontSizeScale.coerceIn(.75f, 1.5f)) }
+    val valid = name.trim().length in 1..60
+    val typography = MaterialTheme.typography.bodyLarge
+    ReadingDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.setting_theme_page_edit_theme)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true, isError = !valid,
+                    label = { Text(stringResource(R.string.setting_theme_page_theme_name)) },
+                    supportingText = { Text("${name.trim().length} / 60") },
+                )
+                Text(stringResource(R.string.setting_display_page_font_size_title) + " · ${(scale * 100).toInt()}%")
+                Slider(value = scale, onValueChange = { scale = it }, valueRange = .75f..1.5f)
+                val ratio = scale / original.typography.fontSizeScale.coerceIn(.75f, 1.5f)
+                Text(stringResource(R.string.reading_sample), style = typography.copy(
+                    fontSize = typography.fontSize * ratio, lineHeight = typography.lineHeight * ratio,
+                ))
+                if (current != original) Text(stringResource(R.string.reading_theme_stale), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(name, scale) }, enabled = valid && original == current) {
+                Text(stringResource(R.string.common_save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }

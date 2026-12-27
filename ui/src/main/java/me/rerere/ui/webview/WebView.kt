@@ -1,5 +1,6 @@
 package me.rerere.ui.webview
 
+import android.webkit.WebResourceError
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.util.Log
@@ -59,8 +60,19 @@ internal class MyWebViewClient(private val state: WebViewState) : WebViewClient(
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        state.mainFrameFailed = false
         state.isLoading = true
         state.currentUrl = url // Update current URL
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) state.mainFrameFailed = true
+        super.onReceivedError(view, request, error)
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+        if (request.isForMainFrame) state.mainFrameFailed = true
+        super.onReceivedHttpError(view, request, response)
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
@@ -118,7 +130,8 @@ fun WebView(
                         LayoutParams.MATCH_PARENT
                     )
 
-                    state.webView = this // Assign the WebView instance to the state
+                    state.lastLoadedContent = null
+                    state.webView = this
 
                     onCreated(this)
 
@@ -138,6 +151,7 @@ fun WebView(
             },
             modifier = Modifier.fillMaxWidth(), // Make WebView fill the width
             onReset = {
+                state.lastLoadedContent = null
                 it.resetState(state.interfaces)
                 Log.d(TAG, "AndroidView: Resetting WebView")
             },
@@ -164,17 +178,16 @@ fun WebView(
                 when (val content = state.content) {
                     is WebContent.Url -> {
                         val url = content.url
-                        // Only load new URL if it's different from the current one or if the state forces reload
-                        // Also check if the webView's url is null or blank, which might happen initially
-                        val currentWebViewUrl = webView.url
-                        if (url.isNotEmpty() && (currentWebViewUrl.isNullOrBlank() || url != currentWebViewUrl || state.forceReload)) {
+                        // A redirect or a link click changes webView.url, not the requested input.
+                        if (url.isNotEmpty() && (content != state.lastLoadedContent || state.forceReload)) {
+                            state.lastLoadedContent = content
                             webView.loadUrl(content.url, content.additionalHttpHeaders)
                             state.forceReload = false // Reset force reload flag
                         }
                     }
 
                     is WebContent.Data -> {
-                        if (content != state.lastLoadedData || state.forceReload) {
+                        if (content != state.lastLoadedContent || state.forceReload) {
                             webView.loadDataWithBaseURL(
                                 content.baseUrl,
                                 content.data,
@@ -182,7 +195,7 @@ fun WebView(
                                 content.encoding,
                                 content.historyUrl
                             )
-                            state.lastLoadedData = content
+                            state.lastLoadedContent = content
                             state.forceReload = false
                         }
                     }
@@ -233,7 +246,9 @@ class WebViewState(
     // --- Content State ---
     var content: WebContent by mutableStateOf(initialContent)
     internal var forceReload: Boolean by mutableStateOf(false) // Internal state to force URL reload if needed
-    internal var lastLoadedData: WebContent.Data? = null
+    internal var lastLoadedContent: WebContent? = null
+    var mainFrameFailed: Boolean by mutableStateOf(false)
+        internal set
 
     // --- Loading State ---
     var isLoading: Boolean by mutableStateOf(false)
@@ -298,17 +313,9 @@ class WebViewState(
     }
 
     fun reload() {
-        // Set forceReload flag for URL content type to ensure `update` block reloads
-        forceReload = true
-        // Trigger recomposition/update by changing the content reference slightly,
-        // even if the URL is the same. Assigning the same Url object might not trigger update.
-        // Or simply call webView?.reload() directly.
-        webView?.reload()
-        // If content is Data, reloading might mean re-setting the data.
-        if (content is WebContent.Data) {
-            // Re-assign to trigger update block if necessary
-            content = (content as WebContent.Data).copy()
-        }
+        // Reload the visible page once. Detached views consume the pending request on attach.
+        val active = webView
+        if (active == null) forceReload = true else active.reload()
     }
 
     fun stopLoading() {

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -13,9 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -48,7 +48,6 @@ import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionNotification
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.components.ui.switchItem
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
 import org.koin.androidx.compose.koinViewModel
@@ -80,10 +79,13 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     PermissionManager(permissionState = permissionState)
 
     val context = LocalContext.current
+    val notifications = remember(context) { androidx.core.app.NotificationManagerCompat.from(context) }
+    var systemEnabled by remember { mutableStateOf(notifications.areNotificationsEnabled()) }
     var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var ignoringBatteryOptimizations by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     // 从系统设置页授权回来后刷新
     LifecycleResumeEffect(Unit) {
+        systemEnabled = notifications.areNotificationsEnabled()
         canDrawOverlays = Settings.canDrawOverlays(context)
         ignoringBatteryOptimizations = isIgnoringBatteryOptimizations(context)
         onPauseOrDispose {}
@@ -97,7 +99,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.setting_page_preferences_notification))
                 },
@@ -105,10 +107,6 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -119,6 +117,35 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item("system-access") {
+                CardGroup(title = { Text(stringResource(R.string.reading_system_access)) }) {
+                    item(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    "package:${context.packageName}".toUri()))
+                            }
+                        },
+                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification)) },
+                        supportingContent = {
+                            Text(stringResource(if (systemEnabled) R.string.reading_permission_on else R.string.reading_permission_off))
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    )
+                    item(
+                        onClick = ::requestOverlayPermission,
+                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_floating_window)) },
+                        supportingContent = {
+                            Text(stringResource(if (canDrawOverlays) R.string.reading_permission_on else R.string.setting_page_preferences_notification_overlay_permission_desc))
+                        },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
+                    )
+                }
+            }
             // Play 版由商店负责更新，不提供更新提醒
             if (!BuildConfig.IS_PLAY_STORE) {
                 item {
@@ -183,16 +210,6 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         },
                         headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_floating_window)) },
                     )
-                    if (displaySetting.enableFloatingChatWindow && !canDrawOverlays) {
-                        item(
-                            onClick = ::requestOverlayPermission,
-                            headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission_desc)) },
-                            trailingContent = {
-                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
-                            },
-                        )
-                    }
                     item(
                         onClick = { openBatteryOptimizationSettings(context, ignoringBatteryOptimizations) },
                         headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_battery_optimization)) },
@@ -217,7 +234,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (showUpdatePauseDialog) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showUpdatePauseDialog = false },
             title = { Text(stringResource(R.string.setting_update_reminder_pause_title)) },
             text = {

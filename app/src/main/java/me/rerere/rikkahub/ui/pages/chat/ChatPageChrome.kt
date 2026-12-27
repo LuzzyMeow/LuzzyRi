@@ -1,6 +1,19 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.Role
+import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.ui.components.ui.readingGlass
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
@@ -19,7 +32,6 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,15 +49,10 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.plus
 
-/**
- * Chat 页与 TRPG 游戏页共用的聊天顶栏：左侧抽屉按钮、标题/副标题、右侧浮动胶囊操作区。
- * 背景随列表滚动出现，保证两处的顶栏视觉和交互一致。
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A single optical surface shared by the conversation and the game. */
 @Composable
 fun ChatPageTopBar(
     settings: Settings,
@@ -59,66 +66,55 @@ fun ChatPageTopBar(
     actions: @Composable RowScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val topBarContainerColor by animateColorAsState(
-        targetValue = if (showCapsuleBackground) MaterialTheme.colorScheme.surface else Color.Transparent,
-        label = "ChatTopBarContainerColor",
-    )
-
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarContainerColor),
-        navigationIcon = {
-            if (!bigScreen) {
-                ChatTopBarCapsule(
-                    hazeState = hazeState,
-                    displaySetting = settings.displaySetting,
-                    showBackground = showCapsuleBackground,
-                    modifier = Modifier.padding(start = 8.dp, end = 4.dp),
-                ) {
+    val palette = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(24.dp)
+    val panel = palette.surfaceContainerLow
+    Box(
+        Modifier.fillMaxWidth()
+            .background(if (showCapsuleBackground) palette.surface else Color.Transparent)
+            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+            // An HTML panel is a separate view. Keep the entire bar opaque as content passes under it.
+            val back = Modifier.matchParentSize().clip(shape)
+            Box(
+                if (showCapsuleBackground) back.background(panel)
+                else back.readingGlass(hazeState, settings.displaySetting, panel, shape)
+            )
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!bigScreen) {
                     IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                        Icon(HugeIcons.Menu03, stringResource(R.string.studio_sidebar_open))
+                        Icon(HugeIcons.Menu03, stringResource(R.string.studio_sidebar_open), tint = palette.primary)
                     }
                 }
-            }
-        },
-        title = {
-            val titleContent: @Composable () -> Unit = {
-                Column {
+                val identity = if (onTitleClick == null) Modifier else Modifier
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button, onClick = onTitleClick)
+                Column(
+                    modifier = Modifier.weight(1f).then(identity).heightIn(min = 48.dp)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
                     Text(
-                        text = title,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.titleMedium,
-                        overflow = TextOverflow.Ellipsis,
+                        title, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     if (!subtitle.isNullOrBlank()) {
                         Text(
-                            text = subtitle,
-                            overflow = TextOverflow.Ellipsis,
-                            maxLines = 1,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelMedium,
+                            subtitle, style = MaterialTheme.typography.labelMedium,
+                            color = palette.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, content = actions)
             }
-            if (onTitleClick != null) {
-                Surface(onClick = onTitleClick, color = Color.Transparent) {
-                    titleContent()
-                }
-            } else {
-                titleContent()
-            }
-        },
-        actions = {
-            ChatTopBarCapsule(
-                hazeState = hazeState,
-                displaySetting = settings.displaySetting,
-                showBackground = showCapsuleBackground,
-                modifier = Modifier.padding(start = 4.dp, end = 8.dp),
-            ) {
-                actions()
-            }
-        },
-    )
+        }
+    }
 }
 
 /**
@@ -128,6 +124,8 @@ fun ChatPageTopBar(
 fun ChatAdaptiveDrawerScaffold(
     bigScreen: Boolean,
     drawerState: DrawerState,
+    hazeState: HazeState,
+    display: DisplaySetting,
     drawerContent: @Composable () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -136,7 +134,11 @@ fun ChatAdaptiveDrawerScaffold(
     } else {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            drawerContent = drawerContent,
+            drawerContent = {
+                CompositionLocalProvider(LocalDrawerBackdrop provides DrawerBackdrop(hazeState, display)) {
+                    drawerContent()
+                }
+            },
             content = content,
         )
     }
@@ -157,12 +159,12 @@ fun ChatMessageListContainer(
     ChatFontProvider(displaySetting = settings.displaySetting) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(16.dp) + PaddingValues(
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp) + PaddingValues(
                 top = innerPadding.calculateTopPadding(),
-                bottom = 32.dp + innerPadding.calculateBottomPadding(),
+                bottom = 24.dp + innerPadding.calculateBottomPadding(),
             ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = modifier
                 .fillMaxSize()
                 .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.share.handler
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,22 +9,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,20 +38,29 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.rerere.rikkahub.R
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowDown01
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.files.ChatDraft
 import me.rerere.rikkahub.data.files.ChatFileCopy
 import me.rerere.rikkahub.data.files.FilesManager
@@ -56,6 +68,9 @@ import me.rerere.rikkahub.data.files.chatDraftAttachmentFrom
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.message.tools.fileEditIconFor
 import me.rerere.rikkahub.ui.components.message.tools.formatFileSize
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.StudioSectionHeading
+import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.group.GroupChatConversationLauncher
@@ -65,10 +80,6 @@ import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-import java.io.File
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.uuid.Uuid
 
 private data class StagedShareFile(
     val copy: ChatFileCopy,
@@ -261,36 +272,44 @@ fun ShareHandlerPage(text: String, files: List<String>) {
         ?.let(vm::pendingNewConversationId)
         ?.let(vm::readDraft)
 
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var pickingRole by remember { mutableStateOf(false) }
+    val selectedRole = assistants.firstOrNull { it.id == selectedAssistantId }
     Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                scrollBehavior = scroll,
+                navigationIcon = { BackButton() },
                 title = {
-                    Text(stringResource(R.string.share_handler_page_title))
-                }
+                    Text(stringResource(R.string.share_handler_page_title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
             )
-        }
+        },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(16.dp),
+            contentPadding = innerPadding + PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (text.isNotBlank()) {
-                item {
-                    Card {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                        ) {
-                            Text(
-                                text = text,
-                                maxLines = 10,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                item("preview") {
+                    var expanded by remember(text) { mutableStateOf(false) }
+                    var clipped by remember(text) { mutableStateOf(false) }
+                    Text(
+                        text = text,
+                        maxLines = if (expanded) Int.MAX_VALUE else 6,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge,
+                        onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow },
+                    )
+                    if (clipped || expanded) {
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand))
                         }
                     }
+                    HorizontalDivider(Modifier.padding(top = 16.dp))
                 }
             }
 
@@ -381,109 +400,73 @@ fun ShareHandlerPage(text: String, files: List<String>) {
 
             if (stagedFiles.isNotEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.share_handler_files_count, stagedFiles.size),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    StudioSectionHeading(stringResource(R.string.share_handler_files_count, stagedFiles.size))
                 }
                 items(stagedFiles, key = { it.copy.uri.toString() }) { file ->
-                    Card {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = fileEditIconFor(file.copy.fileName),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Icon(
+                            imageVector = fileEditIconFor(file.copy.fileName),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(file.copy.fileName, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "${shareFileTypeLabel(file.copy)} · ${formatFileSize(file.sizeBytes)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = file.copy.fileName,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${shareFileTypeLabel(file.copy)} · ${formatFileSize(file.sizeBytes)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                         }
                     }
+                    HorizontalDivider()
                 }
             }
-
-            item {
-                Text(
-                    text = stringResource(R.string.share_handler_choose_assistant),
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(top = 8.dp),
+            item("role") {
+                StudioSectionHeading(
+                    stringResource(R.string.share_handler_choose_assistant),
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
                 )
-            }
-
-            if (assistants.isEmpty()) {
-                item {
+                if (assistants.isEmpty()) {
+                    Text(
+                        stringResource(R.string.share_handler_no_assistants),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (selectedRole != null) {
                     Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 2.dp,
+                        onClick = { pickingRole = true },
+                        enabled = !committing,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.large,
                     ) {
-                        Text(
-                            text = stringResource(R.string.share_handler_no_assistants),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                        )
-                    }
-                }
-            } else {
-                item {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(assistants, key = { it.id }) { assistant ->
-                            FilterChip(
-                                selected = assistant.id == selectedAssistantId,
-                                onClick = { vm.selectAssistant(assistant.id) },
-                                enabled = !committing,
-                                label = {
-                                    Text(
-                                        text = assistant.name.ifBlank {
-                                            stringResource(R.string.assistant_page_default_assistant)
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
+                        Row(
+                            Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ShareRoleLabel(selectedRole, Modifier.weight(1f))
+                            Icon(HugeIcons.ArrowDown01, stringResource(R.string.share_handler_choose_assistant))
                         }
                     }
                 }
             }
-
-            if (selectedAssistantId != null) {
-                item {
-                    Column(modifier = Modifier.padding(top = 8.dp)) {
-                        Text(
-                            text = stringResource(R.string.share_handler_choose_conversation),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            text = stringResource(R.string.share_handler_target_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (selectedRole != null) {
+                item("target") {
+                    StudioSectionHeading(
+                        stringResource(R.string.share_handler_choose_conversation),
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.share_handler_target_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                 }
 
                 item(key = "new_conversation") {
@@ -505,7 +488,7 @@ fun ShareHandlerPage(text: String, files: List<String>) {
                     )
                 }
 
-                items(conversations, key = { it.id }) { conversation ->
+                items(conversations.filter { it.assistantId == selectedAssistantId }, key = { it.id.toString() }) { conversation ->
                     val existingDraft = remember(conversation.id) { vm.readDraft(conversation.id) }
                     ShareTargetCard(
                         title = conversation.title.ifBlank {
@@ -520,6 +503,39 @@ fun ShareHandlerPage(text: String, files: List<String>) {
                             }
                         },
                     )
+                }
+            }
+        }
+    }
+
+    if (pickingRole) {
+        ReadingSheet(onDismissRequest = { pickingRole = false }) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            ) {
+                item { StudioSectionHeading(stringResource(R.string.share_handler_choose_assistant)) }
+                items(assistants, key = { it.id.toString() }) { role ->
+                    val selected = role.id == selectedAssistantId
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                enabled = !committing,
+                                onClick = {
+                                    vm.selectAssistant(role.id)
+                                    pickingRole = false
+                                },
+                            )
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ShareRoleLabel(role, Modifier.weight(1f))
+                        RadioButton(selected = selected, onClick = null)
+                    }
+                    HorizontalDivider()
                 }
             }
         }
@@ -541,6 +557,19 @@ fun ShareHandlerPage(text: String, files: List<String>) {
 }
 
 @Composable
+private fun ShareRoleLabel(role: Assistant, modifier: Modifier) {
+    val label = role.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) }
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        UIAvatar(name = label, value = role.avatar, modifier = Modifier.size(36.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
 private fun ShareTargetCard(
     title: String,
     subtitle: String,
@@ -550,34 +579,32 @@ private fun ShareTargetCard(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        tonalElevation = 2.dp,
-        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        ListItem(
-            headlineContent = {
-                Text(
-                    text = title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        Column {
+            HorizontalDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    HugeIcons.ArrowRight01,
+                    stringResource(R.string.share_handler_target_action),
+                    tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(20.dp),
                 )
-            },
-            supportingContent = {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            trailingContent = {
-                Text(
-                    text = stringResource(R.string.share_handler_target_action),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            },
-        )
+            }
+        }
     }
 }
 

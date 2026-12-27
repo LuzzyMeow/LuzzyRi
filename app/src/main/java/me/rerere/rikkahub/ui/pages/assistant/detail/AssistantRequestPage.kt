@@ -1,14 +1,10 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -23,7 +19,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -39,7 +34,7 @@ fun AssistantRequestPage(id: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(stringResource(R.string.assistant_page_tab_request))
                 },
@@ -47,10 +42,6 @@ fun AssistantRequestPage(id: String) {
                     BackButton()
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -70,16 +61,15 @@ internal fun AssistantRequestContent(
     assistant: Assistant,
     onUpdate: (Assistant) -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(innerPadding)
-            .padding(bottom = 16.dp)
-            .imePadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    ReadingForm(innerPadding) {
+        FormScopeTitle(
+            title = assistant.name.ifBlank { stringResource(R.string.assistant_page_default_assistant) },
+            description = if (assistant.customHeaders.isEmpty() && assistant.customBodies.isEmpty()) {
+                stringResource(R.string.reading_request_inherit)
+            } else {
+                stringResource(R.string.reading_request_scope, assistant.customHeaders.size, assistant.customBodies.size)
+            },
+        )
         CustomHeaders(
             headers = assistant.customHeaders,
             onUpdate = {
@@ -90,7 +80,7 @@ internal fun AssistantRequestContent(
                 )
             }
         )
-
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         CustomBodies(
             customBodies = assistant.customBodies,
             onUpdate = {

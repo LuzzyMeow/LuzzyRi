@@ -1,17 +1,18 @@
 package me.rerere.rikkahub.ui.pages.group.detail
 
+import androidx.compose.foundation.layout.FlowRow
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.IdentityHeader
+import me.rerere.rikkahub.ui.components.ui.PortraitFrame
+import me.rerere.rikkahub.ui.components.ui.ReadingForm
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -19,7 +20,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -42,14 +42,10 @@ internal fun GroupSettingsPageScaffold(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = { Text(title) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -67,30 +63,22 @@ fun GroupBasicPage(groupId: String) {
             return@GroupSettingsPageScaffold
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(innerPadding)
-                .padding(bottom = 16.dp)
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CardGroup(title = { Text(stringResource(R.string.group_page_group_basics)) }) {
-                item(
-                    headlineContent = {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                            UIAvatar(
-                                name = group.name.ifBlank { stringResource(R.string.group_page_settings_title) },
-                                value = group.avatar,
-                                onUpdate = { avatar -> state.updateGroup { it.copy(avatar = avatar) } },
-                                modifier = Modifier.size(88.dp),
-                            )
-                        }
-                    },
-                    supportingContent = { Text(stringResource(R.string.group_page_avatar_hint), modifier = Modifier.fillMaxWidth()) },
-                )
+        ReadingForm(innerPadding) {
+            IdentityHeader(
+                name = group.name.ifBlank { stringResource(R.string.group_page_settings_title) },
+                summary = stringResource(R.string.group_page_avatar_hint),
+                portrait = {
+                    PortraitFrame(Modifier.size(96.dp)) {
+                        UIAvatar(
+                            name = group.name.ifBlank { stringResource(R.string.group_page_settings_title) },
+                            value = group.avatar,
+                            onUpdate = { avatar -> state.updateGroup { it.copy(avatar = avatar) } },
+                            modifier = Modifier.size(80.dp),
+                        )
+                    }
+                },
+            )
+            CardGroup {
                 formItem(headlineContent = { Text(stringResource(R.string.group_page_name)) }) {
                     OutlinedTextField(
                         value = group.name,
@@ -106,19 +94,19 @@ fun GroupBasicPage(groupId: String) {
                         onValueChange = state.updateTags,
                     )
                 }
-                formItem(headlineContent = { Text(stringResource(R.string.group_page_speaking_mode)) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            }
+            CardGroup(title = { Text(stringResource(R.string.group_page_speaking_mode)) }) {
+                formItem {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = group.groupSpeakingMode == GroupSpeakingMode.SEQUENTIAL,
                             onClick = { state.updateGroup { it.copy(groupSpeakingMode = GroupSpeakingMode.SEQUENTIAL) } },
                             label = { Text(stringResource(R.string.group_mode_sequential)) },
-                            modifier = Modifier.fillMaxWidth(),
                         )
                         FilterChip(
                             selected = group.groupSpeakingMode == GroupSpeakingMode.SELF_DECIDE,
                             onClick = { state.updateGroup { it.copy(groupSpeakingMode = GroupSpeakingMode.SELF_DECIDE) } },
                             label = { Text(stringResource(R.string.group_mode_self_decide)) },
-                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
@@ -141,30 +129,9 @@ fun GroupBasicPage(groupId: String) {
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                formItem(
-                    headlineContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds)) },
-                    supportingContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds_desc)) },
-                    trailingContent = {
-                        Text(
-                            text = stringResource(
-                                R.string.luzzyri_v250_group_history_rounds_value,
-                                group.groupHistoryRounds.coerceIn(1, 200),
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                ) {
-                    Slider(
-                        value = group.groupHistoryRounds.coerceIn(1, 200).toFloat(),
-                        onValueChange = { value ->
-                            state.updateGroup { it.copy(groupHistoryRounds = value.roundToInt().coerceIn(1, 200)) }
-                        },
-                        valueRange = 1f..200f,
-                        steps = 198,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            }
+            GroupHistoryControl(group, state)
+            CardGroup {
                 item(
                     headlineContent = { Text(stringResource(R.string.group_page_memory_mode)) },
                     supportingContent = { Text(stringResource(R.string.group_page_memory_mode_desc)) },
@@ -247,62 +214,40 @@ fun GroupPromptPage(groupId: String) {
             GroupNotFound(innerPadding)
             return@GroupSettingsPageScaffold
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(innerPadding)
-                .padding(bottom = 16.dp)
-                .imePadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CardGroup(title = { Text(stringResource(R.string.group_page_shared_prompt)) }) {
-                formItem(
-                    supportingContent = { Text(stringResource(R.string.luzzyri_v251_group_prompt_desc)) },
-                ) {
-                    OutlinedTextField(
-                        value = group.systemPrompt,
-                        onValueChange = { value -> state.updateGroup { it.copy(systemPrompt = value) } },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 8,
-                    )
-                }
-            }
+        ReadingForm(innerPadding) {
+            FormScopeTitle(
+                title = group.name.ifBlank { stringResource(R.string.group_page_shared_prompt) },
+                description = stringResource(R.string.luzzyri_v251_group_prompt_desc),
+            )
+            OutlinedTextField(
+                value = group.systemPrompt,
+                onValueChange = { value -> state.updateGroup { it.copy(systemPrompt = value) } },
+                label = { Text(stringResource(R.string.group_page_shared_prompt)) },
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = MaterialTheme.typography.bodyLarge,
+                minLines = 12,
+                maxLines = 24,
+                supportingText = { Text(stringResource(R.string.reading_body_count, group.systemPrompt.length)) },
+            )
         }
     }
 }
 
 @Composable
 fun GroupMemoryPage(groupId: String) {
-    val group = rememberGroupSettings(groupId).group
+    val state = rememberGroupSettings(groupId)
+    val group = state.group
     GroupSettingsPageScaffold(title = stringResource(R.string.assistant_page_tab_memory)) { innerPadding ->
         if (group == null) {
             GroupNotFound(innerPadding)
             return@GroupSettingsPageScaffold
         }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(innerPadding)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CardGroup {
-                item(
-                    headlineContent = { Text(stringResource(R.string.luzzy_memory_mode)) },
-                    supportingContent = { Text(stringResource(R.string.group_page_memory_mode_desc)) },
-                    trailingContent = {
-                        Text(
-                            text = stringResource(R.string.luzzy_memory_mode_rp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                )
-            }
+        ReadingForm(innerPadding) {
+            FormScopeTitle(
+                title = group.name.ifBlank { stringResource(R.string.group_page_memory_mode) },
+                description = stringResource(R.string.group_page_memory_mode_desc),
+            )
+            GroupHistoryControl(group, state)
             CardGroup(title = { Text(stringResource(R.string.luzzyri_v251_group_memory_details)) }) {
                 item(
                     headlineContent = { Text(stringResource(R.string.luzzyri_v251_group_memory_scope_title)) },
@@ -313,26 +258,39 @@ fun GroupMemoryPage(groupId: String) {
                     supportingContent = { Text(stringResource(R.string.luzzyri_v251_group_memory_member_desc)) },
                 )
             }
-            CardGroup(title = { Text(stringResource(R.string.luzzyri_v251_group_history_context)) }) {
-                item(
-                    headlineContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds)) },
-                    supportingContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds_desc)) },
-                    trailingContent = {
-                        Text(
-                            text = stringResource(
-                                R.string.luzzyri_v250_group_history_rounds_value,
-                                group.groupHistoryRounds.coerceIn(1, 200),
-                            ),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                )
-            }
         }
     }
 }
 
+@Composable
+private fun GroupHistoryControl(group: Assistant, state: GroupSettingsState) {
+    CardGroup(title = { Text(stringResource(R.string.luzzyri_v251_group_history_context)) }) {
+        formItem(
+            headlineContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds)) },
+            supportingContent = { Text(stringResource(R.string.luzzyri_v250_group_history_rounds_desc)) },
+            trailingContent = {
+                Text(
+                    text = stringResource(
+                        R.string.luzzyri_v250_group_history_rounds_value,
+                        group.groupHistoryRounds.coerceIn(1, 200),
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            },
+        ) {
+            Slider(
+                value = group.groupHistoryRounds.coerceIn(1, 200).toFloat(),
+                onValueChange = { value ->
+                    state.updateGroup { it.copy(groupHistoryRounds = value.roundToInt().coerceIn(1, 200)) }
+                },
+                valueRange = 1f..200f,
+                steps = 198,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
 @Composable
 internal fun GroupNotFound(padding: PaddingValues) {
     Text(

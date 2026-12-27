@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +52,7 @@ internal fun QuickRoleMemoryDialog(
     var selectedDetail by remember { mutableStateOf<String?>(null) }
     val isRpMode = assistant.memoryMode == AssistantMemoryMode.RP
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -101,7 +101,7 @@ internal fun QuickRoleMemoryDialog(
     )
 
     selectedDetail?.let { detail ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { selectedDetail = null },
             text = {
                 Column(
@@ -164,7 +164,7 @@ internal fun QuickHighlightSettingsDialog(
     onUpdate: (DisplaySetting) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.chat_page_menu_highlight_font)) },
         text = {

@@ -167,6 +167,16 @@ class AssistantDetailVM(
         }
     }
 
+    // The editor lives across recompositions. Only change the field it actually edited.
+    fun updateSystemPrompt(text: String) {
+        viewModelScope.launch {
+            settingsStore.update { settings ->
+                settings.copy(assistants = settings.assistants.map { item ->
+                    if (item.id == assistantId) item.copy(systemPrompt = text) else item
+                })
+            }
+        }
+    }
     fun update(assistant: Assistant) {
         viewModelScope.launch {
             var replaced: Assistant? = null
@@ -226,7 +236,7 @@ class AssistantDetailVM(
 
     fun deleteMemory(memory: MemoryFile) {
         viewModelScope.launch {
-            memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path)
+            memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path, ifVersion = memory.version)
         }
     }
 

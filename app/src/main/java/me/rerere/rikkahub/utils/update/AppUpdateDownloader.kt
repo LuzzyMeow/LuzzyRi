@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.utils.update
 
+import me.rerere.rikkahub.service.UpdateDownloadForegroundService
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -115,11 +116,19 @@ private enum class StopMode {
  * - 使用 `.part` + HTTP Range 断点续传，进度/元数据存专用 SharedPreferences。
  * - 流式写文件，完成后校验大小和 SHA-256；校验失败删除坏包且不调起安装器。
  */
-class AppUpdateDownloader(
+class AppUpdateDownloader internal constructor(
     context: Context,
     client: OkHttpClient,
     private val scope: CoroutineScope,
+    private val startForeground: (Context) -> Boolean,
+    private val dismissNotification: (Context) -> Unit,
 ) {
+    constructor(context: Context, client: OkHttpClient, scope: CoroutineScope) : this(
+        context, client, scope,
+        { UpdateDownloadForegroundService.sync(it) },
+        { UpdateDownloadForegroundService.dismiss(it) },
+    )
+
     private val appContext = context.applicationContext
     private val updatesDir = File(appContext.filesDir, UPDATES_DIR)
     private val preferences =
@@ -189,7 +198,7 @@ class AppUpdateDownloader(
         activeUpdate = null
         _state.value = UpdateDownloadUiState.Idle
         // Paused/failed notifications are detached from the stopped service.
-        me.rerere.rikkahub.service.UpdateDownloadForegroundService.dismiss(appContext)
+        dismissNotification(appContext)
     }
 
     private suspend fun stopActive(mode: StopMode) {
@@ -367,7 +376,7 @@ class AppUpdateDownloader(
         }
         val segments: List<UpdateSegmentState> = when {
             totalBytes <= 0L -> emptyList()
-            single != null && part.isFile && partLength <= totalBytes ->
+            single != null && (part.isFile || (!part.exists() && single.position == 0L)) && partLength <= totalBytes ->
                 listOf(single.copy(position = partLength))
             validSegments.size > 1 && part.isFile && partLength == totalBytes && validSegments.any { it.downloaded > 0L } ->
                 validSegments
@@ -408,7 +417,7 @@ class AppUpdateDownloader(
             resumedFromBytes = startBytes,
             segmentCount = segmentCount,
         )
-        if (!me.rerere.rikkahub.service.UpdateDownloadForegroundService.sync(appContext)) {
+        if (!startForeground(appContext)) {
             val message = "无法启动后台下载服务，请返回应用重试"
             currentRecord()?.let { persistRecord(it.copy(status = UpdateDownloadRecord.STATUS_FAILED, message = message)) }
             _state.value = UpdateDownloadUiState.Failed(
@@ -1103,12 +1112,34 @@ class AppUpdateDownloader(
                         clearRecord()
                         _state.value = UpdateDownloadUiState.Idle
                     }
+                } else if (canRestartEmptyTransfer(record, partFile)) {
+                    // No body byte yet. A notification may be the first command after process death.
+                    _state.value = UpdateDownloadUiState.Paused(
+                        update = update,
+                        bytesDownloaded = 0L,
+                        totalBytes = record.totalBytes.takeIf { it > 0L } ?: update.sizeBytes,
+                        source = record.source.ifBlank { update.source },
+                        segmentCount = record.segments.orEmpty().size.coerceAtLeast(1),
+                    )
                 } else {
                     clearRecord()
                     _state.value = UpdateDownloadUiState.Idle
                 }
             }
         }
+    }
+
+    private fun canRestartEmptyTransfer(record: UpdateDownloadRecord, part: File): Boolean {
+        if (record.status == UpdateDownloadRecord.STATUS_VERIFYING || record.corrupt ||
+            record.bytesDownloaded != 0L || (part.exists() && (!part.isFile || part.length() != 0L))
+        ) return false
+        val expected = record.update.sizeBytes
+        if (record.totalBytes < 0L || expected < 0L ||
+            (expected > 0L && record.totalBytes > 0L && expected != record.totalBytes)
+        ) return false
+        val segments = record.segments.orEmpty()
+        return segments.isEmpty() || (savedSegmentsValid(segments, maxOf(record.totalBytes, expected)) &&
+            segments.all { it.position == it.start })
     }
 
     private fun currentRecord(): UpdateDownloadRecord? =

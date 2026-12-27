@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,9 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -50,7 +51,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.switchItem
-import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 
 private enum class ModelSettingTab(
@@ -70,17 +70,14 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState { ModelSettingTab.entries.size }
 
-    Scaffold(
+    ReadingScaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = { Text(stringResource(R.string.setting_model_page_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -167,10 +164,17 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        item("routing") {
+            FormScopeTitle(
+                stringResource(R.string.setting_page_default_model),
+                if (chatModel.currentModel == null) stringResource(R.string.reading_model_missing)
+                else stringResource(R.string.reading_follow, chatModel.currentModel!!.displayName.ifBlank { chatModel.currentModel!!.modelId }),
+            )
+        }
         item {
             val containerColor = MaterialTheme.colorScheme.primaryContainer
             val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            CardGroup {
+            CardGroup(title = { Text(stringResource(R.string.reading_conversation)) }) {
                 modelItem(
                     icon = HugeIcons.BubbleChat,
                     title = R.string.setting_model_page_chat_model,
@@ -185,7 +189,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
             val containerColor = MaterialTheme.colorScheme.tertiaryContainer
             val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
             // 标题和聊天建议都由快速模型生成，相关的选项跟它放在一组
-            CardGroup {
+            CardGroup(title = { Text(stringResource(R.string.reading_background)) }) {
                 modelItem(
                     icon = HugeIcons.Zap,
                     title = R.string.setting_model_page_fast_model,
@@ -224,19 +228,19 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
             }
         }
         item {
-            // 没设置时用快速模型，配色和它保持一致
+            // NORMAL 整理与 RP 总结的默认路由不同。
             val containerColor = MaterialTheme.colorScheme.tertiaryContainer
             val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-            CardGroup {
+            CardGroup(title = { Text(stringResource(R.string.reading_consolidate)) }) {
                 // 不设置时跟着快速模型走，所以要能清掉
                 modelItem(
                     icon = HugeIcons.Brain02,
                     title = R.string.setting_model_page_memory_model,
-                    description = R.string.setting_model_page_memory_model_desc,
+                    description = R.string.reading_memory_route,
                     state = memoryModel,
                     iconContainerColor = containerColor,
                     iconContentColor = contentColor,
-                    placeholder = R.string.setting_model_page_memory_model_follow_fast,
+                    placeholder = R.string.reading_memory_default,
                     onClear = { vm.updateSettings { latest -> latest.copy(memoryModelId = null) } },
                 )
                 // 没设置时推理强度也跟着快速模型
@@ -258,7 +262,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         item {
             val containerColor = MaterialTheme.colorScheme.secondaryContainer
             val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            CardGroup {
+            CardGroup(title = { Text(stringResource(R.string.reading_language)) }) {
                 modelItem(
                     icon = HugeIcons.Translate,
                     title = R.string.setting_model_page_translate_model,
@@ -299,22 +303,22 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         }
     }
 
-    ModelListSheet(state = chatModel) {
+    ModelListSheet(state = chatModel, scopeLabel = stringResource(R.string.setting_model_page_chat_model)) {
         vm.updateSettings { latest -> latest.copy(chatModelId = it.id) }
     }
-    ModelListSheet(state = fastModel) {
+    ModelListSheet(state = fastModel, scopeLabel = stringResource(R.string.setting_model_page_fast_model)) {
         vm.updateSettings { latest -> latest.copy(fastModelId = it.id) }
     }
-    ModelListSheet(state = memoryModel) {
+    ModelListSheet(state = memoryModel, scopeLabel = stringResource(R.string.setting_model_page_memory_model)) {
         vm.updateSettings { latest -> latest.copy(memoryModelId = it.id) }
     }
-    ModelListSheet(state = translateModel) {
+    ModelListSheet(state = translateModel, scopeLabel = stringResource(R.string.setting_model_page_translate_model)) {
         vm.updateSettings { latest -> latest.copy(translateModeId = it.id) }
     }
-    ModelListSheet(state = ocrModel) {
+    ModelListSheet(state = ocrModel, scopeLabel = stringResource(R.string.setting_model_page_ocr_model)) {
         vm.updateSettings { latest -> latest.copy(ocrModelId = it.id) }
     }
-    ModelListSheet(state = drawingModel) {
+    ModelListSheet(state = drawingModel, scopeLabel = stringResource(R.string.system_tool_drawing)) {
         vm.updateSettings { latest -> latest.copy(imageGenerationModelId = it.id) }
     }
 }

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.setting.components
 
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -366,7 +366,7 @@ private fun ProviderKeyCard(
                     OutlinedButton(onClick = { protocolExpanded = true }) {
                         Text(protocolLabel(entry.protocol))
                     }
-                    DropdownMenu(
+                    ReadingMenu(
                         expanded = protocolExpanded,
                         onDismissRequest = { protocolExpanded = false },
                     ) {

@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.extensions.skills
 
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.selection.SelectionContainer
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -12,10 +16,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,13 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -150,7 +150,7 @@ fun SkillDetailPage(skillName: String) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = { Text(skill?.name ?: skillName) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
@@ -164,10 +164,6 @@ fun SkillDetailPage(skillName: String) {
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         floatingActionButton = {
@@ -429,12 +425,13 @@ private fun SkillOverviewTab(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                     CardGroupIcon(HugeIcons.Puzzle)
                     Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
                     ) {
                         Text(skill.name, style = MaterialTheme.typography.titleMedium)
                         if (skill.builtin) {
@@ -451,7 +448,9 @@ private fun SkillOverviewTab(
                         )
                     }
                 }
-                Text(skill.description, style = MaterialTheme.typography.bodyMedium)
+            SelectionContainer {
+                Text(skill.description, style = MaterialTheme.typography.bodyLarge)
+            }
                 HorizontalDivider()
                 OverviewRow(stringResource(R.string.skill_detail_page_version), skill.version)
                 OverviewRow(stringResource(R.string.skill_detail_page_license), skill.license)
@@ -496,21 +495,19 @@ private fun SkillOverviewTab(
 @Composable
 private fun OverviewRow(label: String, value: String?) {
     if (value.isNullOrBlank()) return
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.35f),
         )
-        Text(
+        SelectionContainer { Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(0.65f),
-        )
+        ) }
     }
 }
 
@@ -912,7 +909,7 @@ private fun EditFileDialog(
 ) {
     var content by remember(skillFile.relativePath, initialContent) { mutableStateOf(initialContent) }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(skillFile.relativePath, fontFamily = FontFamily.Monospace, maxLines = 2) },
         text = {
@@ -950,7 +947,7 @@ private fun BinaryPreviewDialog(
     preview: SkillFilePreview.Binary,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(skillFile.relativePath, fontFamily = FontFamily.Monospace, maxLines = 2) },
         text = {
@@ -1007,7 +1004,7 @@ private fun AddFileDialog(
             fileName.split('/').any { it.isBlank() || it == "." || it == ".." }
         )
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.skill_detail_page_new_file)) },
         text = {
@@ -1067,7 +1064,7 @@ private fun CopySkillDialog(
     var targetName by rememberSaveable(skill.name) { mutableStateOf(defaultName) }
     var description by rememberSaveable(skill.name) { mutableStateOf("") }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.skill_detail_page_copy_dialog_title)) },
         text = {

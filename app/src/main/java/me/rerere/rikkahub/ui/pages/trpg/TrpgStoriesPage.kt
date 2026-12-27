@@ -1,40 +1,32 @@
 package me.rerere.rikkahub.ui.pages.trpg
 
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,12 +40,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.trpg.repository.TrpgContentRepository
 import me.rerere.rikkahub.data.trpg.repository.TrpgStorySummary
-import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.StudioPageSurface
-import me.rerere.rikkahub.ui.components.ui.StudioSectionHeading
+import me.rerere.rikkahub.ui.components.ui.StudioHeading
 import me.rerere.rikkahub.ui.components.ui.StudioStatusPanel
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.utils.plus
 import org.koin.compose.koinInject
 
 @Composable
@@ -77,7 +66,7 @@ fun TrpgStoriesPage() {
 
     TrpgChatScaffold(
         title = stringResource(R.string.trpg_story_library),
-        subtitle = "${stories.size} 张故事卡 · 校验、预览并发布修订",
+        subtitle = "草稿与已发布修订",
         actions = {
             IconButton(onClick = { showCreate = true }) {
                 Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.trpg_story_new))
@@ -86,52 +75,43 @@ fun TrpgStoriesPage() {
     ) { innerPadding, _ ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item("stories-intro") {
-                StudioPageSurface {
-                    Text(
-                        stringResource(R.string.trpg_story_library_desc_long),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                StudioHeading(
+                    title = "故事集 · ${stories.size}",
+                    description = stringResource(R.string.trpg_story_library_desc_long),
+                )
             }
             if (error != null) {
                 item("stories-error") {
-                    StudioPageSurface {
-                        StudioStatusPanel(
-                            stringResource(R.string.trpg_error_title),
-                            error,
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
+                    StudioStatusPanel(
+                        stringResource(R.string.trpg_error_title),
+                        error,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
                 }
             }
             if (stories.isEmpty()) {
                 item("stories-empty") {
-                    StudioPageSurface {
-                        StudioStatusPanel(stringResource(R.string.trpg_no_stories), stringResource(R.string.trpg_no_stories_desc))
-                    }
+                    StudioStatusPanel(stringResource(R.string.trpg_no_stories), stringResource(R.string.trpg_no_stories_desc))
                 }
             } else {
                 items(stories, key = { it.card.storyCardId }) { story ->
-                    StudioPageSurface {
-                        StoryCard(
-                            story = story,
-                            onOpen = { navController.navigate(Screen.TrpgStoryEdit(story.card.storyCardId)) },
-                            onDelete = { deleteTarget = story },
-                        )
-                    }
+                    StoryEntry(
+                        story = story,
+                        onOpen = { navController.navigate(Screen.TrpgStoryEdit(story.card.storyCardId)) },
+                        onDelete = { deleteTarget = story },
+                    )
                 }
             }
         }
     }
 
     if (showCreate) {
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { showCreate = false },
             title = { Text(stringResource(R.string.trpg_story_new)) },
             text = {
@@ -165,7 +145,7 @@ fun TrpgStoriesPage() {
         )
     }
     deleteTarget?.let { target ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text(stringResource(R.string.trpg_story_delete_title)) },
             text = { Text(stringResource(R.string.trpg_story_delete_desc, target.card.title)) },
@@ -179,7 +159,7 @@ fun TrpgStoriesPage() {
                             refreshKey += 1
                         }
                     },
-                ) { Text(stringResource(R.string.trpg_story_delete_confirm)) }
+                ) { Text(stringResource(R.string.trpg_story_delete_confirm), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.trpg_cancel)) }
@@ -189,46 +169,36 @@ fun TrpgStoriesPage() {
 }
 
 @Composable
-private fun StoryCard(
+private fun StoryEntry(
     story: TrpgStorySummary,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    story.card.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = {},
-                    label = {
-                        Text(
-                            when (story.card.status) {
-                                "PUBLISHED" -> if (story.revision?.status == "DRAFT") "已发布 · 有草稿" else "已发布"
-                                "ARCHIVED" -> "已归档"
-                                else -> "草稿"
-                            }
-                        )
-                    },
-                )
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        val state = when (story.card.status) {
+            "PUBLISHED" -> if (story.revision?.status == "DRAFT") "已发布 · 有草稿" else "已发布"
+            "ARCHIVED" -> "已归档"
+            else -> "草稿"
+        }
+        Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(top = 8.dp)) {
+            Text(
+                state + (story.revision?.let { "  /  修订 ${it.revision}" } ?: ""),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                story.card.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
             val definition = story.definition
             if (definition != null) {
                 Text(
                     definition.opening,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -241,11 +211,11 @@ private fun StoryCard(
                         definition.endings.size,
                         story.saveCount,
                     ),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onOpen) {
                     Icon(HugeIcons.Edit01, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
                     Text(stringResource(R.string.trpg_story_edit))
@@ -256,5 +226,4 @@ private fun StoryCard(
                 }
             }
         }
-    }
 }

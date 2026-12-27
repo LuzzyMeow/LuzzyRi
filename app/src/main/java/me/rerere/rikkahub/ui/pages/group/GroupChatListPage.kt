@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.pages.group
 
+import me.rerere.rikkahub.ui.components.ui.DirectoryItem
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import me.rerere.hugeicons.stroke.MessageAdd01
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,19 +17,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
@@ -80,9 +80,11 @@ fun GroupChatListPage() {
     var expandedMenuGroupId by remember { mutableStateOf<kotlin.uuid.Uuid?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Scaffold(
+    ReadingScaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = { Text(stringResource(R.string.group_list_title)) },
                 navigationIcon = { BackButton() },
                 actions = {
@@ -119,25 +121,21 @@ fun GroupChatListPage() {
                     top = topPadding + 16.dp,
                     bottom = bottomPadding + 16.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(groups, key = { it.id }) { group ->
                     val members = settings.groupMembers(group)
-                    Card(
-                        onClick = { navController.navigate(Screen.GroupDetail(group.id.toString())) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    DirectoryItem(onClick = { navController.navigate(Screen.GroupDetail(group.id.toString())) }) {
+                    Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             UIAvatar(
                                 value = group.avatar,
                                 name = group.name,
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier.size(52.dp),
+                            shape = MaterialTheme.shapes.large,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -155,13 +153,13 @@ fun GroupChatListPage() {
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(onClick = {
+                                IconButton(onClick = {
                                     scope.launch {
                                         settingsStore.update { it.copy(assistantId = group.id) }
                                         conversationTarget = group
                                     }
                                 }) {
-                                    Text(stringResource(R.string.chat_page_new_chat))
+                                    Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_chat), tint = MaterialTheme.colorScheme.primary)
                                 }
                                 androidx.compose.foundation.layout.Box {
                                     IconButton(onClick = { expandedMenuGroupId = group.id }) {
@@ -170,7 +168,7 @@ fun GroupChatListPage() {
                                             contentDescription = stringResource(R.string.more_options),
                                         )
                                     }
-                                    DropdownMenu(
+                                    ReadingMenu(
                                         expanded = expandedMenuGroupId == group.id,
                                         onDismissRequest = { expandedMenuGroupId = null },
                                     ) {
@@ -196,7 +194,7 @@ fun GroupChatListPage() {
         }
     }
     if (showCreate) {
-        ModalBottomSheet(
+        ReadingSheet(
             onDismissRequest = { showCreate = false },
             sheetState = rememberBottomSheetState(
                 initialValue = androidx.compose.material3.SheetValue.Hidden,

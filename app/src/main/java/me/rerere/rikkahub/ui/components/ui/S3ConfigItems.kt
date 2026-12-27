@@ -43,6 +43,7 @@ fun CardGroupScope.s3ConnectionItems(
         OutlinedTextField(
             modifier = Modifier.fillMaxWidth(),
             value = config.accessKeyId,
+                visualTransformation = PasswordVisualTransformation(),
             onValueChange = { onUpdate(config.copy(accessKeyId = it.trim())) },
             singleLine = true
         )
@@ -63,7 +64,7 @@ fun CardGroupScope.s3ConnectionItems(
                     HugeIcons.View
                 }
                 IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                    Icon(imageVector = image, contentDescription = null)
+                    Icon(imageVector = image, contentDescription = stringResource(if (passwordVisible) R.string.reading_hide else R.string.reading_show))
                 }
             },
             singleLine = true

@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.extensions.workspace
 
+import androidx.compose.foundation.horizontalScroll
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
 import android.content.Intent
 import android.os.Build
 import android.provider.OpenableColumns
@@ -38,7 +42,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -55,8 +58,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -200,7 +201,8 @@ fun WorkspaceDetailPage(id: String) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            ReadingHeader(
+                expanded = false,
                 title = {
                     Text(
                         text = state.workspace?.name ?: stringResource(R.string.workspace_detail_title),
@@ -227,10 +229,6 @@ fun WorkspaceDetailPage(id: String) {
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         containerColor = MaterialTheme.colorScheme.surface,
@@ -271,6 +269,7 @@ fun WorkspaceDetailPage(id: String) {
                         isActive = onFilesTab,
                         onSelectArea = vm::selectArea,
                         onGoUp = vm::goUp,
+                        onParent = vm::goToParent,
                         onResolveImage = { entry, area -> vm.resolveImageFile(entry, area) },
                         onOpen = { entry ->
                             when {
@@ -352,7 +351,7 @@ fun WorkspaceDetailPage(id: String) {
     }
 
     state.exportResult?.let { result ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = vm::dismissExportResult,
             title = { Text("导出结果") },
             text = { Text(result, modifier = Modifier.verticalScroll(rememberScrollState())) },
@@ -376,7 +375,7 @@ fun WorkspaceDetailPage(id: String) {
     }
 
     installError?.let { message ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = vm::dismissInstallError,
             title = { Text(stringResource(R.string.workspace_detail_rootfs_install_failed)) },
             text = { Text(message) },
@@ -389,7 +388,7 @@ fun WorkspaceDetailPage(id: String) {
     }
 
     settingsError?.let { message ->
-        AlertDialog(
+        ReadingDialog(
             onDismissRequest = vm::dismissSettingsError,
             title = { Text(stringResource(R.string.workspace_detail_settings_save_failed)) },
             text = { Text(message.ifBlank { stringResource(R.string.workspace_detail_settings_save_failed) }) },
@@ -455,17 +454,14 @@ private fun WorkspaceBasicPage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
-            CardGroup(
-                title = { Text(stringResource(R.string.workspace_detail_workspace_info)) },
-            ) {
-                item(
-                    headlineContent = { Text(stringResource(R.string.workspace_detail_name)) },
-                    supportingContent = {
-                        Text(workspace?.name ?: stringResource(R.string.workspace_detail_loading))
-                    },
-                    leadingContent = { CardGroupIcon(HugeIcons.Tag01) },
-                )
+        item("identity") {
+            FormScopeTitle(
+                workspace?.name ?: stringResource(R.string.workspace_detail_loading),
+                workspace?.statusLabel() ?: stringResource(R.string.workspace_detail_workspace_info),
+            )
+        }
+        if (hasRootfs) item {
+            CardGroup {
                 if (hasRootfs) {
                     item(
                         headlineContent = { Text(stringResource(R.string.workspace_detail_shell_status)) },
@@ -708,7 +704,7 @@ private fun InstallRootfsDialog(
 ) {
     var url by rememberSaveable(workspace.id) { mutableStateOf(DEFAULT_ROOTFS_URL) }
 
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.workspace_detail_install_rootfs)) },
         text = {
@@ -749,6 +745,7 @@ private fun WorkspaceFilesPage(
     isActive: Boolean,
     onSelectArea: (WorkspaceStorageArea) -> Unit,
     onGoUp: () -> Unit,
+    onParent: (String) -> Unit,
     onResolveImage: suspend (WorkspaceFileEntry, WorkspaceStorageArea) -> File?,
     onOpen: (WorkspaceFileEntry) -> Unit,
     onDelete: (WorkspaceFileEntry) -> Unit,
@@ -797,6 +794,7 @@ private fun WorkspaceFilesPage(
                         path = state.path,
                         canGoUp = state.path.isNotBlank(),
                         onGoUp = onGoUp,
+                        onParent = onParent,
                     )
                     // 刷新时保留现有列表, 只在顶部提示正在加载
                     if (showLoading && state.entries.isNotEmpty()) {
@@ -937,10 +935,11 @@ private fun WorkspacePathBar(
     path: String,
     canGoUp: Boolean,
     onGoUp: () -> Unit,
+    onParent: (String) -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = CircleShape,
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -952,18 +951,24 @@ private fun WorkspacePathBar(
                 enabled = canGoUp,
                 onClick = onGoUp,
             ) {
-                Icon(HugeIcons.ArrowTurnBackward, contentDescription = null)
+                Icon(HugeIcons.ArrowTurnBackward, contentDescription = stringResource(R.string.back))
             }
-            Text(
-                text = path.ifBlank { "/" },
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                // 路径太长时省略开头，当前所在的目录始终看得到
-                overflow = TextOverflow.StartEllipsis,
-            )
+            val scroll = rememberScrollState()
+            LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+            Row(Modifier.weight(1f).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { onParent("") }, enabled = canGoUp) {
+                    Text(stringResource(R.string.reading_root))
+                }
+                val parts = path.split('/').filter { it.isNotEmpty() }
+                parts.forEachIndexed { index, name ->
+                    Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (index == parts.lastIndex) {
+                        Text(name, Modifier.padding(horizontal = 8.dp), fontFamily = FontFamily.Monospace)
+                    } else {
+                        TextButton(onClick = { onParent(parts.take(index + 1).joinToString("/")) }) { Text(name) }
+                    }
+                }
+            }
         }
     }
 }

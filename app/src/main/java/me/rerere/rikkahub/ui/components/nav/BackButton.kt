@@ -1,8 +1,10 @@
 package me.rerere.rikkahub.ui.components.nav
 
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -13,19 +15,22 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalNavController
 
 @Composable
-fun BackButton(modifier: Modifier = Modifier) {
+fun BackButton(modifier: Modifier = Modifier, onBack: (() -> Unit)? = null) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val navController = LocalNavController.current
-    FilledTonalIconButton(
+    IconButton(
         onClick = {
-            navController.popBackStack()
+            if (onBack != null) onBack() else navController.popBackStack()
         },
         modifier = modifier,
-        shapes = IconButtonDefaults.shapes(),
-        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) {
         Icon(
             imageVector = HugeIcons.ArrowLeft01,
-            contentDescription = stringResource(R.string.back)
+            contentDescription = stringResource(R.string.back),
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.graphicsLayer {
+                scaleX = if (rtl) -1f else 1f
+            },
         )
     }
 }

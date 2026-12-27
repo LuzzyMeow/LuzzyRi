@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.trpg
 
+import me.rerere.rikkahub.ui.components.ui.ReadingMenu
 import androidx.activity.compose.BackHandler
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +18,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -405,6 +405,8 @@ fun TrpgGamePage(saveId: String) {
     }
 
     ChatAdaptiveDrawerScaffold(
+        display = settings.displaySetting,
+        hazeState = hazeState,
         bigScreen = isBigScreen,
         drawerState = drawerState,
         drawerContent = drawerContent,
@@ -448,7 +450,7 @@ fun TrpgGamePage(saveId: String) {
                                         contentDescription = stringResource(R.string.trpg_more),
                                     )
                                 }
-                                DropdownMenu(
+                                ReadingMenu(
                                     expanded = showMenu,
                                     onDismissRequest = { showMenu = false },
                                 ) {
@@ -751,6 +753,10 @@ fun TrpgGamePage(saveId: String) {
                 state = currentState,
                 projection = projection,
                 story = summary?.definition,
+                turns = ui.turns,
+                hasEarlier = ui.hasOlderTurns,
+                loadingEarlier = ui.loadingOlderTurns,
+                onLoadEarlier = ::loadOlderTurns,
                 selectedTab = selectedTab,
                 onSelectTab = { selectedTab = it },
                 memories = memories,

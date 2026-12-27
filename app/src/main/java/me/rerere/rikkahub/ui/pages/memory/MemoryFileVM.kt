@@ -54,18 +54,17 @@ class MemoryFileVM(
         }
     }
 
-    fun save(content: String, onResult: (MemoryWriteResult) -> Unit) {
+    fun save(content: String, version: String, onResult: (MemoryWriteResult) -> Unit) {
         val path = normalizedPath ?: return
         viewModelScope.launch {
-            onResult(memoryRepository.writeFile(memoryId, path, content))
+            onResult(memoryRepository.writeFile(memoryId, path, content, ifVersion = version))
         }
     }
 
-    fun delete(onDeleted: () -> Unit) {
+    fun delete(version: String, onResult: (MemoryWriteResult) -> Unit) {
         val path = normalizedPath ?: return
         viewModelScope.launch {
-            memoryRepository.deleteFile(memoryId, path)
-            onDeleted()
+            onResult(memoryRepository.deleteFile(memoryId, path, ifVersion = version))
         }
     }
 }

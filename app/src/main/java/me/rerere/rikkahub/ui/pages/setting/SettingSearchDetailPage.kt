@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Delete01
@@ -20,7 +25,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
@@ -52,7 +56,6 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.richtext.HighlightCodeVisualTransformation
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.plus
@@ -79,7 +82,7 @@ fun SettingSearchDetailPage(
     val nav = LocalNavController.current
 
     val service = settings.searchServices.find { it.id == serviceId } ?: return
-    val serviceIndex = settings.searchServices.indexOf(service)
+    var deleting by remember(service.id) { mutableStateOf(false) }
     var options by remember(service) { mutableStateOf(service) }
 
     fun save(updated: SearchServiceOptions) {
@@ -93,9 +96,27 @@ fun SettingSearchDetailPage(
         }
     }
 
+    if (deleting) {
+        ReadingDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text(stringResource(R.string.confirm_delete)) },
+            text = { Text(stringResource(R.string.common_delete_confirm_message, service.displayName)) },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = {
+                TextButton(enabled = settings.searchServices.size > 1, onClick = {
+                    vm.updateSettings { latest ->
+                        latest.withSearchOrder(latest.searchServices.filterNot { it.id == service.id })
+                    }
+                    deleting = false
+                    nav.popBackStack()
+                }) { Text(stringResource(R.string.delete)) }
+            },
+        )
+    }
+
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 title = {
                     Text(options.displayName)
                 },
@@ -105,12 +126,7 @@ fun SettingSearchDetailPage(
                 actions = {
                     if (settings.searchServices.size > 1) {
                         IconButton(
-                            onClick = {
-                                val newServices = settings.searchServices.toMutableList()
-                                newServices.removeAt(serviceIndex)
-                                vm.updateSettings { it.copy(searchServices = newServices) }
-                                nav.popBackStack()
-                            }
+                            onClick = { deleting = true }
                         ) {
                             Icon(
                                 imageVector = HugeIcons.Delete01,
@@ -120,10 +136,6 @@ fun SettingSearchDetailPage(
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -136,6 +148,13 @@ fun SettingSearchDetailPage(
             contentPadding = padding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item("scope") {
+                FormScopeTitle(
+                    stringResource(if (settings.searchServices.getOrNull(settings.searchServiceSelected)?.id == options.id)
+                        R.string.reading_current_search else R.string.reading_other_search),
+                    stringResource(R.string.reading_search_scope),
+                )
+            }
             item("config") {
                 Card(
                     colors = CardDefaults.cardColors(
@@ -358,7 +377,7 @@ private fun SearchTestSection(
                 }
                 res.onFailure { error ->
                     Text(
-                        text = error.message ?: stringResource(R.string.search_detail_unknown_error),
+                            text = stringResource(R.string.search_detail_unknown_error),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -380,6 +399,8 @@ internal fun TavilyOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -440,6 +461,8 @@ internal fun ExaOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -460,6 +483,8 @@ internal fun ZhipuOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -476,6 +501,8 @@ internal fun DoubaoOptions(
     FormItem(label = { Text(stringResource(R.string.search_detail_api_key)) }) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = { onUpdateOptions(options.copy(apiKey = it)) },
             modifier = Modifier.fillMaxWidth()
         )
@@ -565,6 +592,8 @@ internal fun SearXNGOptions(
     ) {
         OutlinedTextField(
             value = options.password,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(password = it))
             },
@@ -585,6 +614,8 @@ internal fun SearchLinkUpOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -634,6 +665,8 @@ internal fun AnysearchOptions(
         ) {
             OutlinedTextField(
                 value = options.apiKey,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 onValueChange = {
                     checkResult = null
                     onUpdateOptions(options.copy(apiKey = it))
@@ -742,6 +775,8 @@ internal fun BraveOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -762,6 +797,8 @@ internal fun SerperOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -782,6 +819,8 @@ internal fun DeepSeekOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -802,6 +841,8 @@ internal fun MetasoOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -822,6 +863,8 @@ internal fun OllamaOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -842,6 +885,8 @@ internal fun PerplexityOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -892,6 +937,8 @@ internal fun FirecrawlOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -912,6 +959,8 @@ internal fun JinaOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -966,6 +1015,8 @@ internal fun BochaOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -1003,6 +1054,8 @@ internal fun RikkaHubOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -1046,6 +1099,8 @@ internal fun TinyfishOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },
@@ -1066,6 +1121,8 @@ internal fun GrokOptions(
     ) {
         OutlinedTextField(
             value = options.apiKey,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             onValueChange = {
                 onUpdateOptions(options.copy(apiKey = it))
             },

@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Delete01
 import androidx.compose.foundation.layout.Arrangement
@@ -86,7 +91,9 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) ->
                 formItem {
                     var headerName by remember(header.name) { mutableStateOf(header.name) }
                     var headerValue by remember(header.value) { mutableStateOf(header.value) }
-
+                    var reveal by remember(header.name, headers.size) { mutableStateOf(false) }
+                    val invalidHeader = (headerName.isBlank() && headerValue.isNotBlank()) ||
+                        headerName.any { it <= ' ' || it == ':' } || headerValue.any { it == '\r' || it == '\n' }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -119,7 +126,19 @@ fun CustomHeaders(headers: List<CustomHeader>, onUpdate: (List<CustomHeader>) ->
                                     onUpdate(updatedHeaders)
                                 },
                                 label = { Text(stringResource(R.string.assistant_page_header_value)) },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                isError = invalidHeader,
+                                supportingText = if (invalidHeader) {
+                                    { Text(stringResource(R.string.reading_header_invalid)) }
+                                } else null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    TextButton(onClick = { reveal = !reveal }) {
+                                        Text(stringResource(if (reveal) R.string.reading_header_mask else R.string.reading_header_reveal))
+                                    }
+                                },
                             )
                         }
                         IconButton(onClick = {
@@ -198,12 +217,8 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                                             updatedBodies[index].copy(value = newJsonValue)
                                         onUpdate(updatedBodies)
                                         jsonParseError = null
-                                    } catch (e: Exception) {
-                                        jsonParseError =
-                                            context.getString(
-                                                R.string.assistant_page_invalid_json,
-                                                e.message?.take(100) ?: ""
-                                            )
+                                    } catch (_: IllegalArgumentException) {
+                                        jsonParseError = context.getString(R.string.reading_json_invalid)
                                     }
                                 },
                                 label = { Text(stringResource(R.string.assistant_page_body_value)) },
@@ -215,7 +230,7 @@ fun CustomBodies(customBodies: List<CustomBody>, onUpdate: (List<CustomBody>) ->
                                     }
                                 },
                                 minLines = 3,
-                                maxLines = 5,
+                                maxLines = 12,
                                 visualTransformation = HighlightCodeVisualTransformation(
                                     language = "json",
                                     highlighter = LocalCodeHighlighter.current,

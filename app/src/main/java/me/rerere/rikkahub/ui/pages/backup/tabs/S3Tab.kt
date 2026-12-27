@@ -76,9 +76,9 @@ fun S3Tab(
                         type = ToastType.Success
                     )
                 }.onFailure {
-                    it.printStackTrace()
+
                     toaster.show(
-                        it.message ?: context.getString(R.string.backup_page_unknown_error),
+                        context.getString(R.string.reading_remote_failed),
                         type = ToastType.Error
                     )
                 }
@@ -95,7 +95,7 @@ fun S3Tab(
             },
         )
 
-        CardGroup {
+        CardGroup(title = { Text(stringResource(R.string.reading_remote_config, "S3")) }) {
             s3ConnectionItems(config = s3Config, onUpdate = ::updateS3Config)
         }
 
@@ -129,11 +129,11 @@ fun S3Tab(
                         )
                         vm.loadS3BackupFileItems()
                     }.onFailure { err ->
-                        err.printStackTrace()
+
                         toaster.show(
                             context.getString(
                                 R.string.backup_page_delete_failed,
-                                err.message ?: ""
+                                context.getString(R.string.reading_remote_failed)
                             ),
                             type = ToastType.Error
                         )
@@ -152,11 +152,11 @@ fun S3Tab(
                         showBackupFiles = false
                         onShowRestartDialog()
                     }.onFailure { err ->
-                        err.printStackTrace()
+
                         toaster.show(
                             context.getString(
                                 R.string.backup_page_restore_failed,
-                                err.message ?: ""
+                                context.getString(R.string.reading_remote_failed)
                             ),
                             type = ToastType.Error
                         )

@@ -1,7 +1,11 @@
 package me.rerere.rikkahub.ui.pages.trpg
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,21 +15,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -34,7 +38,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.trpg.domain.CanonicalJson
 import me.rerere.rikkahub.data.trpg.domain.StoryDefinitionV1
 import me.rerere.rikkahub.data.trpg.repository.TrpgContentRepository
-import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.StudioSectionHeading
 import org.koin.compose.koinInject
 
 private val storyEditorJson = Json { prettyPrint = true; encodeDefaults = true; explicitNulls = true }
@@ -77,7 +81,7 @@ fun TrpgStoryEditPage(storyCardId: String) {
         ) {
             val def = definition
             if (def != null) {
-                Text(def.title, style = MaterialTheme.typography.headlineSmall)
+                Text(def.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
                 Text(
                     stringResource(
                         R.string.trpg_story_edit_meta,
@@ -86,7 +90,7 @@ fun TrpgStoryEditPage(storyCardId: String) {
                         def.events.size,
                         def.actions.size,
                     ),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -98,10 +102,10 @@ fun TrpgStoryEditPage(storyCardId: String) {
                     .heightIn(max = 460.dp)
                     .padding(bottom = 4.dp),
                 label = { Text(stringResource(R.string.trpg_story_json_label)) },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                minLines = 18,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                minLines = 10,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = {
                         runCatching {
@@ -126,13 +130,17 @@ fun TrpgStoryEditPage(storyCardId: String) {
                     },
                 ) { Text(stringResource(R.string.trpg_story_preview)) }
             }
-            if (status != null) {
+            if (error != null || status != null) {
+                HorizontalDivider()
+                StudioSectionHeading(if (error != null) "请检查故事内容" else "处理结果")
+            }
+            if (status != null && error == null) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(status ?: "", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(status ?: "", modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (error != null) {
@@ -144,12 +152,18 @@ fun TrpgStoryEditPage(storyCardId: String) {
                     Text(error ?: "", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+            HorizontalDivider()
+            Text(
+                "保存草稿后可继续编辑。发布会生成新修订，供开档时选择。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
                     onClick = {
                         val parsed = runCatching {
                             storyEditorJson.decodeFromString(StoryDefinitionV1.serializer(), draftText)
-                        }.getOrElse { error = it.message; return@Button }
+                        }.getOrElse { error = it.message; return@OutlinedButton }
                         busy = true
                         scope.launch {
                             runCatching { repository.saveStoryDefinition(storyCardId, parsed, publish = false) }

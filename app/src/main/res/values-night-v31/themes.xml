@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <style name="Theme.Rikkahub" parent="android:Theme.Material.NoActionBar">
-    <item name="android:windowBackground">#FF17191E</item>
-    <item name="android:windowSplashScreenBackground">#FF17191E</item>
-    <item name="android:windowSplashScreenIconBackgroundColor">#FF17191E</item>
+    <item name="android:windowBackground">#FF131719</item>
+    <item name="android:windowSplashScreenBackground">#FF131719</item>
+    <item name="android:windowSplashScreenIconBackgroundColor">#FF131719</item>
     <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_transparent</item>
   </style>
 </resources>

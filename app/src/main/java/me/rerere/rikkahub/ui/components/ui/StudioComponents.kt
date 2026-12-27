@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +45,8 @@ fun StudioPageSurface(
 ) {
     Column(
         modifier = modifier
-            .fillMaxWidth()
             .widthIn(max = 760.dp)
+            .fillMaxWidth()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         content = content,
@@ -54,8 +58,8 @@ fun StudioSectionHeading(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
         modifier = modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface,
     )
 }
 
@@ -151,17 +155,18 @@ fun StudioDestination(
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        color = if (emphasized) colors.primaryContainer else colors.surfaceContainerLowest,
+        color = if (emphasized) colors.primaryContainer else Color.Transparent,
         contentColor = if (emphasized) colors.onPrimaryContainer else colors.onSurface,
         shape = MaterialTheme.shapes.medium,
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 62.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.heightIn(min = 68.dp)
+                .padding(horizontal = if (emphasized) 16.dp else 4.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, contentDescription = null, tint = if (emphasized) detailColor else colors.primary, modifier = Modifier.size(22.dp))
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(description, style = MaterialTheme.typography.bodySmall, color = detailColor)
             }
@@ -173,5 +178,86 @@ fun StudioDestination(
                 modifier = Modifier.size(16.dp).graphicsLayer { scaleX = if (isRtl) -1f else 1f },
             )
         }
+    }
+}
+
+/** Align the portrait with the name on phones. Allow a full line for the name at large font scales. */
+@Composable
+internal fun IdentityHeader(
+    name: String,
+    modifier: Modifier = Modifier,
+    portrait: @Composable () -> Unit,
+    summary: String = "",
+    tags: @Composable () -> Unit = {},
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 292.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val details: @Composable () -> Unit = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    name, style = MaterialTheme.typography.headlineMedium, maxLines = 3,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
+                )
+                if (summary.isNotBlank()) {
+                    Text(
+                        summary, style = MaterialTheme.typography.bodyMedium, maxLines = 3,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                tags()
+            }
+        }
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                portrait()
+                details()
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                portrait()
+                Box(Modifier.weight(1f)) { details() }
+            }
+        }
+    }
+}
+
+/** Two open arcs echo the launch artwork without painting behind any text. */
+@Composable
+internal fun PortraitFrame(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(colors.primaryContainer.copy(alpha = 0.52f), radius = size.minDimension * 0.44f)
+            drawArc(colors.primary.copy(alpha = 0.64f), 208f, 100f, false, style = stroke)
+            drawArc(colors.tertiary.copy(alpha = 0.50f), 29f, 63f, false, style = stroke)
+        }
+        content()
+    }
+}
+
+/** One hit area for the record. Nested buttons retain their own semantics and callbacks. */
+@Composable
+internal fun DirectoryItem(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = MaterialTheme.shapes.medium,
+            onClick = onClick,
+            content = content,
+        )
+        HorizontalDivider(
+            Modifier.padding(start = 68.dp, end = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.62f),
+        )
     }
 }

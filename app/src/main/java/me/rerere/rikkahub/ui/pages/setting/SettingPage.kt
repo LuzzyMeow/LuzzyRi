@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -7,35 +9,36 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -44,18 +47,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiMagic
-import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Book02
 import me.rerere.hugeicons.stroke.Book03
@@ -63,13 +67,10 @@ import me.rerere.hugeicons.stroke.Bookshelf01
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Clapping01
-import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.GlobalSearch
-import me.rerere.hugeicons.stroke.Image02
 import me.rerere.hugeicons.stroke.ImageUpload
-import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.hugeicons.stroke.MagicWand01
 import me.rerere.hugeicons.stroke.McpServer
@@ -77,73 +78,54 @@ import me.rerere.hugeicons.stroke.Megaphone01
 import me.rerere.hugeicons.stroke.Package01
 import me.rerere.hugeicons.stroke.PaintBoard
 import me.rerere.hugeicons.stroke.Puzzle
-import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SearchRemove
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.UserCircle
-import me.rerere.hugeicons.stroke.WavingHand01
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.getGlobalChatModel
 import me.rerere.rikkahub.data.datastore.isNotConfigured
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.LuzzyRpPresets
 import me.rerere.rikkahub.data.sync.importer.LocalImportScanner
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.CardGroup
-import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
-import me.rerere.rikkahub.ui.components.ui.StudioHeading
+import me.rerere.rikkahub.ui.components.ui.StudioSectionHeading
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
-import me.rerere.rikkahub.ui.pages.chat.UserSettingsDialog
 import me.rerere.rikkahub.ui.components.ui.permission.NotificationPermissionCard
 import me.rerere.rikkahub.ui.components.ui.permission.rememberNotificationPermissionState
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.chat.UserSettingsDialog
 import me.rerere.rikkahub.ui.theme.presets.LUZZY_THEME_ID
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
-// 图标底色：同一组里的入口共用一种，整页只有三种颜色
-private enum class SettingAccent { PRIMARY, TERTIARY, SECONDARY }
-
-private val SettingAccent.containerColor: Color
-    @Composable get() = when (this) {
-        SettingAccent.PRIMARY -> MaterialTheme.colorScheme.primaryContainer
-        SettingAccent.TERTIARY -> MaterialTheme.colorScheme.tertiaryContainer
-        SettingAccent.SECONDARY -> MaterialTheme.colorScheme.secondaryContainer
-    }
-
-private val SettingAccent.contentColor: Color
-    @Composable get() = when (this) {
-        SettingAccent.PRIMARY -> MaterialTheme.colorScheme.onPrimaryContainer
-        SettingAccent.TERTIARY -> MaterialTheme.colorScheme.onTertiaryContainer
-        SettingAccent.SECONDARY -> MaterialTheme.colorScheme.onSecondaryContainer
-    }
-
-private enum class SettingGroup(@StringRes val titleRes: Int, val accent: SettingAccent) {
-    GENERAL(R.string.setting_page_general_settings, SettingAccent.PRIMARY),
-    CONTENT(R.string.setting_page_content_tools, SettingAccent.PRIMARY),
-    MODEL(R.string.setting_page_model_and_services, SettingAccent.TERTIARY),
-    DATA(R.string.setting_page_data_settings, SettingAccent.SECONDARY),
-    ABOUT(R.string.setting_page_about, SettingAccent.PRIMARY),
+private enum class SettingGroup(@StringRes val titleRes: Int) {
+    GENERAL(R.string.setting_page_general_settings),
+    MODEL(R.string.setting_page_model_and_services),
+    CONTENT(R.string.setting_page_content_tools),
+    DATA(R.string.setting_page_data_settings),
+    ABOUT(R.string.setting_page_about),
 }
 
-/**
- * 设置首页的一个入口。首页分组和顶部搜索共用这一份清单，新增设置项只在这里加一条。
- * [inHome] 为 false 的条目只出现在搜索结果里：首页那几行带头像、社交入口等专属内容，不走通用行。
- */
+// Promoted rows and search share the same entries and actions.
 private class SettingEntry(
     val group: SettingGroup,
     val icon: ImageVector,
     val title: String,
     val description: String,
-    val inHome: Boolean = true,
+    val priority: Int? = null,
+    val keywords: String = "",
+    val profile: Boolean = false,
     val onClick: () -> Unit,
 ) {
     fun matches(query: String, groupTitle: String): Boolean =
         title.contains(query, ignoreCase = true) ||
             description.contains(query, ignoreCase = true) ||
+            keywords.contains(query, ignoreCase = true) ||
             groupTitle.contains(query, ignoreCase = true)
 }
 
@@ -177,6 +159,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             storageState.second / 1024 / 1024.0
         )
     }
+    val chatModel = settings.getGlobalChatModel()
+    val enabledProviders = settings.providers.count { it.enabled }
     val entries = listOf(
         // 通用设置
         SettingEntry(
@@ -184,20 +168,24 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             icon = HugeIcons.UserCircle,
             title = userName,
             description = stringResource(R.string.luzzy_user_settings_entry_desc),
-            inHome = false,
+            profile = true,
             onClick = { showUserSettings = true },
         ),
         SettingEntry(
             group = SettingGroup.GENERAL,
             icon = HugeIcons.Settings03,
             title = stringResource(R.string.setting_page_preferences),
+            priority = 2,
             description = stringResource(R.string.setting_page_preferences_desc),
+            keywords = "玻璃 模糊 磨砂 发送 字体 高亮 代理 网络 通知 日志 proxy font blur glass",
             onClick = { navController.navigate(Screen.SettingPreferences) },
         ),
         SettingEntry(
             group = SettingGroup.GENERAL,
             icon = HugeIcons.PaintBoard,
             title = stringResource(R.string.setting_page_theme_setting),
+            priority = 3,
+            keywords = "深色 浅色 暗色 跟随系统 dark light",
             description = settings.customThemes.firstOrNull {
                 it.id == settings.themeId && it.id.isNotBlank() && it.id != LUZZY_THEME_ID
             }?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.setting_page_theme_setting_desc),
@@ -266,7 +254,10 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             group = SettingGroup.MODEL,
             icon = HugeIcons.AiMagic,
             title = stringResource(R.string.setting_page_default_model),
-            description = stringResource(R.string.setting_page_default_model_desc),
+            priority = 1,
+            description = chatModel?.let { it.displayName.ifBlank { it.modelId } }
+                ?: stringResource(R.string.setting_page_default_model_desc),
+            keywords = stringResource(R.string.setting_page_default_model_desc) + " OCR 翻译 绘图",
             onClick = { navController.navigate(Screen.SettingModels) },
         ),
         SettingEntry(
@@ -280,7 +271,11 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             group = SettingGroup.MODEL,
             icon = HugeIcons.Brain02,
             title = stringResource(R.string.setting_page_providers),
-            description = stringResource(R.string.setting_page_providers_desc),
+            priority = 0,
+            description = stringResource(R.string.setting_provider_page_enabled) +
+                "  $enabledProviders / ${settings.providers.size}   ·   " +
+                stringResource(R.string.setting_provider_page_model_count, settings.providers.sumOf { it.models.size }),
+            keywords = stringResource(R.string.setting_page_providers_desc) + " API Key 供应商 密钥 协议",
             onClick = { navController.navigate(Screen.SettingProvider) },
         ),
         SettingEntry(
@@ -333,7 +328,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             icon = HugeIcons.Clapping01,
             title = stringResource(R.string.setting_page_about),
             description = stringResource(R.string.setting_page_about_desc),
-            inHome = false,
             onClick = { navController.navigate(Screen.SettingAbout) },
         ),
         SettingEntry(
@@ -346,184 +340,97 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     )
 
     val query = searchQuery.trim()
-    val matchedEntries = if (query.isEmpty()) {
-        emptyList()
-    } else {
-        entries.filter { it.matches(query, groupTitles[it.group].orEmpty()) }
+    val visible = if (query.isEmpty()) entries else entries.filter {
+        it.matches(query, groupTitles[it.group].orEmpty())
     }
-
-    Scaffold(
+    val directory = rememberLazyListState()
+    val results = rememberLazyListState()
+    LaunchedEffect(query) {
+        if (query.isNotEmpty()) results.scrollToItem(0)
+    }
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = {
-                    Text(text = stringResource(R.string.settings))
-                },
-                navigationIcon = {
-                    BackButton()
-                },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            Column {
+                ReadingHeader(
+                    translucent = true,
+                    title = { Text(stringResource(R.string.settings)) },
+                    navigationIcon = { BackButton() },
+                    scrollBehavior = scrollBehavior,
                 )
-            )
-        },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                // 搜索时键盘会挡住列表下半截，留出键盘的高度
-                .imePadding(),
-            contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item("settings-search") {
                 SettingsSearchField(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .widthIn(max = 760.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .onFocusChanged {
+                            if (it.isFocused) scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+                        },
                 )
             }
-
-            if (query.isNotEmpty()) {
-                // 搜索时只留结果：分组、提醒卡片和标题都收起来
-                if (matchedEntries.isEmpty()) {
-                    item("settings-search-empty") {
-                        SettingsSearchEmpty()
+        },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) { innerPadding ->
+        Box(Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding()) {
+            LazyColumn(
+                modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 760.dp).fillMaxSize(),
+                state = if (query.isEmpty()) directory else results,
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp),
+            ) {
+                if (visible.isEmpty()) item("empty") { SettingsSearchEmpty() }
+                if (query.isEmpty()) {
+                    if (settings.isNotConfigured()) {
+                        item("configure") { ProviderConfigWarningCard { navController.navigate(Screen.SettingModels) } }
                     }
-                } else {
-                    item("settings-search-results") {
-                        CardGroup {
-                            matchedEntries.forEach { entry ->
-                                item(
-                                    onClick = entry.onClick,
-                                    leadingContent = {
-                                        CardGroupIcon(
-                                            icon = entry.icon,
-                                            containerColor = entry.group.accent.containerColor,
-                                            contentColor = entry.group.accent.contentColor,
-                                        )
-                                    },
-                                    overlineContent = { Text(groupTitles[entry.group].orEmpty()) },
-                                    supportingContent = {
-                                        Text(
-                                            text = entry.description,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    headlineContent = { Text(entry.title) },
-                                )
+                    item("frequent") {
+                        StudioSectionHeading(
+                            stringResource(R.string.studio_frequent),
+                            Modifier.padding(top = 8.dp),
+                        )
+                        val shortcuts = entries.filter { it.priority != null }.sortedBy { it.priority }
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val twoColumns = maxWidth >= 352.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+                            Column {
+                                shortcuts.chunked(if (twoColumns) 2 else 1).forEach { line ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        line.forEach { entry -> DirectoryRow(entry, Modifier.weight(1f)) }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
                             }
                         }
                     }
                 }
-            } else {
-                item("settings-heading") {
-                    StudioHeading(
-                        title = stringResource(R.string.app_name),
-                        description = stringResource(R.string.studio_settings_desc),
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                    )
-                }
-                if (settings.isNotConfigured()) {
-                    item {
-                        ProviderConfigWarningCard(
-                            onClick = { navController.navigate(Screen.SettingModels) }
-                        )
-                    }
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
-                    item("allFilesAccess") {
-                        AllFilesAccessCard(
-                            onClick = { context.openAllFilesAccessPage() },
-                        )
-                    }
-                }
-
-                if (notificationPermission?.allRequiredPermissionsGranted == false) {
-                    item("notificationPermission") {
-                        NotificationPermissionCard(permissionState = notificationPermission)
-                    }
-                }
-
                 SettingGroup.entries.forEach { group ->
-                    item("group-${group.name}") {
-                        val containerColor = group.accent.containerColor
-                        val contentColor = group.accent.contentColor
-                        CardGroup(
-                            title = { Text(stringResource(group.titleRes)) },
-                        ) {
-                            when (group) {
-                                SettingGroup.GENERAL -> {
-                                    item(
-                                        onClick = { showUserSettings = true },
-                                        leadingContent = {
-                                            UIAvatar(
-                                                name = userName,
-                                                value = settings.displaySetting.userAvatar,
-                                                modifier = Modifier.size(40.dp),
-                                            )
-                                        },
-                                        supportingContent = {
-                                            Text(
-                                                text = stringResource(R.string.luzzy_user_settings_entry_desc),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        headlineContent = { Text(userName) },
-                                    )
+                    val section = visible.filter { it.group == group && (query.isNotEmpty() || it.priority == null) }
+                    if (section.isNotEmpty()) {
+                        item("group-$group") {
+                            StudioSectionHeading(groupTitles.getValue(group), Modifier.padding(top = 16.dp))
+                        }
+                        items(section.size, key = { "entry-$group-$it" }) { index ->
+                            val entry = section[index]
+                            DirectoryRow(entry) {
+                                if (entry.profile) {
+                                    UIAvatar(name = userName, value = settings.displaySetting.userAvatar, modifier = Modifier.size(36.dp))
+                                } else {
+                                    Icon(entry.icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                                 }
-
-                                SettingGroup.ABOUT -> {
-                                    item(
-                                        onClick = { navController.navigate(Screen.SettingAbout) },
-                                        leadingContent = {
-                                            CardGroupIcon(
-                                                HugeIcons.Clapping01,
-                                                containerColor = containerColor,
-                                                contentColor = contentColor,
-                                            )
-                                        },
-                                        supportingContent = {
-                                            Text(
-                                                text = stringResource(R.string.setting_page_about_desc),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        headlineContent = { Text(stringResource(R.string.setting_page_about)) },
-                                    )
-                                }
-
-                                else -> Unit
                             }
-                            entries.forEach { entry ->
-                                if (entry.group == group && entry.inHome) {
-                                    item(
-                                        onClick = entry.onClick,
-                                        leadingContent = {
-                                            CardGroupIcon(
-                                                entry.icon,
-                                                containerColor = containerColor,
-                                                contentColor = contentColor,
-                                            )
-                                        },
-                                        supportingContent = {
-                                            Text(
-                                                text = entry.description,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        headlineContent = { Text(entry.title) },
-                                    )
-                                }
+                            if (index < section.lastIndex) {
+                                HorizontalDivider(Modifier.padding(start = 36.dp), color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
+                    }
+                    if (query.isEmpty() && group == SettingGroup.GENERAL &&
+                        notificationPermission?.allRequiredPermissionsGranted == false
+                    ) {
+                        item("notificationPermission") { NotificationPermissionCard(permissionState = notificationPermission) }
+                    }
+                    if (query.isEmpty() && group == SettingGroup.DATA &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess
+                    ) {
+                        item("allFilesAccess") { AllFilesAccessCard { context.openAllFilesAccessPage() } }
                     }
                 }
             }
@@ -575,7 +482,11 @@ private fun SettingsSearchField(
             null
         },
         singleLine = true,
-        shape = CircleShape,
+        shape = RoundedCornerShape(22.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
     )
 }
 
@@ -603,108 +514,62 @@ private fun SettingsSearchEmpty(modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun DirectoryRow(
+    entry: SettingEntry,
+    modifier: Modifier = Modifier,
+    leading: @Composable () -> Unit = {
+        Icon(entry.icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+    },
+) {
+    Row(
+        modifier.fillMaxWidth().clickable(role = Role.Button, onClick = entry.onClick)
+            .heightIn(min = 64.dp).padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(entry.title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                entry.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProviderConfigWarningCard(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .background(MaterialTheme.colorScheme.error, MaterialShapes.Cookie9Sided.toShape()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Alert01,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp),
-                        tint = MaterialTheme.colorScheme.onError,
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.setting_page_config_api_title),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                    )
-                    Text(
-                        text = stringResource(R.string.setting_page_config_api_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-            Button(
-                onClick = onClick,
-                modifier = Modifier.align(Alignment.End),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-            ) {
-                Text(stringResource(R.string.setting_page_config))
-            }
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(R.string.setting_page_config_api_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.setting_page_config_api_desc), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.setting_page_config), style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.align(Alignment.End))
         }
     }
 }
 
 @Composable
 private fun AllFilesAccessCard(onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .background(
-                        MaterialTheme.colorScheme.tertiary,
-                        MaterialShapes.Cookie9Sided.toShape(),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = HugeIcons.Folder01,
-                    contentDescription = null,
-                    modifier = Modifier.size(28.dp),
-                    tint = MaterialTheme.colorScheme.onTertiary,
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.luzzy_all_files_title),
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                )
-                Text(
-                    text = stringResource(R.string.luzzy_all_files_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-    }
+    DirectoryRow(
+        SettingEntry(
+            SettingGroup.DATA,
+            HugeIcons.Folder01,
+            stringResource(R.string.luzzy_all_files_title),
+            stringResource(R.string.luzzy_all_files_desc),
+            onClick = onClick,
+        )
+    )
 }
 
 private fun Context.openAllFilesAccessPage() {

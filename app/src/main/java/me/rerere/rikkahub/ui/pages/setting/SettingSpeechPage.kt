@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingScaffold
 import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -27,11 +32,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -73,7 +76,6 @@ import me.rerere.rikkahub.ui.pages.setting.components.ProviderEditSheet
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderTypeSheet
 import me.rerere.rikkahub.ui.pages.setting.components.TTSProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.typeName
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.tts.provider.TTSProviderSetting
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
@@ -99,9 +101,10 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
     val pagerState = rememberPagerState { SpeechTab.entries.size }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    Scaffold(
+    ReadingScaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
+                translucent = true,
                 title = {
                     Text(text = stringResource(R.string.speech_page_title))
                 },
@@ -129,10 +132,6 @@ fun SettingSpeechPage(vm: SettingVM = koinViewModel()) {
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                )
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -229,6 +228,9 @@ private fun TTSProviderList(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         state = lazyListState
     ) {
+        if (settings.ttsProviders.isEmpty()) item {
+            FormScopeTitle(stringResource(R.string.reading_speech_out), stringResource(R.string.reading_add_speech))
+        }
         items(settings.ttsProviders, key = { it.id }) { provider ->
             ReorderableItem(
                 state = reorderableState,
@@ -307,6 +309,9 @@ private fun ASRProviderList(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         state = lazyListState
     ) {
+        if (settings.asrProviders.isEmpty()) item {
+            FormScopeTitle(stringResource(R.string.reading_speech_in), stringResource(R.string.reading_add_speech))
+        }
         items(settings.asrProviders, key = { it.id }) { provider ->
             ReorderableItem(
                 state = reorderableState,
@@ -477,7 +482,7 @@ private fun SpeechProviderItem(
     Card(
         onClick = onEdit,
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = containerColor,
             contentColor = if (isSelected) {
@@ -488,7 +493,7 @@ private fun SpeechProviderItem(
         )
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 12.dp, end = 4.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AutoAIIcon(
@@ -499,13 +504,13 @@ private fun SpeechProviderItem(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 16.dp),
+                .padding(horizontal = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = name,
                     style = MaterialTheme.typography.titleMediumEmphasized,
-                    maxLines = 1,
+                maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -522,14 +527,14 @@ private fun SpeechProviderItem(
                         Tag(type = TagType.SUCCESS) {
                             Text(stringResource(R.string.setting_tts_page_selected))
                         }
-                        action?.invoke()
                     }
                 }
             }
 
             RadioButton(
                 selected = isSelected,
-                onClick = onSelect
+                onClick = onSelect,
+                modifier = Modifier.semantics { contentDescription = name }
             )
 
             ItemActionMenu(
@@ -544,6 +549,12 @@ private fun SpeechProviderItem(
                 )
             )
         }
+         if (isSelected && action != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.End,
+            ) { action() }
+        }
     }
 }
 
@@ -556,7 +567,7 @@ private fun TTSTestButton() {
     if (!isAvailable) return
 
     val testText = stringResource(R.string.setting_tts_page_test_text)
-    val height = ButtonDefaults.ExtraSmallContainerHeight
+    val height = 48.dp
     Button(
         onClick = {
             if (!isSpeaking) {

@@ -117,6 +117,9 @@ class TrpgWorldReducer(
     }
 
     private val gates = story.actionGates()
+    // A legacy implicit ID can overlap an explicit one at a different location.
+    private val sharedIds = story.actions.values.groupingBy { it.optionId ?: it.actionId }
+        .eachCount().filterValues { it > 1 }.keys
 
     fun initialState(projection: ProjectionV1): SaveStateV1 {
         val firstChapter = story.chapters.firstOrNull { it.chapterId == story.initialChapterId }
@@ -150,6 +153,16 @@ class TrpgWorldReducer(
     }
 
     private fun isAvailable(state: SaveStateV1, action: ActionIntentV1): Boolean {
+        if (!passesGates(state, action)) return false
+        val id = action.optionId ?: action.actionId
+        // Use the same ambiguity check for the picker, resumed turns and direct advancement.
+        return id !in sharedIds || story.actions.values.none { other ->
+            other.actionId != action.actionId && (other.optionId ?: other.actionId) == id &&
+                passesGates(state, other)
+        }
+    }
+
+    private fun passesGates(state: SaveStateV1, action: ActionIntentV1): Boolean {
         if (state.terminal != null || state.locationId !in story.locations) return false
         val chapterId = state.activeChapterId ?: return false
         if (story.chapters.none { it.chapterId == chapterId } ||
@@ -161,9 +174,14 @@ class TrpgWorldReducer(
         if (action.fromLocationId != null && action.fromLocationId != state.locationId) return false
         if (action.toLocationId != null && !isNeighbor(state.locationId, action.toLocationId)) return false
         var location = state.locationId
+        var hasSignal = false
+        var matchesChapter = false
         for (effect in action.effects) {
             when (effect.op) {
-                TypedEffectOp.CHAPTER_SIGNAL -> if (effect.chapterId != chapterId) return false
+                TypedEffectOp.CHAPTER_SIGNAL -> {
+                    hasSignal = true
+                    if (effect.chapterId == chapterId) matchesChapter = true
+                }
                 TypedEffectOp.MOVE -> {
                     val target = effect.locationId ?: return false
                     if (target !in story.locations || !isNeighbor(location, target)) return false
@@ -172,7 +190,8 @@ class TrpgWorldReducer(
                 else -> Unit
             }
         }
-        return true
+        // applyEffect already ignores signals for other chapters.
+        return !hasSignal || matchesChapter
     }
 
     private fun isNeighbor(from: String, to: String): Boolean {

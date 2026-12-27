@@ -85,9 +85,9 @@ fun WebDavTab(
                         type = ToastType.Success
                     )
                 }.onFailure {
-                    it.printStackTrace()
+
                     toaster.show(
-                        it.message ?: context.getString(R.string.backup_page_unknown_error),
+                        context.getString(R.string.reading_remote_failed),
                         type = ToastType.Error
                     )
                 }
@@ -104,7 +104,7 @@ fun WebDavTab(
             },
         )
 
-        CardGroup {
+        CardGroup(title = { Text(stringResource(R.string.reading_remote_config, "WebDAV")) }) {
             formItem(
                 headlineContent = { Text(stringResource(R.string.backup_page_webdav_server_address)) },
             ) {
@@ -142,7 +142,7 @@ fun WebDavTab(
                             HugeIcons.View
                         }
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(imageVector = image, contentDescription = null)
+                            Icon(imageVector = image, contentDescription = stringResource(if (passwordVisible) R.string.reading_hide else R.string.reading_show))
                         }
                     },
                     singleLine = true
@@ -190,11 +190,11 @@ fun WebDavTab(
                         )
                         vm.loadBackupFileItems()
                     }.onFailure { err ->
-                        err.printStackTrace()
+
                         toaster.show(
                             context.getString(
                                 R.string.backup_page_delete_failed,
-                                err.message ?: ""
+                                context.getString(R.string.reading_remote_failed)
                             ),
                             type = ToastType.Error
                         )
@@ -213,11 +213,11 @@ fun WebDavTab(
                         showBackupFiles = false
                         onShowRestartDialog()
                     }.onFailure { err ->
-                        err.printStackTrace()
+
                         toaster.show(
                             context.getString(
                                 R.string.backup_page_restore_failed,
-                                err.message ?: ""
+                                context.getString(R.string.reading_remote_failed)
                             ),
                             type = ToastType.Error
                         )

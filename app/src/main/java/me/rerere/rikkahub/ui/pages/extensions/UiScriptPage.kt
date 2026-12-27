@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.extensions
 
+import kotlin.uuid.Uuid
+import me.rerere.rikkahub.ui.components.ui.FormScopeTitle
+import me.rerere.rikkahub.ui.components.ui.ReadingHeader
+import me.rerere.rikkahub.ui.components.ui.ReadingDialog
+import me.rerere.rikkahub.ui.components.ui.ReadingSheet
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -36,7 +41,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,9 +51,7 @@ import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVertica
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -190,14 +192,10 @@ fun UiScriptPage(vm: UiScriptVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            ReadingHeader(
                 navigationIcon = { BackButton() },
                 title = { Text(stringResource(R.string.ui_script_page_title)) },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -251,20 +249,19 @@ private fun UiScriptList(
         }
     }
     // 在 settingsStore 的最新值上增量修改：sheet 打开期间别处写入的脚本与绑定不会被组合期快照覆盖
+    var creating by remember { mutableStateOf(false) }
+    var bindingChanges by remember { mutableStateOf<Map<Uuid, Boolean>>(emptyMap()) }
     val editState = useEditState<UiScript> { edited ->
+        val changes = bindingChanges
+        val isNew = creating
         onSettingsUpdate { current ->
             val index = current.uiScripts.indexOfFirst { it.id == edited.id }
+            if ((index < 0) != isNew || (index >= 0 && current.uiScripts[index].revision != edited.revision)) {
+                return@onSettingsUpdate current
+            }
             val newList = if (index >= 0) {
                 val old = current.uiScripts[index]
                 val next = if (edited == old) {
-                    old
-                } else if (old.revision != edited.revision) {
-                    // 表单打开期间脚本被工具或其它页面修改：拒绝整体覆盖，让用户重新打开最新版本。
-                    android.widget.Toast.makeText(
-                        listContext,
-                        "脚本已被其他修改，请重新打开后再保存",
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
                     old
                 } else {
                     runCatching { UiScriptHistoryStore(listContext.filesDir, old.id).snapshot(old) }
@@ -274,11 +271,17 @@ private fun UiScriptList(
             } else {
                 current.uiScripts + edited
             }
-            current.copy(uiScripts = newList)
+            current.copy(
+                uiScripts = newList,
+                assistants = current.assistants.map { role ->
+                    when (changes[role.id]) {
+                        true -> role.copy(uiScriptIds = role.uiScriptIds + edited.id)
+                        false -> role.copy(uiScriptIds = role.uiScriptIds - edited.id)
+                        null -> role
+                    }
+                },
+            )
         }
-    }
-    val onAssistantsUpdate: ((List<Assistant>) -> List<Assistant>) -> Unit = { transform ->
-        onSettingsUpdate { it.copy(assistants = transform(it.assistants)) }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -321,6 +324,10 @@ private fun UiScriptList(
                 state = lazyListState,
             ) {
                 item(key = "ui_script_settings") {
+                FormScopeTitle(
+                    stringResource(R.string.reading_script_count, scripts.size, scripts.count { it.enabled }),
+                    stringResource(R.string.reading_script_scope), Modifier.padding(bottom = 12.dp),
+                )
                     UiScriptSettingsCard(settings = settings, onSettingsUpdate = onSettingsUpdate)
                 }
                 items(scripts, key = { it.id }) { script ->
@@ -331,7 +338,7 @@ private fun UiScriptList(
                             modifier = Modifier
                                 .animateItem()
                                 .then(longPressReorder(isDragging)),
-                            onEdit = { editState.open(script) },
+                            onEdit = { creating = false; editState.open(script) },
                             onDelete = { onDeleteScript(script) },
                         )
                     }
@@ -357,7 +364,7 @@ private fun UiScriptList(
                 }
             },
         ) {
-            Button(onClick = { editState.open(UiScript()) }, enabled = !importing) {
+            Button(onClick = { creating = true; editState.open(UiScript()) }, enabled = !importing) {
                 Row(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
@@ -379,9 +386,9 @@ private fun UiScriptList(
             UiScriptEditSheet(
                 script = script,
                 assistants = assistants,
-                onAssistantsUpdate = onAssistantsUpdate,
+                    stale = !creating && scripts.none { it.id == script.id && it.revision == script.revision },
                 onDismiss = { editState.dismiss() },
-                onConfirm = { editState.confirm() },
+                    onConfirm = { changes -> bindingChanges = changes; editState.confirm() },
                 onEdit = { transform ->
                     editState.currentState?.let { editState.currentState = transform(it) }
                 },
@@ -554,7 +561,7 @@ private fun UiScriptCard(
                 Text(
                     text = script.name.ifEmpty { stringResource(R.string.ui_script_unnamed) },
                     style = MaterialTheme.typography.titleMediumEmphasized,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (script.description.isNotEmpty()) {
@@ -566,6 +573,8 @@ private fun UiScriptCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (script.readOnly) Text(stringResource(R.string.reading_script_locked),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -644,9 +653,9 @@ private fun SectionTitle(text: String) {
 private fun UiScriptEditSheet(
     script: UiScript,
     assistants: List<Assistant>,
-    onAssistantsUpdate: ((List<Assistant>) -> List<Assistant>) -> Unit,
+    stale: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (Map<Uuid, Boolean>) -> Unit,
     onEdit: ((UiScript) -> UiScript) -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -656,9 +665,8 @@ private fun UiScriptEditSheet(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // 绑定先落在本地，确认时才和脚本一起提交，避免半途 dismiss 留下"已绑定但脚本仍禁用"
-    var boundIds by remember(script.id) {
-        mutableStateOf(assistants.filter { script.id in it.uiScriptIds }.map { it.id }.toSet())
-    }
+    val originalIds = remember(script.id) { assistants.filter { script.id in it.uiScriptIds }.map { it.id }.toSet() }
+    var boundIds by remember(script.id) { mutableStateOf(originalIds) }
     val ruleEditState = useEditState<UiScriptRegexRule> { edited ->
         onEdit { current ->
             val index = current.regexRules.indexOfFirst { it.id == edited.id }
@@ -671,7 +679,7 @@ private fun UiScriptEditSheet(
         }
     }
 
-    ModalBottomSheet(
+    ReadingSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         sheetGesturesEnabled = false,
@@ -706,7 +714,11 @@ private fun UiScriptEditSheet(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                SectionTitle(stringResource(R.string.assistant_page_tab_basic))
+                FormScopeTitle(
+                    stringResource(R.string.assistant_page_tab_basic),
+                    stringResource(R.string.reading_script_revision, script.revision, boundIds.size),
+                )
+                if (script.readOnly) Text(stringResource(R.string.reading_script_locked))
 
                 OutlinedTextField(
                     value = script.name,
@@ -1009,6 +1021,7 @@ private fun UiScriptEditSheet(
                 }
             }
 
+            if (stale) Text(stringResource(R.string.reading_script_stale), color = MaterialTheme.colorScheme.error)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -1017,20 +1030,10 @@ private fun UiScriptEditSheet(
                     Text(stringResource(R.string.prompt_page_cancel))
                 }
                 Button(
+                    enabled = !stale,
                     onClick = {
-                        onAssistantsUpdate { latest ->
-                            latest.map { assistant ->
-                                val bound = assistant.id in boundIds
-                                when {
-                                    bound && script.id !in assistant.uiScriptIds ->
-                                        assistant.copy(uiScriptIds = assistant.uiScriptIds + script.id)
-                                    !bound && script.id in assistant.uiScriptIds ->
-                                        assistant.copy(uiScriptIds = assistant.uiScriptIds - script.id)
-                                    else -> assistant
-                                }
-                            }
-                        }
-                        onConfirm()
+                        val changed = (originalIds - boundIds) + (boundIds - originalIds)
+                        onConfirm(changed.associateWith { it in boundIds })
                     }
                 ) {
                     Text(stringResource(R.string.prompt_page_confirm))
@@ -1131,7 +1134,7 @@ private fun UiScriptRuleEditDialog(
     onConfirm: () -> Unit,
     onEdit: (UiScriptRegexRule) -> Unit,
 ) {
-    AlertDialog(
+    ReadingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.ui_script_rule_edit_title)) },
         text = {

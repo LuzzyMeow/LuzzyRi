@@ -198,6 +198,7 @@ class RpMemoryManager(
 
     suspend fun backfillAll(
         assistantId: Uuid? = null,
+        conversationId: Uuid? = null,
         onProgress: (RpMemoryBackfillProgress) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val settings = settingsStore.awaitLoaded()
@@ -206,7 +207,9 @@ class RpMemoryManager(
             return@withContext
         }
         val conversations = mutableListOf<me.rerere.rikkahub.data.model.Conversation>()
-        for (id in conversationRepository.getAllConversationIds()) {
+        val ids = if (conversationId == null) conversationRepository.getAllConversationIds()
+            else listOf(conversationId.toString())
+        for (id in ids) {
             conversationRepository.getConversationById(Uuid.parse(id))
                 ?.takeIf { assistantId == null || it.assistantId == assistantId }
                 ?.let(conversations::add)
@@ -474,6 +477,14 @@ class RpMemoryManager(
     suspend fun clearAssistant(assistantId: Uuid) =
         repository.deleteForAssistant(assistantId.toString())
 
+    suspend fun clearConversation(assistantId: Uuid, conversationId: Uuid) {
+        val key = conversationId.toString()
+        conversationLocks.getOrPut(key) { Mutex() }.withLock {
+            if (conversationRepository.getConversationById(conversationId)?.assistantId == assistantId) {
+                repository.deleteForConversation(key)
+            }
+        }
+    }
     suspend fun deleteFromTurn(conversationId: String, turn: Int) {
         if (turn <= 0) return
         repository.getForConversation(conversationId)
