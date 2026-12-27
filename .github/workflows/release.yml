@@ -85,5 +85,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: candidate-apk-${{ steps.version.outputs.version }}
-          files: dist/LuzzyRi-${{ steps.version.outputs.version }}.apk
+          path: dist/LuzzyRi-${{ steps.version.outputs.version }}.apk
           if-no-files-found: error
