@@ -382,6 +382,11 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     memoryEntries: List<RpMemoryEntry> = emptyList(),
     memoryMessages: Map<String, UIMessage> = emptyMap(),
+    allowRegenerate: Boolean = true,
+    allowEdit: Boolean = true,
+    allowFork: Boolean = true,
+    allowShare: Boolean = true,
+    allowDelete: Boolean = true,
 ) {
     val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
@@ -398,8 +403,9 @@ fun ChatMessage(
         ChatMessageNotices(
             message = message,
             // 回复失败时这是最后一个节点，没有助手消息可以点重新生成
-            onRetry = onRegenerate.takeIf { lastMessage && !loading },
+            onRetry = onRegenerate.takeIf { allowRegenerate && lastMessage && !loading },
             onDelete = onDelete,
+            allowDelete = allowDelete,
             modifier = modifier,
         )
         return
@@ -510,7 +516,7 @@ fun ChatMessage(
                 loading = loading,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                onUserMessageClick = if (message.role == MessageRole.USER && allowEdit) onEdit else null,
                 cardImageAssets = cardImageAssets,
                 cardImageFallback = cardImageFallback,
                 memoryLabels = memoryLabels,
@@ -560,6 +566,7 @@ fun ChatMessage(
                 ChatMessageActionButtons(
                     message = message,
                     onRegenerate = onRegenerate,
+                    showRegenerate = allowRegenerate,
                     node = node,
                     onUpdate = onUpdate,
                     onOpenActionSheet = {
@@ -583,6 +590,10 @@ fun ChatMessage(
             onDelete = onDelete,
             onShare = onShare,
             onFork = onFork,
+            allowEdit = allowEdit,
+            allowFork = allowFork,
+            allowShare = allowShare,
+            allowDelete = allowDelete,
             model = model,
             onSelectAndCopy = {
                 showSelectCopySheet = true

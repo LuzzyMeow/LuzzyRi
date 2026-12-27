@@ -10,7 +10,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # 创建 Release 需要写权限
+      contents: read
 
     steps:
       - uses: actions/checkout@v4
@@ -78,13 +78,12 @@ jobs:
             "dist/LuzzyRi-${VERSION}.apk"
           ls -l dist
 
-      # 建草稿 Release，填好更新日志后在 GitHub 上手动发布
-      - name: Create draft release
-        uses: softprops/action-gh-release@v2
-        if: github.repository == 'LuzzyMeow/LuzzyRi'
+      # CI 运行在 ubuntu-latest 上，没有仓库正式签名密钥，只能生成临时 debug 证书的候选包。
+      # 正式 Release 必须由维护者在本地用旧版固定 debug.keystore 构建、apksigner 核对指纹后，
+      # 手动上传 LuzzyRi-<versionName>.apk 与发布说明，严禁直接发布本工作流产物。
+      - name: Upload candidate APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ steps.version.outputs.version }}
-          draft: true
-          body_path: docs/releases/luzzyri-${{ steps.version.outputs.version }}.md
+          name: candidate-apk-${{ steps.version.outputs.version }}
           files: dist/LuzzyRi-${{ steps.version.outputs.version }}.apk
+          if-no-files-found: error

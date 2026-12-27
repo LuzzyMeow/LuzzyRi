@@ -55,8 +55,18 @@ class TrpgStarterScenarioInstaller(
             )
             check(dao.updateStoryRevisionStatus(story.storyCardId, 1, "PUBLISHED") == 1)
             check(dao.publishStoryCard(story.storyCardId, 1, "PUBLISHED", now) == 1)
-        } else if (existingCard.status != "PUBLISHED" || existingCard.currentRevision == null) {
-            throw TrpgRuntimeException("STARTER_STORY_CONFLICT")
+        } else {
+            val revisions = dao.getStoryRevisions(story.storyCardId)
+            if (revisions.isEmpty()) throw TrpgRuntimeException("STARTER_STORY_CONFLICT")
+            val published = revisions.filter { it.status == "PUBLISHED" }
+            if (published.isEmpty()) {
+                val fallback = revisions.firstOrNull { it.revision == 1 } ?: revisions.maxByOrNull { it.revision }!!
+                check(dao.updateStoryRevisionStatus(story.storyCardId, fallback.revision, "PUBLISHED") == 1)
+                check(dao.publishStoryCard(story.storyCardId, fallback.revision, "PUBLISHED", now) == 1)
+            } else if (existingCard.status != "PUBLISHED" || existingCard.currentRevision == null) {
+                val latestPublished = published.maxByOrNull { it.revision }!!
+                check(dao.publishStoryCard(story.storyCardId, latestPublished.revision, "PUBLISHED", now) == 1)
+            }
         }
 
         val pcId = "luzzy-starter-pc"

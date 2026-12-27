@@ -9,7 +9,8 @@
 - 产物只保留 `app/build/outputs/apk/github/debug/app-github-universal-debug.apk`；assemble 会另生成 ABI split APK 与 `output-metadata.json`，发布前移出，只上传 universal。获授权后桌面与 Release 命名 `LuzzyRi-<versionName>.apk`。改版本号禁用 configuration cache 重建并用 `aapt2` 核对。Debug 不得含隐藏调试页、入口或测试专用界面。
 - 不提交 APK、`build/`、`.gradle/`、`.kotlin/`、`local.properties`、生成静态资源或密钥；`documents/rikkahub/` 为忽略的只读上游克隆。
 - 设备验收默认只用 `medium_phone` Android 35 x86_64（`emulator-5554`），先 `adb devices -l`；真机需当轮授权。禁止对 Pico/VR 设备执行 ADB（含 `PA921BMGL3190210G`）。覆盖安装 `adb install -r` 保留数据，动数据先备份。不可用/未运行标 `NOT_RUN`，编译通过不等于设备验证。
-- 发布门禁：版本更新须同步 `CHANGELOG.md`、`README.md` 与 Release 草稿；发布前向 owner 汇报并等明确许可。Release 用图文格式并附 `LuzzyRi-<versionName>.apk`，正文单独保留 `versionCode: <n>` 与 `SHA-256: <hex>` 行，图片只引用本仓库 `releases/download/` 资产；发布后用旧版核对更新检测、弹窗与 APK 校验。README 自主撰写并用 `docs/readme/` 素材。
+- 发布门禁：版本更新须同步 `CHANGELOG.md`、`README.md` 与 Release 草稿；发布前向 owner 汇报并等明确许可。Release 用图文格式并附 `LuzzyRi-<versionName>.apk`，正文单独保留 `versionCode: <n>`、`SHA-256: <hex>` 与 `Signer-SHA-256: <hex>` 行，图片只引用本仓库 `releases/download/` 资产；发布后用旧版核对更新检测、弹窗与 APK 校验。README 自主撰写并用 `docs/readme/` 素材。
+- APK 签名真值：正式包固定用 `C:\Users\Administrator\.android\debug.keystore`（alias `androiddebugkey`，SDK 默认口令）签出；证书 SHA-256 `81407602512c9087a85962ba400b581255e8168abdeaf485f711fc0104dd10a1`、SHA-1 `51cf0e16e7a1aeff653b29ba1e7e53ade7225377`。指纹不符禁止上传，否则旧版不能覆盖安装。CI（ubuntu-latest）无此密钥、生成的是临时 debug 证书，只能作候选，严禁直接发 Release。上传前后用 `apksigner verify --print-certs` 核对，并在 `emulator-5554` 对旧版 `adb install -r` 验数据保留；keystore 不入库。
 - 协作：主代理拆分并行任务并确保子代理写入范围不冲突，各用独立任务临时目录；最终验收须 Sol 与 DeepSeek 两个独立子代理并行只读验收同一目标，验收期间不并行修复，由主代理汇总裁决并统一修复。
 - 已移除且不得恢复：本地大模型推理/下载/JNI；专属媒体设置与创建页；流光吐字（`luminaStreamingEnabled` 仅兼容）；隐藏 Debug/Extensions 页；本地 Markdown 笔记与 `note_*` 表；独立知识库入口；Web 服务器服务/路由/权限/入口/文案及 baseline 符号；关于页分享；快速入门与赞助（`QuickStart`/`SettingDonate`/`Sponsor*`）；旧 COT/Learning Mode/思维链预设；RP 增强与 RP 回复去重（`rp_enhanced`/`rp_dedup`）；技能页手动新增与 GitHub/文件导入入口、origin 分组标签。`knowledge_note` 属世界书知识内容表。
 

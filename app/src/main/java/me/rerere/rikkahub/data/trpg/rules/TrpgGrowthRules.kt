@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.trpg.rules
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import me.rerere.rikkahub.data.trpg.domain.*
 
 @Serializable
@@ -127,7 +131,7 @@ object TrpgGrowthRules {
         if (slot != AwardSlot.ZERO) {
             val duplicate = state.entries.any {
                 it.entryKind == LedgerEntryKind.GRANT && it.rewardNamespace == namespace &&
-                    (it.rewardUnit == rewardUnit || it.awardSlot == slot)
+                    it.rewardUnit == rewardUnit && it.awardSlot == slot
             }
             if (duplicate) return LedgerResult.Rejected("REWARD_DUPLICATE", "reward slot already granted")
         }
@@ -209,12 +213,9 @@ object TrpgGrowthRules {
         val availableRefund = operations.sumOf { op ->
             val allocated = state.entries.firstOrNull { it.opId == op.allocationOpId && it.entryKind == LedgerEntryKind.ALLOCATE }
                 ?: return null
-            val alreadyRefunded = state.entries.filter { it.entryKind == LedgerEntryKind.REFUND }
-                .sumOf { entry ->
-                    entry.inputJson.contains(op.allocationOpId).let { referenced ->
-                        if (referenced) -entry.currencyDeltaUnits else 0
-                    }
-                }
+            val alreadyRefunded = state.entries
+                .filter { it.entryKind == LedgerEntryKind.REFUND && reversedAllocationOpId(it.inputJson) == op.allocationOpId }
+                .sumOf { -it.currencyDeltaUnits }
             val remaining = (-allocated.currencyDeltaUnits - alreadyRefunded).coerceAtLeast(0)
             if (op.amountUnits > remaining) return null
             op.amountUnits
@@ -227,7 +228,7 @@ object TrpgGrowthRules {
             entries += LedgerEntryV1(
                 pcId = state.pcId,
                 seq = seq,
-                opId = "$batchOpId:refund:$index",
+                opId = "${batchOpId}_r$index",
                 entryKind = LedgerEntryKind.REFUND,
                 currencyDeltaUnits = operation.amountUnits,
                 inputJson = CanonicalJson.encode(
@@ -240,7 +241,7 @@ object TrpgGrowthRules {
             entries += LedgerEntryV1(
                 pcId = state.pcId,
                 seq = seq,
-                opId = "$batchOpId:fee",
+                opId = "${batchOpId}_fee",
                 entryKind = LedgerEntryKind.RESPEC_FEE,
                 currencyDeltaUnits = -feeUnits,
                 allocationJson = CanonicalJson.encode(
@@ -250,5 +251,23 @@ object TrpgGrowthRules {
             )
         }
         return entries
+    }
+
+    fun refundedAllocationOpIds(entries: List<LedgerEntryV1>): Set<String> =
+        entries.asSequence()
+            .filter { it.entryKind == LedgerEntryKind.REFUND }
+            .mapNotNull { reversedAllocationOpId(it.inputJson) }
+            .toSet()
+
+    fun remainingAllocationOpIds(entries: List<LedgerEntryV1>): List<String> {
+        val refunded = refundedAllocationOpIds(entries)
+        return entries
+            .filter { it.entryKind == LedgerEntryKind.ALLOCATE && it.opId !in refunded }
+            .map { it.opId }
+    }
+
+    private fun reversedAllocationOpId(inputJson: String): String? {
+        val obj = runCatching { Json.parseToJsonElement(inputJson) as? JsonObject }.getOrNull() ?: return null
+        return (obj["reversesOpId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
     }
 }

@@ -73,6 +73,7 @@ fun ColumnScope.ChatMessageActionButtons(
     node: MessageNode,
     onUpdate: (MessageNode) -> Unit,
     onRegenerate: () -> Unit,
+    showRegenerate: Boolean = true,
     onOpenActionSheet: () -> Unit,
     onTranslate: ((UIMessage, Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
@@ -100,17 +101,19 @@ fun ColumnScope.ChatMessageActionButtons(
             onClick = { context.copyMessageToClipboard(message) },
         )
 
-        ChatMessageActionButton(
-            icon = HugeIcons.Refresh03,
-            contentDescription = stringResource(R.string.regenerate),
-            onClick = {
-                if (message.role == MessageRole.USER) {
-                    showRegenerateConfirm = true
-                } else {
-                    onRegenerate()
-                }
-            },
-        )
+        if (showRegenerate) {
+            ChatMessageActionButton(
+                icon = HugeIcons.Refresh03,
+                contentDescription = stringResource(R.string.regenerate),
+                onClick = {
+                    if (message.role == MessageRole.USER) {
+                        showRegenerateConfirm = true
+                    } else {
+                        onRegenerate()
+                    }
+                },
+            )
+        }
 
         if (message.role == MessageRole.ASSISTANT) {
             val tts = LocalTTSState.current
@@ -262,6 +265,10 @@ fun ChatMessageActionsSheet(
     onEdit: () -> Unit,
     onShare: () -> Unit,
     onFork: () -> Unit,
+    allowEdit: Boolean = true,
+    allowFork: Boolean = true,
+    allowShare: Boolean = true,
+    allowDelete: Boolean = true,
     onSelectAndCopy: () -> Unit,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
@@ -280,9 +287,15 @@ fun ChatMessageActionsSheet(
             if (hasTextContent) {
                 add(MessageSheetAction(HugeIcons.WebDesign01, stringResource(R.string.render_with_webview), onClick = onWebViewPreview))
             }
-            add(MessageSheetAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit))
-            add(MessageSheetAction(HugeIcons.Share04, stringResource(R.string.share), onClick = onShare))
-            add(MessageSheetAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork))
+            if (allowEdit) {
+                add(MessageSheetAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit))
+            }
+            if (allowShare) {
+                add(MessageSheetAction(HugeIcons.Share04, stringResource(R.string.share), onClick = onShare))
+            }
+            if (allowFork) {
+                add(MessageSheetAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork))
+            }
             if (onToggleFavorite != null) {
                 add(
                     MessageSheetAction(
@@ -295,7 +308,9 @@ fun ChatMessageActionsSheet(
                     )
                 )
             }
-            add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
+            if (allowDelete) {
+                add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
+            }
         }
 
         Column(

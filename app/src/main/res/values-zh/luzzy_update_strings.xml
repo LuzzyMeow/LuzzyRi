@@ -48,4 +48,13 @@
     <string name="luzzy_update_sheet_completed">下载完成</string>
     <string name="luzzy_update_sheet_not_ready">下载尚未完成。</string>
     <string name="luzzy_update_sheet_missing_file">下载文件不存在，请重新下载。</string>
+    <string name="luzzy_update_notification_channel">更新下载</string>
+    <string name="luzzy_update_notification_title">正在下载 LuzzyRi %1$s</string>
+    <string name="luzzy_update_notification_title_update">LuzzyRi %1$s 更新</string>
+    <string name="luzzy_update_notification_progress">%1$s / %2$s · %3$s</string>
+    <string name="luzzy_update_notification_progress_unknown">已下载 %1$s</string>
+    <string name="luzzy_update_notification_paused">已暂停，已下载 %1$s</string>
+    <string name="luzzy_update_notification_completed">下载完成，点按安装</string>
+    <string name="luzzy_update_notification_failed">下载失败，打开应用重试</string>
+    <string name="luzzy_update_sheet_segments">多线程加速：%1$d 连接 · %2$s</string>
 </resources>

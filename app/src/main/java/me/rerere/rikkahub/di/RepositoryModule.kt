@@ -37,9 +37,11 @@ import me.rerere.rikkahub.data.groups.GroupChatExecutor
 import me.rerere.rikkahub.data.subagents.SubAgentRepository
 import me.rerere.rikkahub.data.subagents.SubAgentStore
 import me.rerere.rikkahub.data.trpg.repository.RoomTrpgRepository
+import me.rerere.rikkahub.data.trpg.repository.TrpgContentRepository
 import me.rerere.rikkahub.data.trpg.repository.TrpgRuntimeRepository
 import me.rerere.rikkahub.data.trpg.runtime.TrpgChatGenerator
 import me.rerere.rikkahub.data.trpg.runtime.TrpgChatPortGenerator
+import me.rerere.rikkahub.data.trpg.runtime.TrpgGameCoordinator
 import me.rerere.rikkahub.data.trpg.runtime.TrpgNativeToolHost
 import me.rerere.rikkahub.data.trpg.runtime.TrpgNativeWorldReducer
 import me.rerere.rikkahub.data.trpg.runtime.TrpgToolHost
@@ -62,6 +64,8 @@ val repositoryModule = module {
     single<TrpgToolHost> { TrpgNativeToolHost(get<TrpgRuntimeRepository>()) }
     single<TrpgWorldReducer> { TrpgNativeWorldReducer(get<TrpgRuntimeRepository>()) }
     single { TrpgTurnService(get(), get(), get(), get()) }
+    single { TrpgContentRepository(get<AppDatabase>(), get<TrpgRuntimeRepository>()) }
+    single { TrpgGameCoordinator(get(), get(), get()) }
 
     single {
         ConversationRepository(get(), get(), get(), get(), get(), get())

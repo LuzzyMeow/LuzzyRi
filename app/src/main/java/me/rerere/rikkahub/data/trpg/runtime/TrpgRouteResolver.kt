@@ -135,7 +135,6 @@ object TrpgRouteResolver {
             "maxOutputTokens" to snapshot.maxOutputTokens,
             "temperature" to snapshot.temperature?.let(::decimalString),
             "topP" to snapshot.topP?.let(::decimalString),
-            "verifiedAt" to snapshot.verifiedAt,
         )
     )
 

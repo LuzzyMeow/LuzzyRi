@@ -37,6 +37,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.components.ui.permission.NotificationPermissionCard
+import me.rerere.rikkahub.ui.components.ui.permission.rememberNotificationPermissionState
 import me.rerere.rikkahub.utils.UpdateDownload
 import me.rerere.rikkahub.utils.update.AppUpdateDownloader
 import me.rerere.rikkahub.utils.update.UpdateDownloadUiState
@@ -59,6 +61,7 @@ fun UpdateDownloadSheet(
     val state by manager.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     var canInstall by remember { mutableStateOf(manager.canInstall(context)) }
+    val notificationPermission = rememberNotificationPermissionState()
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -142,6 +145,15 @@ fun UpdateDownloadSheet(
             }
             HorizontalDivider()
 
+            if (notificationPermission != null) {
+                val granted = notificationPermission.permissionStates.values.any {
+                    it == me.rerere.rikkahub.ui.components.ui.permission.PermissionStatus.Granted
+                }
+                if (!granted) {
+                    NotificationPermissionCard(permissionState = notificationPermission)
+                }
+            }
+
             when (val current = state) {
                 UpdateDownloadUiState.Restoring -> PreparingUpdate()
                 UpdateDownloadUiState.Idle -> {
@@ -166,6 +178,17 @@ fun UpdateDownloadSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (current.segmentCount > 1) {
+                            Text(
+                                text = stringResource(
+                                    R.string.luzzy_update_sheet_segments,
+                                    current.segmentCount,
+                                    sourceOf(state, download),
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         if (current.resumedFromBytes > 0L) {
                             Text(
                                 text = stringResource(

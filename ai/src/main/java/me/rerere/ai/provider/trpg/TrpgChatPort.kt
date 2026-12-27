@@ -1,10 +1,12 @@
 package me.rerere.ai.provider.trpg
 
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,11 +18,17 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 const val TRPG_OPENAI_CHAT_PROTOCOL_VERSION = "openai-chat-completions@2025-03-01"
 const val TRPG_PORT_SCHEMA_VERSION = 1
@@ -321,7 +329,7 @@ object TrpgChatPort {
      * Make exactly one physical request. No redirect, retry, internal key selection or
      * logging happens here. Exceptions never include API keys or response/request bodies.
      */
-    fun executeChatOnce(
+    suspend fun executeChatOnce(
         client: OkHttpClient,
         prepared: TrpgPreparedRequestV1,
         keyId: String,
@@ -346,40 +354,61 @@ object TrpgChatPort {
             .header("Content-Type", "application/json")
             .post(prepared.bodyBytes().toRequestBody("application/json".toMediaType()))
             .build()
-        try {
-            singleClient.newCall(request).execute().use { response ->
-                if (response.code in 300..399) throw TrpgSingleRequestException("REDIRECT_REJECTED")
-                if (!response.isSuccessful) throw TrpgSingleRequestException("HTTP_${response.code}")
-                val source = response.body?.source() ?: throw TrpgSingleRequestException("EMPTY_RESPONSE_BODY")
-                val parser = StrictChatSseParser()
-                val streamProgress = TrpgStreamProgress()
-                var totalBytes = 0
-                try {
-                    while (true) {
-                        val line = source.readUtf8Line() ?: break
-                        totalBytes += line.toByteArray(StandardCharsets.UTF_8).size + 1
-                        if (totalBytes > 4 * 1024 * 1024) throw TrpgSingleRequestException("RESPONSE_LIMIT")
-                        parser.processLine(line)
-                        if (line.startsWith("data:")) streamProgress.eventSeen = true
-                        if (parser.terminalReached) break
-                    }
-                } catch (e: java.io.IOException) {
-                    throw TrpgSingleRequestException(
-                        code = "TRANSPORT_FAILED",
-                        message = e.javaClass.simpleName,
-                        eventSeen = streamProgress.eventSeen,
+        val call = singleClient.newCall(request)
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!cont.isActive) return
+                    cont.resumeWithException(
+                        TrpgSingleRequestException(
+                            code = "TRANSPORT_FAILED",
+                            message = e.javaClass.simpleName,
+                            eventSeen = false,
+                        )
                     )
                 }
-                return parser.finish()
-            }
-        } catch (e: TrpgSingleRequestException) {
-            throw e
-        } catch (e: java.io.IOException) {
-            throw TrpgSingleRequestException(
-                code = "TRANSPORT_FAILED",
-                message = e.javaClass.simpleName,
-                eventSeen = false,
-            )
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = runCatching {
+                        response.use { resp ->
+                            if (resp.code in 300..399) throw TrpgSingleRequestException("REDIRECT_REJECTED")
+                            if (!resp.isSuccessful) throw TrpgSingleRequestException("HTTP_${resp.code}")
+                            val source = resp.body?.source() ?: throw TrpgSingleRequestException("EMPTY_RESPONSE_BODY")
+                            val parser = StrictChatSseParser()
+                            val streamProgress = TrpgStreamProgress()
+                            var totalBytes = 0
+                            try {
+                                while (true) {
+                                    val line = source.readUtf8Line() ?: break
+                                    totalBytes += line.toByteArray(StandardCharsets.UTF_8).size + 1
+                                    if (totalBytes > 4 * 1024 * 1024) throw TrpgSingleRequestException("RESPONSE_LIMIT")
+                                    parser.processLine(line)
+                                    if (line.startsWith("data:")) streamProgress.eventSeen = true
+                                    if (parser.terminalReached) break
+                                }
+                            } catch (e: IOException) {
+                                throw TrpgSingleRequestException(
+                                    code = "TRANSPORT_FAILED",
+                                    message = e.javaClass.simpleName,
+                                    eventSeen = streamProgress.eventSeen,
+                                )
+                            }
+                            parser.finish()
+                        }
+                    }
+                    if (!cont.isActive) return
+                    outcome.fold(
+                        onSuccess = { cont.resume(it) },
+                        onFailure = { error ->
+                            cont.resumeWithException(
+                                error as? TrpgSingleRequestException
+                                    ?: TrpgSingleRequestException("TRANSPORT_FAILED", error.javaClass.simpleName)
+                            )
+                        },
+                    )
+                }
+            })
         }
     }
 
@@ -456,7 +485,9 @@ class StrictChatSseParser {
             if (dispatchedTerminal) throw TrpgSingleRequestException("DATA_AFTER_TERMINAL")
             val payload = runCatching { wireJson.parseToJsonElement(data) }.getOrNull() as? JsonObject
                 ?: throw TrpgSingleRequestException("SSE_INVALID_JSON")
-            if (payload["error"] != null) throw TrpgSingleRequestException("STREAM_ERROR")
+            payload["error"]?.takeUnless { it is JsonNull }?.let {
+                throw TrpgSingleRequestException("STREAM_ERROR")
+            }
             payload["id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)?.let { id ->
                 if (responseId != null && responseId != id) throw TrpgSingleRequestException("RESPONSE_ID_CHANGED")
                 responseId = id
@@ -465,11 +496,11 @@ class StrictChatSseParser {
                 if (responseModel != null && responseModel != model) throw TrpgSingleRequestException("RESPONSE_MODEL_CHANGED")
                 responseModel = model
             }
-            payload["usage"]?.let { element ->
+            payload["usage"]?.takeUnless { it is JsonNull }?.let { element ->
                 if (element !is JsonObject) throw TrpgSingleRequestException("USAGE_INVALID")
-                usage = parseUsage(element)
+                usage = parseUsageOrNull(element)
             }
-            val choices = payload["choices"]
+            val choices = payload["choices"]?.takeUnless { it is JsonNull }
             if (choices != null) {
                 if (choices !is JsonArray) throw TrpgSingleRequestException("CHOICES_INVALID")
                 if (choices.size > 1) throw TrpgSingleRequestException("MULTIPLE_CHOICES")
@@ -531,13 +562,18 @@ class StrictChatSseParser {
                     }
                     val function = call["function"] as? JsonObject ?: return@forEachIndexed
                     function["name"]?.let { nameElement ->
-                        val name = (nameElement as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+                        if (nameElement is JsonNull) return@let
+                        val primitive = nameElement as? JsonPrimitive
                             ?: throw TrpgSingleRequestException("TOOL_NAME_INVALID")
+                        if (!primitive.isString) throw TrpgSingleRequestException("TOOL_NAME_INVALID")
+                        val name = primitive.content
+                        if (name.isBlank()) return@let
                         val previous = toolCallNames[index]
                         if (previous != null && previous != name) throw TrpgSingleRequestException("TOOL_NAME_CHANGED")
                         toolCallNames[index] = name
                     }
                     function["arguments"]?.let { argsElement ->
+                        if (argsElement is JsonNull) return@let
                         if (argsElement !is JsonPrimitive || !argsElement.isString) {
                             throw TrpgSingleRequestException("TOOL_ARGUMENT_TYPE_INVALID")
                         }
@@ -583,20 +619,26 @@ class StrictChatSseParser {
         }
     }
 
-    private fun parseUsage(usage: JsonObject): TrpgTokenUsageV1 {
-        fun nonNegativeInt(key: String, fallback: Int = 0): Int {
-            val element = usage[key] ?: return fallback
-            if (element !is JsonPrimitive || !element.isString && element.contentOrNull == null) {
-                throw TrpgSingleRequestException("USAGE_INVALID")
-            }
-            val value = element.intOrNull ?: throw TrpgSingleRequestException("USAGE_INVALID")
-            if (value < 0) throw TrpgSingleRequestException("USAGE_INVALID")
-            return value
+    /**
+     * Leniently read token usage from OpenAI-compatible gateways. Some mirrors send null or
+     * non-numeric fields in intermediate chunks; those are treated as unavailable (UNKNOWN usage)
+     * instead of invalidating an otherwise valid assistant turn.
+     */
+    private fun parseUsageOrNull(usage: JsonObject): TrpgTokenUsageV1? {
+        fun readInt(key: String): Int? {
+            val element = usage[key] ?: return null
+            if (element is JsonNull) return null
+            val primitive = element as? JsonPrimitive ?: return null
+            val value = primitive.intOrNull ?: return null
+            return value.takeIf { it >= 0 }
         }
-        val prompt = nonNegativeInt("prompt_tokens")
-        val completion = nonNegativeInt("completion_tokens")
-        val total = nonNegativeInt("total_tokens", prompt + completion)
-        if (total < prompt || total < completion) throw TrpgSingleRequestException("USAGE_INVALID")
-        return TrpgTokenUsageV1(prompt, completion, total)
+        val prompt = readInt("prompt_tokens")
+        val completion = readInt("completion_tokens")
+        val reportedTotal = readInt("total_tokens")
+        if (prompt == null && completion == null && reportedTotal == null) return null
+        val promptValue = prompt ?: 0
+        val completionValue = completion ?: 0
+        val totalValue = maxOf(reportedTotal ?: 0, promptValue + completionValue)
+        return TrpgTokenUsageV1(promptValue, completionValue, totalValue)
     }
 }

@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
@@ -166,6 +167,13 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    enabled: Boolean = true,
+    placeholder: String? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
+    moreIcon: ImageVector = HugeIcons.Add01,
+    moreContentDescription: String? = null,
+    showQuickMessages: Boolean = true,
+    showReasoningButton: Boolean = true,
 ) {
     val toaster = LocalToaster.current
     val containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
@@ -187,15 +195,25 @@ fun ChatInput(
     )
 
     fun sendMessage() {
+        if (loading && state.isEmpty()) {
+            onCancelClick()
+            return
+        }
+        if (!enabled) return
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (loading && state.isEmpty()) onCancelClick() else onSendClick()
+        onSendClick()
     }
 
     fun sendMessageWithoutAnswer() {
+        if (loading && state.isEmpty()) {
+            onCancelClick()
+            return
+        }
+        if (!enabled) return
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (loading && state.isEmpty()) onCancelClick() else onLongSendClick()
+        onLongSendClick()
     }
 
     val asr = LocalASRState.current
@@ -261,6 +279,7 @@ fun ChatInput(
                 onFinishEdit = onFinishEditQueuedMessage,
                 onResume = onResumeMessageQueue,
             )
+            leadingContent?.invoke()
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,6 +317,9 @@ fun ChatInput(
                         state = state,
                         assistant = assistant,
                         completionProviders = completionProviders,
+                        enabled = enabled,
+                        placeholder = placeholder,
+                        showQuickMessages = showQuickMessages,
                         onSendMessage = { sendMessage() },
                         onFocusChanged = { composerFocused = it },
                     )
@@ -338,7 +360,7 @@ fun ChatInput(
                                         modifier = Modifier.widthIn(max = 148.dp),
                                     )
 
-                                    if (chatModel?.abilities?.contains(ModelAbility.REASONING) == true) {
+                                    if (showReasoningButton && chatModel?.abilities?.contains(ModelAbility.REASONING) == true) {
                                         ReasoningButton(
                                             reasoningLevel = assistant.reasoningLevel,
                                             onUpdateReasoningLevel = {
@@ -362,12 +384,12 @@ fun ChatInput(
                             onClick = onMoreClick
                         ) {
                             Icon(
-                                imageVector = HugeIcons.Add01,
-                                contentDescription = stringResource(R.string.more_options)
+                                imageVector = moreIcon,
+                                contentDescription = moreContentDescription ?: stringResource(R.string.more_options)
                             )
                         }
 
-                        if (!voiceState.isActive && (asrState.isAvailable || asrState.isRecording)) {
+                        if (enabled && !voiceState.isActive && (asrState.isAvailable || asrState.isRecording)) {
                             AsrButton(
                                 state = asrState,
                                 onClick = {
@@ -403,6 +425,7 @@ fun ChatInput(
                             SendButton(
                                 loading = loading,
                                 empty = state.isEmpty(),
+                                enabled = enabled,
                                 onClick = { sendMessage() },
                                 onLongClick = { sendMessageWithoutAnswer() },
                             )
@@ -427,20 +450,22 @@ fun ChatInput(
 private fun SendButton(
     loading: Boolean,
     empty: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val showStop = loading && empty
+    val canInteract = enabled || showStop
     val shape = MaterialTheme.shapes.medium
     val containerColor = when {
         showStop -> MaterialTheme.colorScheme.errorContainer
-        empty -> MaterialTheme.colorScheme.surfaceContainerHigh
+        empty || !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> MaterialTheme.colorScheme.primary
     }
     val contentColor = when {
         showStop -> MaterialTheme.colorScheme.onErrorContainer
-        empty -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        empty || !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         else -> MaterialTheme.colorScheme.onPrimary
     }
     val interactionSource = remember { MutableInteractionSource() }
@@ -463,7 +488,7 @@ private fun SendButton(
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                enabled = true,
+                enabled = canInteract,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -531,6 +556,9 @@ private fun TextInputRow(
     state: ChatInputState,
     assistant: Assistant,
     completionProviders: List<ChatCompletionProvider>,
+    enabled: Boolean,
+    placeholder: String?,
+    showQuickMessages: Boolean,
     onSendMessage: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
 ) {
@@ -540,9 +568,10 @@ private fun TextInputRow(
     val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val longTextConvertFailed = stringResource(R.string.chat_input_long_text_convert_failed)
-    val quickMessages = remember(settings.quickMessages, assistant.quickMessageIds) {
-        settings.getQuickMessagesOfAssistant(assistant)
+    val quickMessages = remember(settings.quickMessages, assistant.quickMessageIds, showQuickMessages) {
+        if (showQuickMessages) settings.getQuickMessagesOfAssistant(assistant) else emptyList()
     }
+    val resolvedPlaceholder = placeholder ?: stringResource(R.string.chat_input_placeholder)
 
     var isEditingReasoning by remember { mutableStateOf(false) }
 
@@ -687,6 +716,7 @@ private fun TextInputRow(
 
         TextField(
             state = state.textContent,
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("chat_input")
@@ -698,7 +728,7 @@ private fun TextInputRow(
             shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyLarge,
             placeholder = {
-                Text(stringResource(R.string.chat_input_placeholder))
+                Text(resolvedPlaceholder)
             },
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
             keyboardOptions = KeyboardOptions(
@@ -740,7 +770,7 @@ private fun TextInputRow(
         if (isFullScreen) {
             FullScreenEditor(
                 textState = state.textContent,
-                placeholder = stringResource(R.string.chat_input_placeholder),
+                placeholder = resolvedPlaceholder,
             ) {
                 isFullScreen = false
             }

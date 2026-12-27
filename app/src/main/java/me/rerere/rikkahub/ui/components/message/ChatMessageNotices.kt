@@ -43,6 +43,7 @@ fun ChatMessageNotices(
     message: UIMessage,
     onRetry: (() -> Unit)?,
     onDelete: () -> Unit,
+    allowDelete: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -98,7 +99,9 @@ fun ChatMessageNotices(
                         if (onRetry != null) {
                             TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_page_notice_retry)) }
                         }
-                        TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+                        if (allowDelete) {
+                            TextButton(onClick = onDelete) { Text(stringResource(R.string.delete)) }
+                        }
                     }
                 }
             }

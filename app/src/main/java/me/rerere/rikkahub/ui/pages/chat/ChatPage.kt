@@ -422,91 +422,49 @@ fun ChatPage(
         }
     }
 
-    when {
-        isBigScreen -> {
-            PermanentNavigationDrawer(
-                drawerContent = {
-                    ChatDrawerContent(
-                        navController = navController,
-                        current = conversation,
-                        vm = vm,
-                        settings = setting
-                    )
-                }
-            ) {
-                ChatPageContent(
-                    onStartVoiceMode = startVoiceMode,
-                    inputState = inputState,
-                    loadingJob = loadingJob,
-                    conversationLoaded = conversationLoaded,
-                    processingStatus = processingStatus,
-                    setting = setting,
-                    conversation = conversation,
-                    visibleConversation = visibleConversation,
-                    memoryMessages = memoryMessages,
-                    hasOlderMessages = visibleMessageStartValue > 0,
-                    onLoadOlderMessages = ::loadOlderMessages,
-                    drawerState = drawerState,
-                    navController = navController,
-                    vm = vm,
-                    chatListState = chatListState,
-                    assistant = assistant,
-                    currentChatModel = currentChatModel,
-                    groupMembersHaveModels = groupMembersHaveModels,
-                    missingGroupModelsMessage = missingGroupModelsMessage,
-                    onOpenGroupModels = { showGroupModelPicker = true },
-                    bigScreen = true,
-                    memoryEntries = memoryEntries,
-                    errors = errors,
-                    onDismissError = { vm.dismissError(it) },
-                    onClearAllErrors = { vm.clearAllErrors() },
-                )
-            }
-        }
-
-        else -> {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ChatDrawerContent(
-                        navController = navController,
-                        current = conversation,
-                        vm = vm,
-                        settings = setting
-                    )
-                }
-            ) {
-                ChatPageContent(
-                    onStartVoiceMode = startVoiceMode,
-                    inputState = inputState,
-                    loadingJob = loadingJob,
-                    conversationLoaded = conversationLoaded,
-                    processingStatus = processingStatus,
-                    setting = setting,
-                    conversation = conversation,
-                    visibleConversation = visibleConversation,
-                    memoryMessages = memoryMessages,
-                    hasOlderMessages = visibleMessageStartValue > 0,
-                    onLoadOlderMessages = ::loadOlderMessages,
-                    drawerState = drawerState,
-                    navController = navController,
-                    vm = vm,
-                    chatListState = chatListState,
-                    assistant = assistant,
-                    currentChatModel = currentChatModel,
-                    groupMembersHaveModels = groupMembersHaveModels,
-                    missingGroupModelsMessage = missingGroupModelsMessage,
-                    onOpenGroupModels = { showGroupModelPicker = true },
-                    bigScreen = false,
-                    memoryEntries = memoryEntries,
-                    errors = errors,
-                    onDismissError = { vm.dismissError(it) },
-                    onClearAllErrors = { vm.clearAllErrors() },
-                )
-            }
-            BackHandler(drawerState.isOpen) {
-                scope.launch { drawerState.close() }
-            }
+    ChatAdaptiveDrawerScaffold(
+        bigScreen = isBigScreen,
+        drawerState = drawerState,
+        drawerContent = {
+            ChatDrawerContent(
+                navController = navController,
+                current = conversation,
+                vm = vm,
+                settings = setting
+            )
+        },
+    ) {
+        ChatPageContent(
+            onStartVoiceMode = startVoiceMode,
+            inputState = inputState,
+            loadingJob = loadingJob,
+            conversationLoaded = conversationLoaded,
+            processingStatus = processingStatus,
+            setting = setting,
+            conversation = conversation,
+            visibleConversation = visibleConversation,
+            memoryMessages = memoryMessages,
+            hasOlderMessages = visibleMessageStartValue > 0,
+            onLoadOlderMessages = ::loadOlderMessages,
+            drawerState = drawerState,
+            navController = navController,
+            vm = vm,
+            chatListState = chatListState,
+            assistant = assistant,
+            currentChatModel = currentChatModel,
+            groupMembersHaveModels = groupMembersHaveModels,
+            missingGroupModelsMessage = missingGroupModelsMessage,
+            onOpenGroupModels = { showGroupModelPicker = true },
+            bigScreen = isBigScreen,
+            memoryEntries = memoryEntries,
+            errors = errors,
+            onDismissError = { vm.dismissError(it) },
+            onClearAllErrors = { vm.clearAllErrors() },
+        )
+    }
+    if (!isBigScreen) {
+        BackHandler(drawerState.isOpen) {
+            scope.launch { drawerState.close() }
         }
     }
 
@@ -1215,97 +1173,45 @@ private fun TopBar(
 ) {
     val assistantName = settings.getStoredAssistantOf(conversation).name
         .ifBlank { stringResource(R.string.assistant_page_default_assistant) }
-    val scope = rememberCoroutineScope()
     val toaster = LocalToaster.current
     val titleState = useEditState<String> {
         onUpdateTitle(it)
     }
-    // WebView 消息面板不会跟随 Compose 的顶部渐隐，列表滚入顶栏下时用整条顶栏背景挡住内容，
-    // 避免 AndroidView 文本与标题、按钮相互叠压。
-    val topBarContainerColor by animateColorAsState(
-        targetValue = if (showCapsuleBackground) MaterialTheme.colorScheme.surface else Color.Transparent,
-        label = "ChatTopBarContainerColor",
-    )
-
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarContainerColor),
-        navigationIcon = {
-            if (!bigScreen) {
-                ChatTopBarCapsule(
-                    hazeState = hazeState,
-                    displaySetting = settings.displaySetting,
-                    showBackground = showCapsuleBackground,
-                    modifier = Modifier.padding(start = 8.dp, end = 4.dp),
-                ) {
-                    IconButton(
-                        onClick = {
-                            scope.launch { drawerState.open() }
-                        }
-                    ) {
-                        Icon(HugeIcons.Menu03, stringResource(R.string.studio_sidebar_open))
-                    }
-                }
-            }
+    val editTitleWarning = stringResource(R.string.chat_page_edit_title_warning)
+    ChatPageTopBar(
+        settings = settings,
+        hazeState = hazeState,
+        showCapsuleBackground = showCapsuleBackground,
+        bigScreen = bigScreen,
+        drawerState = drawerState,
+        title = if (conversationLoaded) {
+            conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) }
+        } else {
+            stringResource(R.string.luzzy_chat_loading_conversation)
         },
-        title = {
-            val editTitleWarning = stringResource(R.string.chat_page_edit_title_warning)
-            Surface(
-                onClick = {
-                    if (conversation.messageNodes.isNotEmpty()) {
-                        titleState.open(conversation.title)
-                    } else {
-                        toaster.show(editTitleWarning, type = ToastType.Warning)
-                    }
-                },
-                color = Color.Transparent,
-            ) {
-                Column {
-                    Text(
-                        text = if (conversationLoaded) {
-                            conversation.title.ifBlank { stringResource(R.string.chat_page_new_chat) }
-                        } else {
-                            stringResource(R.string.luzzy_chat_loading_conversation)
-                        },
-                        maxLines = 1,
-                        style = MaterialTheme.typography.titleMedium,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = chatModel?.displayName?.let { "$assistantName · $it" } ?: assistantName,
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 1,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
+        subtitle = chatModel?.displayName?.let { "$assistantName · $it" } ?: assistantName,
+        onTitleClick = {
+            if (conversation.messageNodes.isNotEmpty()) {
+                titleState.open(conversation.title)
+            } else {
+                toaster.show(editTitleWarning, type = ToastType.Warning)
             }
         },
         actions = {
-            ChatTopBarCapsule(
-                hazeState = hazeState,
-                displaySetting = settings.displaySetting,
-                showBackground = showCapsuleBackground,
-                modifier = Modifier.padding(start = 4.dp, end = 8.dp),
-            ) {
-                IconButton(
-                    onClick = {
-                        onNewChat()
-                    }
-                ) {
-                    Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_chat))
-                }
-                if (showTeamEntry) {
-                    IconButton(onClick = onOpenTeam) {
-                        Icon(HugeIcons.UserGroup, stringResource(R.string.subagent_open_team))
-                    }
-                }
-                ChatPageMenu(
-                    enabled = conversation.messageNodes.isNotEmpty(),
-                    onShowOverview = onShowOverview,
-                    onExport = onExport,
-                    onDelete = onDelete,
-                )
+            IconButton(onClick = onNewChat) {
+                Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_chat))
             }
+            if (showTeamEntry) {
+                IconButton(onClick = onOpenTeam) {
+                    Icon(HugeIcons.UserGroup, stringResource(R.string.subagent_open_team))
+                }
+            }
+            ChatPageMenu(
+                enabled = conversation.messageNodes.isNotEmpty(),
+                onShowOverview = onShowOverview,
+                onExport = onExport,
+                onDelete = onDelete,
+            )
         },
     )
     titleState.EditStateContent { title, onUpdate ->

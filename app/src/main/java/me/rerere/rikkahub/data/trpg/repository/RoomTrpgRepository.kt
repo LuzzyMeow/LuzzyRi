@@ -48,6 +48,14 @@ class RoomTrpgRepository(
         revision: Int,
     ): TrpgStoryRevisionEntity? = dao.getStoryRevision(storyCardId, revision)
 
+    override suspend fun getRecentCommits(saveId: String, limit: Int): List<TrpgCommitEntity> =
+        dao.getCommits(saveId, limit.coerceIn(1, 200))
+
+    override suspend fun getMemorySummaries(saveId: String, limit: Int): List<String> =
+        dao.getCurrentMemory(saveId)
+            .mapNotNull { it.summaryText?.takeIf(String::isNotBlank) }
+            .takeLast(limit.coerceIn(1, 32))
+
     override suspend fun getTurn(turnId: String): TrpgTurnEntity? = dao.getTurn(turnId)
 
     override suspend fun getTurnByAction(saveId: String, actionId: String): TrpgTurnEntity? {

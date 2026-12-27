@@ -55,6 +55,12 @@ class TrpgRouteResolverTest {
         assertEquals("KEY_NOT_ALLOWED", unsupported?.code)
         val stable = TrpgRouteResolver.resolve(settings, modelId, verifiedAt = 123)
         assertEquals(resolved.routeHashHex, stable.routeHashHex)
+        val later = TrpgRouteResolver.resolve(settings, modelId, verifiedAt = 456)
+        assertEquals(
+            "route identity hash must not depend on verification timestamp",
+            resolved.routeHashHex,
+            later.routeHashHex,
+        )
     }
 
     @Test

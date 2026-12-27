@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.6.0-566b76?style=for-the-badge" alt="版本 2.6.0">
-  <img src="https://img.shields.io/badge/build-211-788d85?style=for-the-badge" alt="构建 211">
+  <img src="https://img.shields.io/badge/version-2.6.1-566b76?style=for-the-badge" alt="版本 2.6.1">
+  <img src="https://img.shields.io/badge/build-212-788d85?style=for-the-badge" alt="构建 212">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
@@ -27,18 +27,22 @@
 
 ---
 
-## LuzzyRi 2.6.0 · 独立绘图工作室与 TRPG 本地规则内核
+## LuzzyRi 2.6.1 · 雾港全链跑团与高速更新下载
 
 LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
 
-**2.6.0（构建 211）** 带来侧边栏独立绘图工作室、NORMAL 首轮按需工具发现、空输入续写、PNG/JSON 角色卡统一导入，以及更细腻的暖灰玻璃输入交互。底层新增 TRPG 本地规则优先的 G1 内部主链；本版不宣称 TRPG 已达到 G2–G4 的公开可玩范围。完整变化与验收边界见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.6.0 发布说明](docs/releases/luzzyri-2.6.0.md)。
+**2.6.1（构建 212）** 把 TRPG 从内部主链做成完整可玩的游戏链：故事卡库与编辑器、持久角色成长/洗点、多存档与分支、完整主线与结局、冒险手记与本档记忆，并把游戏页真正迁移到聊天页同款 UI。应用内更新下载升级为多线程分段加速、断点续传与通知栏后台进度/暂停/取消；同时恢复旧版签名，修复覆盖安装签名不一致。完整变化与验收边界见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.6.1 发布说明](docs/releases/luzzyri-2.6.1.md)。
 
-### 2.6.0 更新要点
+### 2.6.1 更新要点
 
-- **独立绘图工作室**：文生图、参考图图生图、能力适配、提示词增强、筒灯预设、历史画布与生成任务取消/重试/恢复，并提供图库保存和受限分享。
-- **聊天和导入效率**：NORMAL 首轮先暴露小型发现/加载/调用接口；空输入续写不产生空白用户消息；PNG 与顶层 JSON 角色卡共用多选导入流程。
-- **体验与安全**：暖灰玻璃输入层与弹簧反馈、Agent 前台任务屏幕常亮设置、绘图工具产物安全预览。普通工具不重复确认，明确交互和高影响操作保留原审批边界。
-- **TRPG G1 内核**：Room v51 与独立规则运行时、严格单请求/SSE 与本地结算；编辑器、成长、记忆/fork UI 和完整公开玩法不在本版交付范围。
+- **TRPG 完整游戏链**：故事库/编辑器/发布、持久角色与成长/洗点、新建/分支/删除存档、行动检定与章节/结局推进、冒险手记八页签、本档记忆与中断续跑。
+- **直接迁移聊天页 UI**：游戏页复用聊天页抽屉、背景、顶栏、消息气泡与输入框；行动选项沿用建议回复胶囊；TRPG 与绘图工作室收进侧边 Menu。
+- **高速后台更新**：HTTP Range 4–8 线程分段下载、逐段镜像轮换、断点续传；前台服务通知栏显示进度/速度与暂停/取消。
+- **兼容与签名修复**：宽松兼容网关 usage 与工具增量；恢复旧版签名 `814076…10a1`，CI 仅产出候选包，正式 Release 使用本地旧签名 APK。
+
+### 2.6.0 基线
+
+2.6.0 带来侧边栏独立绘图工作室、NORMAL 首轮按需工具发现、空输入续写、PNG/JSON 角色卡统一导入、暖灰玻璃输入层与弹簧反馈，以及 TRPG 本地规则优先的 G1 内部主链。发布说明见 [v2.6.0 Release](docs/releases/luzzyri-2.6.0.md)。
 
 ### 2.5.3 基线
 
@@ -71,7 +75,8 @@ LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以
 | **外部文件分享** | 从其他 Android 应用分享单个或多个文件/压缩包，先暂存到私有目录；分享页可选角色与会话，已有会话追加草稿、不自动发送，新会话按角色复用同一 pending 槽位；支持泛化 MIME、失败原因与重试、按来源去重与连续分享。 |
 | **上下文缓存** | 同一会话跨步骤稳定 system、工具 schema 与追加式历史；OpenAI `prompt_cache_key`/`X-Session-ID`、Claude 真实用户消息稳定断点与 `cacheWriteTokens`，解析各协议 cached tokens 并在界面显示“已缓存”。 |
 | **Agent 工作状态** | 内置目标、计划与待办工具（`goal_*`、`plan_*`、`todo_*`），按会话保存；聊天底部显示摘要并打开完整面板。 |
-| **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统）、阿里巴巴普惠体、自定义主题、品牌开屏、括号高亮、启动与手动检查更新、应用内下载校验。 |
+| **TRPG 跑团** | 本地 D20 规则裁决与公开状态投影；聊天页同款游戏界面；故事卡库/编辑/发布、持久角色成长与洗点、多存档/分支/删除、章节与多结局、冒险手记八页签、本档记忆与中断续跑。 |
+| **外观与交互** | Luzzy 暖灰主题（浅色/深色/跟随系统）、阿里巴巴普惠体、自定义主题、品牌开屏、括号高亮、启动与手动检查更新、多线程分段后台下载（通知栏进度/暂停/取消）与 SHA-256 校验。 |
 | **数据与安全** | 私有空间存储；头像/角色卡 `protected_media` 隔离；API Key 与 Authorization 脱敏；HTML WebView 沙箱；不可信内容隔离；保留备份导入导出，Web 服务器与赞助入口已移除。 |
 
 ## 聊天与角色
@@ -129,11 +134,11 @@ NORMAL 会话默认按需发现和加载其他启用工具，首轮先向模型�
 
 ## 下载
 
-当前发布包为 `LuzzyRi-2.6.0.apk`，versionCode 为 `211`，发布页为 [GitHub Releases v2.6.0](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.6.0)。最终 APK 文件大小与 SHA-256 以 [v2.6.0 发布说明](docs/releases/luzzyri-2.6.0.md) 中的发布校验值为准。
+当前发布包为 `LuzzyRi-2.6.1.apk`，versionCode 为 `212`，发布页为 [GitHub Releases v2.6.1](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.6.1)。最终 APK 文件大小、SHA-256 与签名指纹以 [v2.6.1 发布说明](docs/releases/luzzyri-2.6.1.md) 中的发布校验值为准。
 
-验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`；本次测试数字、APK 元信息与摘要见上述发布说明及 `docs/trpg/v2.6.0-test-evidence.md`。不生成 release APK 或 AAB。
+验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`；本次测试数字、APK 元信息与摘要见上述发布说明及 `docs/trpg/v2.6.1-complete-chain.md`。不生成 release APK 或 AAB。
 
-本版重点验证：工具首次暴露边界、续写节点复用、JSON/PNG 导入隔离、TRPG v48→v51 Room 迁移与 schema/guard、Image Studio UI 交互。真实 Provider、长期 SLO、真实图库/分享和发布后旧版更新校验未验证项见发布说明中的 `NOT_RUN`。
+本版重点验证：完整 TRPG 主线至结局、中断续跑、角色成长/洗点、故事修订发布、分支/删除、冒险手记与记忆、全量单测、旧版签名与 v2.5.3→2.6.1 覆盖安装数据保留。真实镜像带宽基准、低 API/TalkBack、长期 SLO 与发布后旧版自动更新复验等未验证项见发布说明中的 `NOT_RUN`。
 
 ## 数据、导入与安全
 

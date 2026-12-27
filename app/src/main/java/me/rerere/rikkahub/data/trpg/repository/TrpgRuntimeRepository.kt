@@ -71,6 +71,8 @@ interface TrpgRuntimeRepository {
     suspend fun getAttemptSummary(scopeId: String): TrpgAttemptSummary
     suspend fun getCommit(saveId: String, sequence: Int): TrpgCommitEntity?
     suspend fun getCommitByTurn(saveId: String, turnId: String): TrpgCommitEntity?
+    suspend fun getRecentCommits(saveId: String, limit: Int): List<TrpgCommitEntity> = emptyList()
+    suspend fun getMemorySummaries(saveId: String, limit: Int): List<String> = emptyList()
     suspend fun getSnapshot(saveId: String, sequence: Int): TrpgStateSnapshotEntity?
     suspend fun submitTurn(command: TrpgSubmitTurnCommand): TrpgSubmitTurnResult
     suspend fun claimLease(

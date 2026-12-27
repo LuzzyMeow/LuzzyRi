@@ -19,10 +19,20 @@ LuzzyRi 项目文档入口（README「项目结构」中声明的 `docs/00_INDEX
 | `photocraft-2.3.0.md` | 工具契约 | PhotoCraft 2.3.0 专属后端路径与 CLI 记录；2.4.0 起被统一 Craft 接入取代 | 历史 | craft, photocraft |
 | `ui-script-audit-2.3.0.md` | 审查记录 | UI 脚本读写竞态、背景资源、CharX 查找和交互提交问题的修复审查 | 历史 | ui-script, audit, performance |
 
+## TRPG
+
+| 路径 | 类别 | 简述 | 状态 | 标签 |
+|---|---|---|---|---|
+| `trpg/v2.6.1-complete-chain.md` | 范围与证据 | v2.6.1 TRPG 完整单机游戏链、聊天页同款界面迁移、更新下载与实机验证记录 | 生效 | trpg, 2.6.1, evidence |
+| `trpg/v2.6.0-g1-scope.md` | 历史边界 | v2.6.0 TRPG G1 内部主链交付范围（v2.6.1 已扩展为完整游戏链） | 历史 | trpg, g1, scope |
+| `trpg/v2.6.0-test-evidence.md` | 历史证据 | v2.6.0 单测、迁移与设备烟测记录 | 历史 | trpg, g1, evidence |
+
 ## 发布说明
 
 | 路径 | 类别 | 简述 | 状态 | 标签 |
 |---|---|---|---|---|
+| `releases/luzzyri-2.6.1.md` | 发布说明 | v2.6.1 雾港全链跑团、聊天页同款 TRPG UI、多线程后台更新下载与旧版签名恢复 | 待发布 | release, 2.6.1 |
+| `releases/luzzyri-2.6.0.md` | 发布说明 | v2.6.0 绘图工作室、玻璃交互与 TRPG 内部主链；该版本的 Release 已由 owner 删除，签名问题在 2.6.1 修正 | 历史 | release, 2.6.0 |
 | `releases/luzzyri-2.5.3.md` | 发布说明 | v2.5.3 表情标签映射、快速模型多 Key 与通用回复保护 | 已发布 | release, 2.5.3 |
 | `releases/luzzyri-2.5.2.md` | 发布说明 | v2.5.2 RP-Hub 预设迁移、RP 增强/去重删除、快速模型换钥、Gemini 抗截断、模型分组与助手技能工具 | 已发布 | release, 2.5.2 |
 | `releases/luzzyri-2.5.1.md` | 发布说明 | v2.5.1 群聊设置对齐、输入模态与最终 APK 定向设备复测记录 | 已发布 | release, 2.5.1 |

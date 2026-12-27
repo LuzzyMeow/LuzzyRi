@@ -407,10 +407,12 @@ object TrpgToolSchema {
                     put("checkRef", buildJsonObject {
                         put("type", "string")
                         put("maxLength", 80)
+                        put("description", "Copy checkRef exactly from the AvailableOptions entry for this checkDefId.")
                     })
                     put("checkDefId", buildJsonObject {
                         put("type", "string")
                         put("maxLength", 80)
+                        put("description", "Copy checkDefId exactly from the AvailableOptions entry.")
                     })
                     put("targetId", buildJsonObject {
                         put("type", buildJsonArray {
@@ -496,7 +498,7 @@ object TrpgToolSchema {
 
     fun checkRef(turnId: String, checkDefId: String): String {
         val digest = TrpgJson.sha256Hex(TrpgJson.encode(listOf("trpg-check-v1", turnId, checkDefId)).toByteArray(StandardCharsets.UTF_8))
-        return "chk_" + digest.take(32)
+        return "chk_" + digest.take(28)
     }
 
     fun canonicalizeArgs(argsJson: String): String = TrpgJson.canonicalize(argsJson)

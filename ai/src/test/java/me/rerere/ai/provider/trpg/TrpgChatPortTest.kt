@@ -1,5 +1,6 @@
 package me.rerere.ai.provider.trpg
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -145,6 +146,65 @@ class TrpgChatPortTest {
     }
 
     @Test
+    fun `sse parser accepts null usage in intermediate chat chunks`() {
+        val parser = StrictChatSseParser()
+        parser.processLine(
+            """data: {"id":"r1","choices":[{"index":0,"delta":{"role":"assistant","content":"你好"},"finish_reason":null}],"usage":null}"""
+        )
+        parser.processLine("")
+        parser.processLine(
+            """data: {"id":"r1","choices":[{"index":0,"delta":{"content":"。"},"finish_reason":null}],"usage":null}"""
+        )
+        parser.processLine("")
+        parser.processLine(
+            """data: {"id":"r1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128}}"""
+        )
+        parser.processLine("")
+        parser.processLine("data: [DONE]")
+        parser.processLine("")
+        val response = parser.finish()
+        assertEquals("你好。", response.text)
+        assertEquals(120, response.usage?.promptTokens)
+        assertEquals(8, response.usage?.completionTokens)
+        assertEquals(128, response.usage?.totalTokens)
+    }
+
+    @Test
+    fun `sse parser still rejects non-object non-null usage`() {
+        val parser = StrictChatSseParser()
+        val error = runCatching {
+            parser.processLine(
+                """data: {"id":"r1","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":null}],"usage":"bad"}"""
+            )
+            parser.processLine("")
+        }.exceptionOrNull() as? TrpgSingleRequestException
+        assertEquals("USAGE_INVALID", error?.code)
+    }
+
+    @Test
+    fun `sse parser tolerates null or blank tool name in follow-up argument chunks`() {
+        val parser = StrictChatSseParser()
+        parser.processLine(
+            """data: {"id":"r1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"trpg_check","arguments":"{\"checkRef\":"}}]},"finish_reason":null}]}"""
+        )
+        parser.processLine("")
+        parser.processLine(
+            """data: {"id":"r1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":null,"arguments":"\"c1\"}"}}]},"finish_reason":null}]}"""
+        )
+        parser.processLine("")
+        parser.processLine(
+            """data: {"id":"r1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":""}}]},"finish_reason":"tool_calls"}]}"""
+        )
+        parser.processLine("")
+        parser.processLine("data: [DONE]")
+        parser.processLine("")
+        val response = parser.finish()
+        val call = response.toolCalls.single()
+        assertEquals("trpg_check", call.name)
+        assertEquals("""{"checkRef":"c1"}""", call.argumentsJson)
+    }
+
+    @Test
     fun `sse parser rejects eof duplicated finish reason and data after done`() {
         val incomplete = StrictChatSseParser()
         incomplete.processLine("""data: {"id":"r1","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}""")
@@ -181,9 +241,11 @@ class TrpgChatPortTest {
     @Test
     fun `rejects key outside allowlist`() {
         val prepared = TrpgChatPort.prepareChatV1(route(), listOf(TrpgWireMessageV1.User("hi")))
-        val error = runCatching {
-            TrpgChatPort.executeChatOnce(okhttp3.OkHttpClient(), prepared, "not-allowed", "secret")
-        }.exceptionOrNull() as? TrpgSingleRequestException
+        val error = runBlocking {
+            runCatching {
+                TrpgChatPort.executeChatOnce(okhttp3.OkHttpClient(), prepared, "not-allowed", "secret")
+            }.exceptionOrNull() as? TrpgSingleRequestException
+        }
         assertEquals("KEY_NOT_ALLOWED", error?.code)
     }
 }

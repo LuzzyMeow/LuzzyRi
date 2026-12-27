@@ -141,6 +141,10 @@
       android:exported="false"
       android:foregroundServiceType="dataSync" />
     <service
+      android:name=".service.UpdateDownloadForegroundService"
+      android:exported="false"
+      android:foregroundServiceType="dataSync" />
+    <service
       android:name=".service.BackgroundShellForegroundService"
       android:exported="false"
       android:foregroundServiceType="specialUse">

@@ -32,6 +32,7 @@ data class UpdateDownloadRecord(
     val message: String? = null,
     val updatedAtEpochMillis: Long = 0L,
     val schemaVersion: Int = UpdateStateCodec.SCHEMA_VERSION,
+    val segments: List<UpdateSegmentState>? = null,
 ) {
     companion object {
         const val STATUS_DOWNLOADING = "downloading"

@@ -168,6 +168,14 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSubAgentPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgGamePage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgHomePage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgNewSavePage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgPcNewPage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgPcPage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgPcsPage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgStoriesPage
+import me.rerere.rikkahub.ui.pages.trpg.TrpgStoryEditPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
@@ -642,6 +650,38 @@ class RouteActivity : ComponentActivity() {
                                 FavoritePage()
                             }
 
+                            entry<Screen.TrpgHome> {
+                                TrpgHomePage()
+                            }
+
+                            entry<Screen.TrpgGame> { key ->
+                                TrpgGamePage(key.saveId)
+                            }
+
+                            entry<Screen.TrpgNewSave> {
+                                TrpgNewSavePage()
+                            }
+
+                            entry<Screen.TrpgStories> {
+                                TrpgStoriesPage()
+                            }
+
+                            entry<Screen.TrpgStoryEdit> { key ->
+                                TrpgStoryEditPage(key.storyCardId)
+                            }
+
+                            entry<Screen.TrpgPcs> {
+                                TrpgPcsPage()
+                            }
+
+                            entry<Screen.TrpgPcNew> {
+                                TrpgPcNewPage()
+                            }
+
+                            entry<Screen.TrpgPc> { key ->
+                                TrpgPcPage(key.pcId)
+                            }
+
                             entry<Screen.Assistant> {
                                 AssistantPage()
                             }
@@ -1005,6 +1045,30 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Favorite : Screen
+
+    @Serializable
+    data object TrpgHome : Screen
+
+    @Serializable
+    data class TrpgGame(val saveId: String) : Screen
+
+    @Serializable
+    data object TrpgNewSave : Screen
+
+    @Serializable
+    data object TrpgStories : Screen
+
+    @Serializable
+    data class TrpgStoryEdit(val storyCardId: String) : Screen
+
+    @Serializable
+    data object TrpgPcs : Screen
+
+    @Serializable
+    data object TrpgPcNew : Screen
+
+    @Serializable
+    data class TrpgPc(val pcId: String) : Screen
 
     @Serializable
     data object Assistant : Screen

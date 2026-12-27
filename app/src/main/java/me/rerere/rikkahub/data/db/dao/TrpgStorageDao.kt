@@ -57,6 +57,8 @@ interface TrpgStorageDao {
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertCommit(row: TrpgCommitEntity)
     @Query("SELECT * FROM trpg_commit WHERE save_id = :saveId AND seq = :sequence") suspend fun getCommit(saveId: String, sequence: Int): TrpgCommitEntity?
     @Query("SELECT * FROM trpg_commit WHERE save_id = :saveId ORDER BY seq DESC LIMIT :limit") suspend fun getCommits(saveId: String, limit: Int): List<TrpgCommitEntity>
+    @Query("SELECT * FROM trpg_commit WHERE save_id = :saveId AND seq < :beforeSeq ORDER BY seq DESC LIMIT :limit") suspend fun getCommitsBefore(saveId: String, beforeSeq: Int, limit: Int): List<TrpgCommitEntity>
+    @Query("SELECT EXISTS(SELECT 1 FROM trpg_commit WHERE save_id = :saveId AND kind = 'PLAY' AND seq < :beforeSeq)") suspend fun hasPlayCommitBefore(saveId: String, beforeSeq: Int): Boolean
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertSnapshot(row: TrpgStateSnapshotEntity)
     @Query("SELECT * FROM trpg_state_snapshot WHERE save_id = :saveId AND seq = :sequence") suspend fun getSnapshot(saveId: String, sequence: Int): TrpgStateSnapshotEntity?
 
@@ -64,9 +66,14 @@ interface TrpgStorageDao {
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertStoryRevision(row: TrpgStoryRevisionEntity)
     @Query("UPDATE trpg_story_revision SET status = :status WHERE story_card_id = :storyCardId AND revision = :revision") suspend fun updateStoryRevisionStatus(storyCardId: String, revision: Int, status: String): Int
     @Query("UPDATE trpg_story_card SET current_revision = :revision, status = :status, updated_at = :updatedAt WHERE story_card_id = :storyCardId") suspend fun publishStoryCard(storyCardId: String, revision: Int, status: String, updatedAt: Long): Int
+    @Query("UPDATE trpg_story_card SET title = :title, status = :status, updated_at = :updatedAt WHERE story_card_id = :storyCardId") suspend fun updateStoryCardDraft(storyCardId: String, title: String, status: String, updatedAt: Long): Int
     @Query("SELECT * FROM trpg_story_card WHERE story_card_id = :storyCardId") suspend fun getStoryCard(storyCardId: String): TrpgStoryCardEntity?
     @Query("SELECT * FROM trpg_story_revision WHERE story_card_id = :storyCardId AND revision = :revision") suspend fun getStoryRevision(storyCardId: String, revision: Int): TrpgStoryRevisionEntity?
     @Query("SELECT * FROM trpg_story_card WHERE status = 'PUBLISHED' ORDER BY title COLLATE NOCASE, story_card_id") suspend fun getPublishedStoryCards(): List<TrpgStoryCardEntity>
+    @Query("SELECT * FROM trpg_story_card ORDER BY updated_at DESC, story_card_id") suspend fun getAllStoryCards(): List<TrpgStoryCardEntity>
+    @Query("SELECT * FROM trpg_story_revision WHERE story_card_id = :storyCardId ORDER BY revision DESC") suspend fun getStoryRevisions(storyCardId: String): List<TrpgStoryRevisionEntity>
+    @Query("SELECT MAX(revision) FROM trpg_story_revision WHERE story_card_id = :storyCardId") suspend fun getLatestStoryRevisionNumber(storyCardId: String): Int?
+    @Query("DELETE FROM trpg_story_card WHERE story_card_id = :storyCardId AND NOT EXISTS(SELECT 1 FROM trpg_save s WHERE s.story_card_id = :storyCardId)") suspend fun deleteUnusedStoryCard(storyCardId: String): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertPc(row: TrpgPcEntity)
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertPcRevision(row: TrpgPcRevisionEntity)
@@ -76,9 +83,23 @@ interface TrpgStorageDao {
     @Query("SELECT * FROM trpg_pc_revision WHERE pc_id = :pcId AND revision = :revision") suspend fun getPcRevision(pcId: String, revision: Int): TrpgPcRevisionEntity?
     @Query("SELECT * FROM trpg_pc WHERE pc_id = :pcId") suspend fun getPc(pcId: String): TrpgPcEntity?
     @Query("SELECT * FROM trpg_pc_ledger WHERE pc_id = :pcId ORDER BY seq") suspend fun getPcLedger(pcId: String): List<TrpgPcLedgerEntity>
+    @Query("SELECT * FROM trpg_pc ORDER BY archived, updated_at DESC, pc_id") suspend fun getAllPcs(): List<TrpgPcEntity>
+    @Query("SELECT * FROM trpg_pc_revision WHERE pc_id = :pcId ORDER BY revision DESC") suspend fun getPcRevisions(pcId: String): List<TrpgPcRevisionEntity>
+    @Query("SELECT MAX(revision) FROM trpg_pc_revision WHERE pc_id = :pcId") suspend fun getLatestPcRevisionNumber(pcId: String): Int?
+    @Query("UPDATE trpg_pc SET name = :name, profession_id = :professionId, archived = :archived, head_revision = :headRevision, ledger_head_seq = :ledgerHeadSequence, updated_at = :updatedAt WHERE pc_id = :pcId") suspend fun updatePcHead(pcId: String, name: String, professionId: String, archived: Boolean, headRevision: Int, ledgerHeadSequence: Int, updatedAt: Long): Int
     @Query("SELECT * FROM trpg_growth_sync_receipt WHERE save_id = :saveId AND source_play_seq = :sourcePlaySeq") suspend fun getGrowthSyncReceipt(saveId: String, sourcePlaySeq: Int): TrpgGrowthSyncReceiptEntity?
 
+    @Query("SELECT * FROM trpg_save WHERE story_card_id = :storyCardId ORDER BY updated_at DESC, save_id") suspend fun getSavesOfStory(storyCardId: String): List<TrpgSaveEntity>
+    @Query("SELECT * FROM trpg_save WHERE pc_id = :pcId ORDER BY updated_at DESC, save_id") suspend fun getSavesOfPc(pcId: String): List<TrpgSaveEntity>
+    @Query("SELECT * FROM trpg_save WHERE pc_id = :pcId AND EXISTS(SELECT 1 FROM trpg_turn t WHERE t.save_id = trpg_save.save_id AND t.active_slot = 1)") suspend fun getActiveSavesOfPc(pcId: String): List<TrpgSaveEntity>
+    @Query("SELECT * FROM trpg_save ORDER BY updated_at DESC, save_id") suspend fun getAllSaves(): List<TrpgSaveEntity>
+    @Query("DELETE FROM trpg_save WHERE save_id = :saveId AND NOT EXISTS(SELECT 1 FROM trpg_turn t WHERE t.save_id = :saveId AND t.active_slot = 1)") suspend fun deleteSave(saveId: String): Int
+    @Query("UPDATE trpg_save SET status = :status, updated_at = :updatedAt WHERE save_id = :saveId") suspend fun updateSaveStatus(saveId: String, status: String, updatedAt: Long): Int
+    @Query("UPDATE trpg_commit SET reward_receipt_json = :receipt WHERE save_id = :saveId AND seq = :sequence") suspend fun setCommitRewardReceipt(saveId: String, sequence: Int, receipt: String): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertMemory(row: TrpgMemoryEntity)
+    @Query("SELECT * FROM trpg_memory WHERE save_id = :saveId AND source_seq = :sourceSeq AND source_kind = 'PLAY' LIMIT 1") suspend fun getPlayMemory(saveId: String, sourceSeq: Int): TrpgMemoryEntity?
+    @Query("UPDATE trpg_memory SET summary_text = :summaryText, updated_at = :updatedAt WHERE save_id = :saveId AND source_seq = :sourceSeq AND source_kind = 'PLAY'") suspend fun updatePlayMemorySummary(saveId: String, sourceSeq: Int, summaryText: String, updatedAt: Long): Int
     @Query("SELECT * FROM trpg_memory WHERE save_id = :saveId AND source_seq >= (SELECT memory_min_seq FROM trpg_save WHERE save_id = :saveId) AND memory_epoch >= (SELECT memory_epoch FROM trpg_save WHERE save_id = :saveId) ORDER BY source_seq") suspend fun getCurrentMemory(saveId: String): List<TrpgMemoryEntity>
     @Transaction
     suspend fun clearSaveMemory(saveId: String): Int {

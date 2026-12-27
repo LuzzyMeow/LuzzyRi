@@ -1,7 +1,5 @@
 package me.rerere.rikkahub.data.trpg.runtime
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.trpg.TRPG_FIRST_EVENT_TIMEOUT_SECONDS
 import me.rerere.ai.provider.trpg.TRPG_OPENAI_CHAT_PROTOCOL_VERSION
 import me.rerere.ai.provider.trpg.TrpgChatPort
@@ -64,14 +62,13 @@ class TrpgChatPortGenerator(
         prepared: TrpgPreparedRequestV1,
         keyId: String,
         apiKey: String,
-    ): TrpgStrictResponseV1 = withContext(Dispatchers.IO) {
+    ): TrpgStrictResponseV1 =
         TrpgChatPort.executeChatOnce(
             client = client,
             prepared = prepared,
             keyId = keyId,
             apiKey = apiKey,
         )
-    }
 
     companion object {
         fun defaultTrpgClient(): OkHttpClient = OkHttpClient.Builder()
@@ -86,10 +83,14 @@ class TrpgChatPortGenerator(
 }
 
 object TrpgAttemptEstimator {
+    private const val CONSERVATIVE_NUMERATOR = 5L
+    private const val CONSERVATIVE_DENOMINATOR = 4L
+
     fun estimatedInputUnits(prepared: TrpgPreparedRequestV1, messageCount: Int): Long {
         val bodyBytes = prepared.byteCount.toLong()
         val textUnits = (bodyBytes + 3L) / 4L
-        return textUnits + messageCount.coerceAtLeast(0).toLong() * 12L
+        val calibrated = (textUnits * CONSERVATIVE_NUMERATOR + CONSERVATIVE_DENOMINATOR - 1L) / CONSERVATIVE_DENOMINATOR
+        return calibrated + messageCount.coerceAtLeast(0).toLong() * 12L
     }
 
     fun requireFits(

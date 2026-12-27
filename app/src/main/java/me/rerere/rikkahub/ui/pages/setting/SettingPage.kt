@@ -261,7 +261,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             description = stringResource(R.string.extensions_page_quick_messages_desc),
             onClick = { navController.navigate(Screen.QuickMessages) },
         ),
-
         // 模型与服务
         SettingEntry(
             group = SettingGroup.MODEL,
