@@ -54,7 +54,11 @@ import me.rerere.rikkahub.ui.components.LuzzyLaunchExperience
 import me.rerere.rikkahub.ui.components.ui.UpdateAvailableDialog
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
 import me.rerere.rikkahub.service.ChatService
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import me.rerere.rikkahub.service.UpdateDownloadForegroundService
+import me.rerere.rikkahub.utils.update.UpdateDownloadUiState
+import me.rerere.rikkahub.utils.update.downloadOrNull
 import me.rerere.rikkahub.ui.components.update.UpdateDownloadSheet
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.utils.UpdateDownload
@@ -261,6 +265,7 @@ class RouteActivity : ComponentActivity() {
     private val settingsStore by inject<SettingsStore>()
     private var explicitConversationId: String? = null
     private val updateChecker by inject<UpdateChecker>()
+    private var showDownloadRequested by mutableStateOf(false)
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
 
@@ -346,6 +351,11 @@ class RouteActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        if (intent.action == UpdateDownloadForegroundService.ACTION_SHOW_DOWNLOAD) {
+            // A notification only opens our own restored transfer. Never take a URL from the intent.
+            showDownloadRequested = true
+            return
+        }
         intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { explicitConversationId = it }
         val backStack = navStack ?: run {
             // Compose 尚未创建导航栈，待就绪后处理。
@@ -397,6 +407,19 @@ class RouteActivity : ComponentActivity() {
         val updateScope = rememberCoroutineScope()
         val availableUpdate by updateChecker.activeUpdatePrompt.collectAsStateWithLifecycle()
         var downloadTarget by remember { mutableStateOf<UpdateDownload?>(null) }
+        var startDownloadOnOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(showDownloadRequested) {
+            if (showDownloadRequested) {
+                val restored = updateChecker.downloadManager.state.first { it !is UpdateDownloadUiState.Restoring }
+                startDownloadOnOpen = false
+                downloadTarget = restored.downloadOrNull
+                showDownloadRequested = false
+            }
+        }
+        LaunchedEffect(availableUpdate, downloadTarget) {
+            val target = downloadTarget ?: return@LaunchedEffect
+            availableUpdate?.takeIf { it.downloads.any(target::sameAsset) }?.let(updateChecker::dismissUpdatePrompt)
+        }
 
         // 启动/回到前台时异步检测：Play 版交给商店；失败静默；暂停更新提醒期间仍检测但不弹窗。
         suspend fun runUpdateCheck() {
@@ -970,7 +993,7 @@ class RouteActivity : ComponentActivity() {
                             }
                         }
                     }
-                    availableUpdate?.let { update ->
+                    availableUpdate?.takeIf { downloadTarget == null && !showDownloadRequested }?.let { update ->
                         UpdateAvailableDialog(
                             version = update.version,
                             changelog = update.changelog,
@@ -979,6 +1002,7 @@ class RouteActivity : ComponentActivity() {
                             source = update.source,
                             onDownload = {
                                 updateChecker.dismissUpdatePrompt(update)
+                                startDownloadOnOpen = true
                                 downloadTarget = update.downloads.firstOrNull()
                             },
                             onIgnore = {
@@ -993,6 +1017,7 @@ class RouteActivity : ComponentActivity() {
                         UpdateDownloadSheet(
                             manager = updateChecker.downloadManager,
                             download = download,
+                            startOnOpen = startDownloadOnOpen,
                             onDismissRequest = { downloadTarget = null },
                         )
                     }

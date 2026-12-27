@@ -36,6 +36,7 @@ class RoomTrpgRepository(
     private val database: AppDatabase,
     private val dao: TrpgStorageDao = database.trpgStorageDao(),
 ) : TrpgRuntimeRepository {
+    private val rewards by lazy { TrpgContentRepository(database, this) }
     private val sqlite: SupportSQLiteDatabase
         get() = database.openHelper.writableDatabase
 
@@ -789,6 +790,8 @@ class RoomTrpgRepository(
                 lease.runEpoch,
             )
             if (updatedTurn != 1) throw TrpgRuntimeException("LEASE_LOST")
+            // A crash must never leave a committed chapter without its growth ledger entry.
+            rewards.awardForCommit(saveId, seq, now)
         } catch (e: TrpgRuntimeException) {
             throw e
         } catch (_: SQLiteConstraintException) {

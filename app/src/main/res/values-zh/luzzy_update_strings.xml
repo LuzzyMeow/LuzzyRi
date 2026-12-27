@@ -55,6 +55,6 @@
     <string name="luzzy_update_notification_progress_unknown">已下载 %1$s</string>
     <string name="luzzy_update_notification_paused">已暂停，已下载 %1$s</string>
     <string name="luzzy_update_notification_completed">下载完成，点按安装</string>
-    <string name="luzzy_update_notification_failed">下载失败，打开应用重试</string>
+    <string name="luzzy_update_notification_failed">下载失败，点按「重试」继续下载</string>
     <string name="luzzy_update_sheet_segments">多线程加速：%1$d 连接 · %2$s</string>
 </resources>

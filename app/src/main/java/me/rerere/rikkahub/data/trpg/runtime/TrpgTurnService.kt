@@ -51,9 +51,11 @@ class TrpgTurnService(
         ) {
             throw TrpgRuntimeException("DRAFT_INVALID")
         }
-        val selection = request.selectionJson
+        val requestedSelection = request.selectionJson
             ?.takeIf(String::isNotBlank)
             ?.let { TrpgJson.canonicalize(it) }
+        val choice = reducer.resolveChoice(save, text, requestedSelection)
+        val selection = choice?.option?.selectionJson() ?: requestedSelection
         val digest = TrpgDigests.intentDigest(
             saveId = request.saveId,
             actionId = request.actionId,
@@ -187,8 +189,19 @@ class TrpgTurnService(
                 ?: throw TrpgRuntimeException("DRAFT_NOT_FOUND")
             val actionText = Normalizer.normalize(draft.text, Normalizer.Form.NFC)
             val selectionJson = draft.selectionJson
+            if (save.headSeq != turn.baseSeq || !save.stateHash.contentEquals(turn.baseHash) ||
+                !TrpgDigests.stateHash(save.stateJson).contentEquals(turn.baseHash)
+            ) throw TrpgRuntimeException("BASE_STATE_MISMATCH")
+            if (draft.saveId != turn.saveId || draft.actionId != turn.actionId ||
+                draft.draftRevision != turn.draftRevision || draft.observedHeadSeq != turn.baseSeq ||
+                !draft.observedHeadHash.contentEquals(turn.baseHash) || !draft.digest.contentEquals(turn.draftDigest) ||
+                !TrpgDigests.intentDigest(
+                    turn.saveId, turn.actionId, turn.baseSeq, turn.baseHash.toHex(), actionText, selectionJson,
+                ).contentEquals(turn.draftDigest)
+            ) throw TrpgRuntimeException("DRAFT_MISMATCH")
+            val choice = reducer.resolveChoice(save, actionText, selectionJson)
             val steps = repository.getSteps(lease.turnId)
-            val receipts = executeSealedTools(lease, save, turn, actionText, steps)
+            val receipts = executeSealedTools(lease, save, turn, actionText, steps, choice)
             val sealedPlanning = steps
                 .filter { it.status == "SEALED" && stepPurpose(it) == TrpgRequestManifestV1.PURPOSE_PLAN }
                 .sortedBy { it.stepNumber }
@@ -218,10 +231,9 @@ class TrpgTurnService(
                     stepNumber = stepNumber,
                     purpose = TrpgRequestManifestV1.PURPOSE_PLAN,
                     actionText = actionText,
-                    selectionJson = selectionJson,
                     publicResultJson = null,
                     maxOutputTokens = TrpgRuntimeLimits.PLANNING_OUTPUT_TOKENS,
-                    availableOptionsJson = planningOptionsJson(save, turn.turnId),
+                    availableOptionsJson = choice?.planningOptionsJson(turn.turnId),
                 )
                 if (result.usageOverrun) reservationOverrun = true
                 continue
@@ -247,7 +259,6 @@ class TrpgTurnService(
                         stepNumber = stepNumber,
                         purpose = TrpgRequestManifestV1.PURPOSE_NARRATE,
                         actionText = actionText,
-                        selectionJson = selectionJson,
                         publicResultJson = plan.canonicalPublicResultJson,
                         maxOutputTokens = TrpgRuntimeLimits.NARRATION_OUTPUT_TOKENS,
                     )
@@ -255,7 +266,12 @@ class TrpgTurnService(
                     continue
                 }
             }
-            val candidateText = sealedNarration.lastOrNull()?.let { decodeEnvelope(it).text }
+            val publicResultDigestHex = TrpgDigests.publicResultDigest(plan.canonicalPublicResultJson).toHex()
+            // Old or stale sealed prose cannot describe a changed verdict. Render current facts
+            // locally without spending another model call or rolling again.
+            val candidateText = sealedNarration.lastOrNull()?.takeIf { step ->
+                step.requestManifest?.let { TrpgRequestManifestV1.decode(it).publicResultDigestHex } == publicResultDigestHex
+            }?.let { decodeEnvelope(it).text }
             val narration = narrationBinder.bind(
                 candidateProse = candidateText,
                 canonicalPublicResultJson = plan.canonicalPublicResultJson,
@@ -263,7 +279,6 @@ class TrpgTurnService(
                 fallbackTemplate = reducer.fallbackNarrationTemplate(plan.plan),
             )
             val publicResultElement = TrpgJson.parse(plan.canonicalPublicResultJson)
-            val publicResultDigestHex = TrpgDigests.publicResultDigest(plan.canonicalPublicResultJson).toHex()
             val narrationDigestHex = TrpgDigests.narrationDigest(narration.canonicalJson()).toHex()
             val committedPublicTurn = TrpgCommittedPublicTurnV1(
                 schemaVersion = TrpgCommittedPublicTurnV1.SCHEMA_VERSION,
@@ -313,7 +328,6 @@ class TrpgTurnService(
         stepNumber: Int,
         purpose: String,
         actionText: String,
-        selectionJson: String?,
         publicResultJson: String?,
         maxOutputTokens: Int,
         availableOptionsJson: String? = null,
@@ -398,6 +412,7 @@ class TrpgTurnService(
             wireBytesHashHex = bodyHash.toHex(),
             messageCount = messages.size,
             toolNames = tools.map { it.name },
+            publicResultDigestHex = publicResultJson?.let { TrpgDigests.publicResultDigest(it).toHex() },
         )
         val manifestJson = manifest.canonicalJson()
         val manifestHash = manifest.manifestHash()
@@ -550,6 +565,7 @@ class TrpgTurnService(
         turn: TrpgTurnEntity,
         actionText: String,
         steps: List<TrpgTurnStepEntity>,
+        choice: TrpgPlayerChoice?,
     ): List<TrpgToolReceiptView> {
         val planningSteps = steps
             .filter { it.status == "SEALED" && stepPurpose(it) == TrpgRequestManifestV1.PURPOSE_PLAN }
@@ -577,8 +593,10 @@ class TrpgTurnService(
         for (step in planningSteps) {
             repository.getToolExecutions(turn.turnId, step.stepNumber).forEach { existingByCallKey[it.callKey] = it }
         }
-        val allSpecByKey = specs.associateBy { it.callKey }
+        // A replay must never supply a proposal or a roll absent from the sealed calls.
+        if (!specs.map { it.callKey }.containsAll(existingByCallKey.keys)) throw TrpgRuntimeException("CALL_CONFLICT")
         for (spec in specs) {
+            choice?.requireMatches(spec.call, turn.turnId)
             val existing = existingByCallKey[spec.callKey]
             if (existing != null &&
                 (existing.turnId != turn.turnId ||
@@ -589,21 +607,6 @@ class TrpgTurnService(
             }
         }
         val distinctCallKeys = (existingByCallKey.keys + specs.map { it.callKey }).distinct()
-        for (step in planningSteps) {
-            val envelope = decodeEnvelope(step)
-            envelope.toolCalls.sortedBy { it.slot }.forEachIndexed { ordinal, rawCall ->
-                val validated = try {
-                    TrpgToolSchema.validate(rawCall.name, rawCall.argumentsJson)
-                } catch (_: TrpgRuntimeException) {
-                    throw TrpgRuntimeException("FAILED_RULE")
-                }
-                if (validated is TrpgValidatedToolCall.Check &&
-                    validated.checkRef != TrpgToolSchema.checkRef(turn.turnId, validated.checkDefId)
-                ) {
-                    throw TrpgRuntimeException("CHECK_REF_INVALID")
-                }
-            }
-        }
         if (distinctCallKeys.size > TrpgRuntimeLimits.MAX_TOOL_SLOTS_PER_TURN) {
             throw TrpgRuntimeException("TOOL_LIMIT_REACHED")
         }
@@ -622,6 +625,7 @@ class TrpgTurnService(
             when (validated) {
                 is TrpgValidatedToolCall.Check -> {
                     val serverCheckRef = TrpgToolSchema.checkRef(turn.turnId, validated.checkDefId)
+                    if (validated.checkRef != serverCheckRef) throw TrpgRuntimeException("CHECK_REF_INVALID")
                     if (!checkRefs.add(serverCheckRef) || !checkDefs.add(validated.checkDefId)) {
                         throw TrpgRuntimeException("CALL_CONFLICT")
                     }
@@ -671,6 +675,7 @@ class TrpgTurnService(
                     baseHashHex = turn.baseHash.toHex(),
                     actionText = actionText,
                     publicStateJson = save.stateJson,
+                    selectionJson = choice?.option?.selectionJson(),
                 )
                 val result = try {
                     when (val call = spec.call) {
@@ -702,6 +707,10 @@ class TrpgTurnService(
                     now = time.nowEpochMs(),
                 )
             }
+            val settled = execution.resultJson ?: throw TrpgRuntimeException("TOOL_RESULT_MISSING")
+            if (!TrpgJson.sha256(settled.toByteArray(StandardCharsets.UTF_8)).contentEquals(execution.resultDigest)) {
+                throw TrpgRuntimeException("REPLAY_DRIFT")
+            }
             val receipt = TrpgToolReceiptView(
                 stepNumber = spec.stepNumber,
                 ordinal = spec.ordinal,
@@ -717,21 +726,6 @@ class TrpgTurnService(
                 throw TrpgRuntimeException("TOOL_OUTPUT_BATCH_LIMIT")
             }
             receipts += receipt
-        }
-        // Preserve existing executions that may no longer be referenced by a sealed step's digest.
-        for ((key, execution) in existingByCallKey) {
-            if (key !in allSpecByKey && receipts.none { it.callKey == key }) {
-                receipts += TrpgToolReceiptView(
-                    stepNumber = execution.stepNumber,
-                    ordinal = execution.ordinal,
-                    callKey = execution.callKey,
-                    toolName = execution.toolName,
-                    validatedArgsJson = execution.validatedArgs,
-                    status = execution.status,
-                    resultJson = execution.resultJson,
-                    resultDigestHex = execution.resultDigest?.toHex(),
-                )
-            }
         }
         return receipts
     }
@@ -802,48 +796,6 @@ class TrpgTurnService(
         )
     }
 
-    private suspend fun planningOptionsJson(save: TrpgSaveEntity, turnId: String): String {
-        val story = repository.getStoryRevision(save.storyCardId, save.storyRevision)
-            ?: return "[]"
-        val json = kotlinx.serialization.json.Json {
-            ignoreUnknownKeys = false
-            isLenient = false
-            encodeDefaults = true
-            explicitNulls = true
-        }
-        val definition = runCatching {
-            json.decodeFromString(
-                me.rerere.rikkahub.data.trpg.domain.StoryDefinitionV1.serializer(),
-                story.definitionJson,
-            )
-        }.getOrNull() ?: return "[]"
-        val state = runCatching {
-            json.decodeFromString(
-                me.rerere.rikkahub.data.trpg.domain.SaveStateV1.serializer(),
-                save.stateJson,
-            )
-        }.getOrNull() ?: return "[]"
-        val options = runCatching {
-            me.rerere.rikkahub.data.trpg.rules.TrpgWorldReducer(definition)
-                .availableOptions(state)
-                .filter { it.isAvailable }
-        }.getOrDefault(emptyList())
-        return TrpgJson.encode(
-            options.map { option ->
-                mapOf(
-                    "optionRef" to option.optionId,
-                    "actionId" to option.actionId,
-                    "label" to option.label,
-                    "needsCheck" to option.needsCheck,
-                    "checkDefId" to definition.actions[option.actionId]?.checkDef?.checkDefId,
-                    "checkRef" to definition.actions[option.actionId]?.checkDef?.let { check ->
-                        TrpgToolSchema.checkRef(turnId, check.checkDefId)
-                    },
-                )
-            }
-        )
-    }
-
     private fun buildMessages(
         purpose: String,
         actionText: String,
@@ -858,14 +810,15 @@ class TrpgTurnService(
         val messages = mutableListOf<TrpgWireMessageV1>()
         val systemPrompt = if (purpose == TrpgRequestManifestV1.PURPOSE_PLAN) {
             "You are the TRPG planning engine. The local rules engine is authoritative. " +
-                "You must call trpg_propose with the exact optionRef from AvailableOptions for the player's action. " +
+                "The player has already selected the sole AvailableOptions entry. " +
+                "Call trpg_propose exactly once with its exact optionRef. " +
                 "If the chosen option needsCheck=true, also call trpg_check and copy checkDefId and checkRef exactly " +
                 "from that AvailableOptions entry; never invent or abbreviate checkRef. " +
                 "Never invent effects, deltas, rewards, options or hidden facts. " +
                 "Call only the provided tools; after the required tool calls, reply with a short plain-text summary."
         } else {
             "You are the TRPG narrator. The public result is the only source of truth. " +
-                "Do not invent or contradict facts. Reply with concise prose only."
+                "A failed check grants no action effects. Do not invent or contradict facts. Reply with concise prose only."
         }
         messages += TrpgWireMessageV1.System(systemPrompt)
         val historyBlock = if (recentCommits.isEmpty()) "" else buildString {
@@ -1201,6 +1154,13 @@ class TrpgTurnService(
         code == "ROUTE_DRIFT" || code.startsWith("ROUTE_") || code == "MODEL_UNAVAILABLE" -> "ROUTE_DRIFT"
         code in setOf(
             "FAILED_RULE",
+            "PROPOSAL_MISMATCH",
+            "CHECK_UNEXPECTED",
+            "CHECK_REQUIRED",
+            "TARGET_MISMATCH",
+            "OPTION_UNAVAILABLE",
+            "STORY_ENDED",
+            "DRAFT_MISMATCH",
             "TOOL_LIMIT_REACHED",
             "TOOL_OUTPUT_BATCH_LIMIT",
             "CALL_CONFLICT",

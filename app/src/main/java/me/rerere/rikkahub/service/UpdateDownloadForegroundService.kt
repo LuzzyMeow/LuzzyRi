@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -8,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
@@ -24,6 +28,7 @@ import me.rerere.rikkahub.UPDATE_DOWNLOAD_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.utils.update.AppUpdateDownloader
 import me.rerere.rikkahub.utils.update.UpdateDownloadUiState
 import me.rerere.rikkahub.utils.update.UpdateFormatters
+import me.rerere.rikkahub.utils.update.downloadOrNull
 import org.koin.android.ext.android.inject
 
 /**
@@ -33,11 +38,18 @@ import org.koin.android.ext.android.inject
  */
 class UpdateDownloadForegroundService : Service() {
     companion object {
+        const val ACTION_SHOW_DOWNLOAD = "me.rerere.rikkahub.action.SHOW_UPDATE_DOWNLOAD"
         const val ACTION_SYNC = "me.rerere.rikkahub.action.UPDATE_DOWNLOAD_SYNC"
         const val ACTION_PAUSE = "me.rerere.rikkahub.action.UPDATE_DOWNLOAD_PAUSE"
         const val ACTION_CANCEL = "me.rerere.rikkahub.action.UPDATE_DOWNLOAD_CANCEL"
         const val ACTION_RESUME = "me.rerere.rikkahub.action.UPDATE_DOWNLOAD_RESUME"
         const val NOTIFICATION_ID = 2003
+        private const val EXTRA_TERMINAL = "update.terminal"
+        private const val LOG_TAG = "UpdateNotification"
+
+        fun dismiss(context: Context) {
+            androidx.core.app.NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+        }
 
         fun sync(context: Context): Boolean = runCatching {
             ContextCompat.startForegroundService(
@@ -68,87 +80,58 @@ class UpdateDownloadForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var observeJob: Job? = null
     private var foregroundStarted = false
-    private var resumePending = false
-
+    private var lastProgressAt = -1L
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        observeJob = serviceScope.launch {
-            downloader.state.collectLatest { state ->
-                when (state) {
-                    is UpdateDownloadUiState.Downloading,
-                    is UpdateDownloadUiState.Verifying,
-                    -> {
-                        resumePending = false
-                        ensureForeground()
-                        notify(buildNotification(state))
-                    }
-                    is UpdateDownloadUiState.Paused -> {
-                        if (resumePending) return@collectLatest
-                        if (foregroundStarted) {
-                            stopForeground(STOP_FOREGROUND_DETACH)
-                            foregroundStarted = false
-                        }
-                        notify(buildNotification(state))
-                        stopSelf()
-                    }
-                    is UpdateDownloadUiState.Completed,
-                    is UpdateDownloadUiState.Failed,
-                    -> {
-                        resumePending = false
-                        if (foregroundStarted) {
-                            stopForeground(STOP_FOREGROUND_DETACH)
-                            foregroundStarted = false
-                        }
-                        notify(buildNotification(state))
-                        stopSelf()
-                    }
-                    UpdateDownloadUiState.Idle,
-                    -> {
-                        resumePending = false
-                        if (foregroundStarted) {
-                            stopForeground(STOP_FOREGROUND_REMOVE)
-                            foregroundStarted = false
-                        }
-                        runCatching {
-                            androidx.core.app.NotificationManagerCompat.from(this@UpdateDownloadForegroundService)
-                                .cancel(NOTIFICATION_ID)
-                        }
-                        stopSelf()
-                    }
-                    UpdateDownloadUiState.Restoring -> Unit
-                }
-            }
-        }
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        // Dispatch before collecting. On a cold start the old Paused/Idle value must not stop
+        // this service before the notification command has restored and updated the record.
+        observeJob?.cancel()
+        val command = when (intent?.action) {
             ACTION_PAUSE -> downloader.pauseFromNotification()
             ACTION_CANCEL -> downloader.cancelFromNotification()
             ACTION_RESUME -> {
-                resumePending = true
+                ensureForeground()
                 downloader.resumeFromNotification()
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    val current = downloader.state.value
-                    if (current !is UpdateDownloadUiState.Downloading &&
-                        current !is UpdateDownloadUiState.Verifying
-                    ) {
-                        resumePending = false
-                        runCatching { stopSelf() }
-                    }
-                }, 4_000L)
             }
             ACTION_SYNC -> {
-                if (!foregroundStarted) {
-                    val current = downloader.state.value
-                    ensureForeground()
-                    notify(buildNotification(current))
-                }
+                ensureForeground()
+                null
             }
-            else -> {
-                if (!foregroundStarted) runCatching { stopSelf() }
+            else -> null
+        }
+        observeJob = serviceScope.launch {
+            command?.join()
+            downloader.state.collectLatest { state ->
+                when (state) {
+                    is UpdateDownloadUiState.Downloading -> {
+                        ensureForeground()
+                        // Android drops excess posts, including the final install action. Keep
+                        // the app's faster progress updates independent of notification traffic.
+                        delay(notificationProgressDelay(lastProgressAt, SystemClock.elapsedRealtime()))
+                        notify(buildNotification(state))
+                        lastProgressAt = SystemClock.elapsedRealtime()
+                    }
+                    is UpdateDownloadUiState.Verifying -> {
+                        ensureForeground()
+                        notify(buildNotification(state))
+                    }
+                    UpdateDownloadUiState.Restoring -> Unit
+                    else -> {
+                        val idle = state is UpdateDownloadUiState.Idle
+                        if (foregroundStarted) {
+                            stopForeground(if (idle) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+                            foregroundStarted = false
+                        }
+                        if (idle) {
+                            androidx.core.app.NotificationManagerCompat
+                                .from(this@UpdateDownloadForegroundService).cancel(NOTIFICATION_ID)
+                        } else {
+                            postTerminal(state)
+                        }
+                        stopSelfResult(startId)
+                    }
+                }
             }
         }
         return START_NOT_STICKY
@@ -176,7 +159,9 @@ class UpdateDownloadForegroundService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             foregroundStarted = true
-        } catch (_: Exception) {
+            if (state is UpdateDownloadUiState.Downloading) lastProgressAt = SystemClock.elapsedRealtime()
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Could not promote service: ${e.javaClass.simpleName}")
             stopSelf()
         }
     }
@@ -184,18 +169,33 @@ class UpdateDownloadForegroundService : Service() {
     private fun notify(notification: Notification) {
         runCatching {
             androidx.core.app.NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
+        }.onFailure {
+            Log.w(LOG_TAG, "Notification delivery failed: ${it.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun postTerminal(state: UpdateDownloadUiState) {
+        val manager = getSystemService(NotificationManager::class.java)
+        val notification = buildNotification(state)
+        val marker = SystemClock.elapsedRealtimeNanos()
+        notification.extras.putLong(EXTRA_TERMINAL, marker)
+        notify(notification)
+        if (manager == null || !manager.areNotificationsEnabled()) return
+        // A dropped post need not throw. Only replace a stale notification, never recreate
+        // one the user dismissed. collectLatest cancels this check on a subsequent action.
+        repeat(2) {
+            delay(650L)
+            if (downloader.state.value != state) return
+            val active = runCatching { manager.activeNotifications }.getOrNull()
+                ?.firstOrNull { it.id == NOTIFICATION_ID && it.tag == null } ?: return
+            if (active.notification.extras.getLong(EXTRA_TERMINAL) == marker) return
+            Log.w(LOG_TAG, "Retrying stale update notification")
+            notify(notification)
         }
     }
 
     private fun buildNotification(state: UpdateDownloadUiState): Notification {
-        val update = when (state) {
-            is UpdateDownloadUiState.Downloading -> state.update
-            is UpdateDownloadUiState.Paused -> state.update
-            is UpdateDownloadUiState.Verifying -> state.update
-            is UpdateDownloadUiState.Completed -> state.update
-            is UpdateDownloadUiState.Failed -> state.update
-            else -> null
-        }
+        val update = state.downloadOrNull
         val version = update?.versionName?.ifBlank { update.name } ?: getString(R.string.app_name)
         val bytes = when (state) {
             is UpdateDownloadUiState.Downloading -> state.bytesDownloaded
@@ -230,6 +230,7 @@ class UpdateDownloadForegroundService : Service() {
             this,
             NOTIFICATION_ID,
             Intent(this, RouteActivity::class.java).apply {
+                action = ACTION_SHOW_DOWNLOAD
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -249,6 +250,7 @@ class UpdateDownloadForegroundService : Service() {
             )
             .setContentIntent(contentIntent)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -291,7 +293,8 @@ class UpdateDownloadForegroundService : Service() {
             is UpdateDownloadUiState.Failed -> {
                 builder.setContentText(getString(R.string.luzzy_update_notification_failed) + sourceSuffix)
                 builder.setOngoing(false)
-                builder.setAutoCancel(true)
+                builder.addAction(0, getString(R.string.luzzy_update_sheet_retry), actionIntent(ACTION_RESUME, 3))
+                builder.addAction(0, getString(R.string.luzzy_update_sheet_cancel), actionIntent(ACTION_CANCEL, 2))
             }
             else -> Unit
         }
@@ -299,10 +302,13 @@ class UpdateDownloadForegroundService : Service() {
     }
 
     private fun actionIntent(action: String, requestCode: Int): PendingIntent =
-        PendingIntent.getService(
-            this,
-            NOTIFICATION_ID + requestCode,
-            Intent(this, UpdateDownloadForegroundService::class.java).setAction(action),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        Intent(this, UpdateDownloadForegroundService::class.java).setAction(action).let { intent ->
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val id = NOTIFICATION_ID + requestCode
+            if (action == ACTION_RESUME) PendingIntent.getForegroundService(this, id, intent, flags)
+            else PendingIntent.getService(this, id, intent, flags)
+        }
 }
+
+internal fun notificationProgressDelay(previous: Long, now: Long): Long =
+    if (previous < 0) 0L else (500L - (now - previous)).coerceIn(0L, 500L)

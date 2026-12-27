@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -25,7 +26,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import me.rerere.common.http.await
 import me.rerere.rikkahub.utils.UpdateDownload
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -84,6 +84,16 @@ sealed interface UpdateDownloadUiState {
     ) : UpdateDownloadUiState
 }
 
+internal val UpdateDownloadUiState.downloadOrNull: UpdateDownload?
+    get() = when (this) {
+        is UpdateDownloadUiState.Downloading -> update
+        is UpdateDownloadUiState.Paused -> update
+        is UpdateDownloadUiState.Verifying -> update
+        is UpdateDownloadUiState.Completed -> update
+        is UpdateDownloadUiState.Failed -> update
+        UpdateDownloadUiState.Idle, UpdateDownloadUiState.Restoring -> null
+    }
+
 sealed interface UpdateInstallResult {
     data object Launched : UpdateInstallResult
     data object PermissionRequired : UpdateInstallResult
@@ -97,13 +107,6 @@ private enum class StopMode {
     PAUSE,
     CANCEL,
 }
-
-private data class SegmentedOutcome(
-    val bytes: Long,
-    val total: Long,
-    val source: String,
-    val segments: List<UpdateSegmentState>,
-)
 
 /**
  * 应用内 APK 下载与安装。
@@ -138,92 +141,77 @@ class AppUpdateDownloader(
     @Volatile
     private var activeSegments: List<UpdateSegmentState> = emptyList()
 
-    init {
-        scope.launch(Dispatchers.IO) {
-            lifecycleMutex.withLock {
-                restorePersistedState()
-            }
-        }
+    private val restored = scope.async(Dispatchers.IO) { restorePersistedState() }
+
+    // Notification actions may cold-start the process. Wait for the persisted record before
+    // deciding what to resume or delete, including when the service is the first entry point.
+    private fun command(block: suspend () -> Unit): Job = scope.launch(Dispatchers.IO) {
+        restored.await()
+        lifecycleMutex.withLock { block() }
     }
 
-    /** 开始下载；若存在同一安装包的 `.part` 则自动续传。 */
     fun start(update: UpdateDownload) {
-        scope.launch {
-            lifecycleMutex.withLock {
-                startInternal(update, restart = false, resumeFailed = false)
-            }
-        }
+        command { startInternal(update, restart = false, resumeFailed = false) }
     }
 
-    /** 校验失败后重新下载，删除旧 `.part` 从零开始。 */
     fun restart(update: UpdateDownload) {
-        scope.launch {
-            lifecycleMutex.withLock {
-                startInternal(update, restart = true, resumeFailed = true)
-            }
-        }
+        command { startInternal(update, restart = true, resumeFailed = true) }
     }
 
-    /** 失败重试：坏包从零开始，网络失败优先续传。 */
     fun retry(update: UpdateDownload) {
-        scope.launch {
-            lifecycleMutex.withLock {
-                val corrupt = (_state.value as? UpdateDownloadUiState.Failed)?.corrupt == true
-                startInternal(update, restart = corrupt, resumeFailed = true)
-            }
+        command {
+            val corrupt = (_state.value as? UpdateDownloadUiState.Failed)?.corrupt == true
+            startInternal(update, restart = corrupt, resumeFailed = true)
         }
     }
 
-    fun pause() {
-        pauseAsync()
+    fun pause() { pauseFromNotification() }
+
+    fun pauseFromNotification(): Job = command {
+        if (_state.value is UpdateDownloadUiState.Downloading) stopActive(StopMode.PAUSE)
     }
 
-    fun pauseFromNotification() {
-        pauseAsync()
-    }
-
-    fun resumeFromNotification() {
+    fun resumeFromNotification(): Job = command {
         when (val current = _state.value) {
-            is UpdateDownloadUiState.Paused -> start(current.update)
-            is UpdateDownloadUiState.Failed -> retry(current.update)
-            else -> activeUpdate?.let(::start)
+            is UpdateDownloadUiState.Paused -> startInternal(current.update, false, true)
+            is UpdateDownloadUiState.Failed -> startInternal(current.update, current.corrupt, true)
+            else -> Unit
         }
     }
 
-    private fun pauseAsync() {
-        scope.launch {
-            lifecycleMutex.withLock {
-                val activeJob = job ?: return@withLock
-                if (!activeJob.isActive) return@withLock
-                stopRequest.set(StopMode.PAUSE)
-                activeJob.cancelAndJoin()
-                stopRequest.set(StopMode.NONE)
+    fun cancel() { cancelFromNotification() }
+
+    fun cancelFromNotification(): Job = command {
+        stopActive(StopMode.CANCEL)
+        clearDownloadFiles(currentRecord()?.update ?: activeUpdate)
+        clearRecord()
+        activeSegments = emptyList()
+        activeUpdate = null
+        _state.value = UpdateDownloadUiState.Idle
+        // Paused/failed notifications are detached from the stopped service.
+        me.rerere.rikkahub.service.UpdateDownloadForegroundService.dismiss(appContext)
+    }
+
+    private suspend fun stopActive(mode: StopMode) {
+        val running = job ?: return
+        stopRequest.set(mode)
+        try {
+            running.cancelAndJoin()
+            job = null
+            // A lazy worker cancelled before it first runs cannot execute its catch block.
+            val current = _state.value as? UpdateDownloadUiState.Downloading
+            if (current != null && mode == StopMode.PAUSE) {
+                currentRecord()?.let { persistRecord(it.copy(status = UpdateDownloadRecord.STATUS_PAUSED)) }
+                _state.value = UpdateDownloadUiState.Paused(
+                    update = current.update,
+                    bytesDownloaded = current.bytesDownloaded,
+                    totalBytes = current.totalBytes,
+                    source = current.source,
+                    segmentCount = current.segmentCount,
+                )
             }
-        }
-    }
-
-    fun cancel() {
-        cancelAsync()
-    }
-
-    fun cancelFromNotification() {
-        cancelAsync()
-    }
-
-    private fun cancelAsync() {
-        scope.launch {
-            lifecycleMutex.withLock {
-                val activeJob = job
-                if (activeJob?.isActive == true) {
-                    stopRequest.set(StopMode.CANCEL)
-                    activeJob.cancelAndJoin()
-                    stopRequest.set(StopMode.NONE)
-                } else {
-                    clearDownloadFiles(currentRecord()?.update ?: activeUpdate)
-                    clearRecord()
-                    _state.value = UpdateDownloadUiState.Idle
-                }
-            }
+        } finally {
+            stopRequest.set(StopMode.NONE)
         }
     }
 
@@ -275,10 +263,11 @@ class AppUpdateDownloader(
             )
             return
         }
-        if (update.digestUnsupported != null && update.sha256.isNullOrBlank()) {
+        val metadataError = UpdateVerification.metadataError(update.sizeBytes, update.sha256)
+        if (metadataError != null) {
             _state.value = UpdateDownloadUiState.Failed(
                 update = update,
-                message = "发布提供的摘要格式不受支持，无法校验安装包",
+                message = metadataError,
                 corrupt = true,
                 bytesDownloaded = 0L,
                 totalBytes = update.sizeBytes,
@@ -288,10 +277,10 @@ class AppUpdateDownloader(
         }
 
         if (job?.isActive == true) {
-            if (activeUpdate?.sameAsset(update) == true) return
-            stopRequest.set(StopMode.CANCEL)
-            job?.cancelAndJoin()
-            stopRequest.set(StopMode.NONE)
+            if (activeUpdate?.sameAsset(update) == true &&
+                (_state.value is UpdateDownloadUiState.Downloading || _state.value is UpdateDownloadUiState.Verifying)
+            ) return
+            stopActive(StopMode.CANCEL)
         }
 
         val stateNow = _state.value
@@ -378,15 +367,15 @@ class AppUpdateDownloader(
         }
         val segments: List<UpdateSegmentState> = when {
             totalBytes <= 0L -> emptyList()
-            single != null && part.isFile ->
-                listOf(single.copy(position = maxOf(single.position, partLength.coerceIn(0L, totalBytes))))
-            validSegments.size > 1 && part.isFile && partLength > 0L && validSegments.any { it.downloaded > 0L } ->
+            single != null && part.isFile && partLength <= totalBytes ->
+                listOf(single.copy(position = partLength))
+            validSegments.size > 1 && part.isFile && partLength == totalBytes && validSegments.any { it.downloaded > 0L } ->
                 validSegments
-            part.isFile && existingSegments.isEmpty() && partLength > 0L ->
+            existingRecord != null && part.isFile && existingSegments.isEmpty() && partLength in 1L..totalBytes ->
                 listOf(UpdateSegmentState(0, 0L, totalBytes - 1L, position = partLength.coerceIn(0L, totalBytes)))
             else -> {
                 if (part.isFile) part.delete()
-                UpdateSegmentPlan.plan(totalBytes) ?: listOf(
+                UpdateSegmentPlan.plan(totalBytes, if (totalBytes >= 128L * 1024 * 1024) 8 else 4) ?: listOf(
                     UpdateSegmentState(0, 0L, totalBytes - 1L),
                 )
             }
@@ -400,7 +389,6 @@ class AppUpdateDownloader(
         val segmentCount = activeSegments.size.coerceAtLeast(1)
         activeUpdate = update
         stopRequest.set(StopMode.NONE)
-        me.rerere.rikkahub.service.UpdateDownloadForegroundService.sync(appContext)
         persistRecord(
             UpdateDownloadRecord(
                 update = update,
@@ -420,6 +408,15 @@ class AppUpdateDownloader(
             resumedFromBytes = startBytes,
             segmentCount = segmentCount,
         )
+        if (!me.rerere.rikkahub.service.UpdateDownloadForegroundService.sync(appContext)) {
+            val message = "无法启动后台下载服务，请返回应用重试"
+            currentRecord()?.let { persistRecord(it.copy(status = UpdateDownloadRecord.STATUS_FAILED, message = message)) }
+            _state.value = UpdateDownloadUiState.Failed(
+                update = update, message = message, corrupt = false, bytesDownloaded = startBytes,
+                totalBytes = totalBytes, source = update.source,
+            )
+            return
+        }
         val newJob = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             if (activeSegments.size > 1 && update.sizeBytes > 0L) {
                 runSegmentedDownload(update, part, startBytes)
@@ -459,17 +456,7 @@ class AppUpdateDownloader(
         }
 
     private fun savedSegmentsValid(saved: List<UpdateSegmentState>, totalBytes: Long): Boolean =
-        saved.isNotEmpty() &&
-            totalBytes > 0L &&
-            saved.all {
-                it.start in 0..it.endInclusive &&
-                    it.endInclusive < totalBytes &&
-                    it.position in it.start..(it.endInclusive + 1L)
-            } &&
-            UpdateSegmentPlan.mergeSegments(
-                saved.map { it.copy(position = it.endInclusive + 1L) },
-                totalBytes,
-            )
+        UpdateSegmentPlan.mergeSegments(saved, totalBytes)
 
     private suspend fun runDownload(
         update: UpdateDownload,
@@ -496,12 +483,8 @@ class AppUpdateDownloader(
 
             for (url in candidates) {
                 try {
-                    val response = openResponse(
-                        url = url,
-                        rangeHeader = UpdateResumeProtocol.rangeHeader(bytes),
-                    )
                     var responseComplete = false
-                    response.use { resp ->
+                    withResponse(url, UpdateResumeProtocol.rangeHeader(bytes)) { resp ->
                         source = UpdateUrlPolicy.sourceForDownloadUrl(resp.request.url.toString())
 
                         if (resp.code == 416) {
@@ -528,6 +511,9 @@ class AppUpdateDownloader(
                             val contentRange = UpdateResumeProtocol.parseContentRange(
                                 resp.header("Content-Range")
                             )
+                            if (resp.code == 206 && (contentRange?.start != bytes ||
+                                    (total > 0L && (contentRange.total != total || contentRange.end != total - 1L)))
+                            ) throw IOException("镜像 Content-Range 与续传位置不匹配")
                             val decision = UpdateResumeProtocol.decide(
                                 statusCode = resp.code,
                                 existingBytes = bytes,
@@ -590,6 +576,7 @@ class AppUpdateDownloader(
                                             currentCoroutineContext().ensureActive()
                                             val read = input.read(buffer)
                                             if (read < 0) break
+                                            if (total > 0L && bytes + read > total) throw IOException("下载超出安装包大小")
                                             output.write(buffer, 0, read)
                                             bytes += read
                                             val tick = SystemClock.elapsedRealtime()
@@ -626,11 +613,14 @@ class AppUpdateDownloader(
                             }
                         }
                     }
+                    currentCoroutineContext().ensureActive()
+                    if (total > 0L && partFile.length() != total) throw IOException("安装包传输提前中断")
                     completed = true
                     break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
+                    currentCoroutineContext().ensureActive()
                     lastError = t
                     if (partFile.isFile) bytes = partFile.length()
                 }
@@ -700,13 +690,7 @@ class AppUpdateDownloader(
             )
         } catch (e: CancellationException) {
             if (partFile.isFile) bytes = partFile.length()
-            val pausedSegments = if (activeSegments.size > 1) {
-                activeSegments.map { segment ->
-                    if (segment.index == 0) segment.copy(position = endOfPart(segment, bytes)) else segment
-                }
-            } else {
-                singleSegment(bytes, total)
-            }
+            val pausedSegments = singleSegment(bytes, total)
             if (stopRequest.get() == StopMode.CANCEL) {
                 clearDownloadFiles(update)
                 clearRecord()
@@ -744,7 +728,7 @@ class AppUpdateDownloader(
                     source = source,
                     corrupt = false,
                     message = message,
-                    segments = if (activeSegments.size > 1) activeSegments else singleSegment(bytes, total),
+                    segments = singleSegment(bytes, total),
                 )
             )
             _state.value = UpdateDownloadUiState.Failed(
@@ -755,18 +739,14 @@ class AppUpdateDownloader(
                 totalBytes = total,
                 source = source,
             )
-        } finally {
-            job = null
-            activeUpdate = null
         }
     }
 
-    private fun endOfPart(segment: UpdateSegmentState, downloaded: Long): Long {
-        if (activeSegments.size != 1) return segment.position
-        return (segment.start + downloaded).coerceIn(segment.start, segment.endInclusive + 1L)
-    }
-
-    private suspend fun openResponse(url: String, rangeHeader: String?): Response {
+    private suspend fun withResponse(
+        url: String,
+        rangeHeader: String?,
+        consume: suspend (Response) -> Unit,
+    ) {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
             if (!UpdateUrlPolicy.isAllowedDownloadRedirectUrl(current)) {
@@ -781,16 +761,18 @@ class AppUpdateDownloader(
                     if (rangeHeader != null) header("Range", rangeHeader)
                 }
                 .build()
-            val response = downloadClient.newCall(request).await()
-            if (response.code in 300..399 && response.code != 304) {
-                val location = response.header("Location")
-                response.close()
-                if (location.isNullOrBlank()) throw IOException("重定向缺少 Location")
-                current = UpdateUrlPolicy.resolveRedirect(current, location)
-                    ?: throw IOException("重定向地址无效")
-            } else {
-                return response
+            var redirect: String? = null
+            downloadClient.newCall(request).consumeUpdateResponse { response ->
+                if (response.code in 300..399 && response.code != 304) {
+                    val location = response.header("Location")?.takeIf { it.isNotBlank() }
+                        ?: throw IOException("重定向缺少 Location")
+                    redirect = UpdateUrlPolicy.resolveRedirect(current, location)
+                        ?: throw IOException("重定向地址无效")
+                } else {
+                    consume(response)
+                }
             }
+            current = redirect ?: return
         }
         throw IOException("重定向次数过多")
     }
@@ -812,7 +794,7 @@ class AppUpdateDownloader(
                 initialSegments = activeSegments,
                 totalBytes = total,
                 initialSource = update.source,
-                openResponse = { url, rangeHeader -> openResponse(url, rangeHeader) },
+                withResponse = ::withResponse,
                 onProgress = { bytes, totalBytes, speed, sourceUsed, segments ->
                     activeSegments = segments
                     source = sourceUsed
@@ -849,11 +831,14 @@ class AppUpdateDownloader(
             } catch (e: RangeUnsupportedException) {
                 // Mirror ignored Range on a multi-segment file. Reset and resume through the
                 // original single-stream path which handles 200 fallback safely.
+                transferRef = null
                 activeSegments = singleSegment(0L, total)
-                runCatching { partFile.delete() }
+                truncate(partFile)
+                currentRecord()?.let { persistRecord(it.copy(bytesDownloaded = 0L, segments = activeSegments)) }
                 runDownload(update, partFile, 0L, source)
                 return
             }
+            currentCoroutineContext().ensureActive()
             activeSegments = result.segments
             if (finalFile.exists()) finalFile.delete()
             if (!partFile.renameTo(finalFile)) throw IOException("无法保存安装包")
@@ -982,9 +967,6 @@ class AppUpdateDownloader(
                 totalBytes = total,
                 source = failedSource,
             )
-        } finally {
-            job = null
-            activeUpdate = null
         }
     }
 
@@ -1174,16 +1156,10 @@ class AppUpdateDownloader(
     ): Long {
         val total = record.totalBytes.takeIf { it > 0L } ?: update.sizeBytes
         val segments = record.segments.orEmpty()
-        if (segments.isNotEmpty() && total > 0L && partFile.length() == total) {
-            val valid = segments.all {
-                it.start in 0..it.endInclusive &&
-                    it.endInclusive < total &&
-                    it.position in it.start..(it.endInclusive + 1L)
-            } && UpdateSegmentPlan.mergeSegments(
-                segments.map { it.copy(position = it.endInclusive + 1L) },
-                total,
-            )
-            if (valid) return UpdateSegmentPlan.downloadedBytes(segments)
+        if (segments.size > 1) {
+            return if (partFile.length() == total && savedSegmentsValid(segments, total)) {
+                UpdateSegmentPlan.downloadedBytes(segments)
+            } else 0L
         }
         return partFile.length().takeIf { it > 0L } ?: record.bytesDownloaded
     }

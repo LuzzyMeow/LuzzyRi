@@ -79,20 +79,21 @@ class DownloadSpeedEstimator(
     private data class Sample(val timeMillis: Long, val bytes: Long)
 
     private val samples = ArrayDeque<Sample>()
+    private val lock = Any()
 
-    fun reset(timeMillis: Long, bytes: Long) {
+    fun reset(timeMillis: Long, bytes: Long) = synchronized(lock) {
         samples.clear()
         samples.addLast(Sample(timeMillis, bytes))
     }
 
-    fun onSample(timeMillis: Long, bytes: Long) {
+    fun onSample(timeMillis: Long, bytes: Long) = synchronized(lock) {
         samples.addLast(Sample(timeMillis, bytes))
         while (samples.size > 2 && timeMillis - samples.first().timeMillis > windowMillis) {
             samples.removeFirst()
         }
     }
 
-    fun bytesPerSecond(timeMillis: Long): Long {
+    fun bytesPerSecond(timeMillis: Long): Long = synchronized(lock) {
         if (samples.size < 2) return 0L
         val newest = samples.last()
         val oldest = samples.first()
@@ -100,7 +101,7 @@ class DownloadSpeedEstimator(
         if (elapsed <= 0L) return 0L
         val delta = newest.bytes - oldest.bytes
         if (delta <= 0L) return 0L
-        return delta * 1_000L / elapsed
+        delta * 1_000L / elapsed
     }
 }
 

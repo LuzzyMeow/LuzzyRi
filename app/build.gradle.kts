@@ -26,8 +26,8 @@ android {
         applicationId = "com.luzzymeow.luzzyrp.rikkahub"
         minSdk = 26
         targetSdk = 37
-        versionCode = 212
-        versionName = "2.6.1"
+        versionCode = 213
+        versionName = "2.6.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.data.db.entity.TrpgSaveEntity
 import me.rerere.rikkahub.data.db.entity.TrpgStoryRevisionEntity
-import me.rerere.rikkahub.data.db.entity.TrpgTurnEntity
 import me.rerere.rikkahub.data.trpg.domain.CanonicalJson
 import me.rerere.rikkahub.data.trpg.domain.CheckRequestV1
 import me.rerere.rikkahub.data.trpg.domain.ProjectionV1
@@ -33,7 +32,23 @@ private data class TrpgDomainContext(
     val state: SaveStateV1,
     val projection: ProjectionV1,
     val story: StoryDefinitionV1,
-)
+) {
+    val reducer = DomainWorldReducer(story)
+
+    fun resolveChoice(actionText: String, selectionJson: String?): TrpgPlayerChoice {
+        if (state.terminal != null) throw TrpgRuntimeException("STORY_ENDED")
+        val options = reducer.availableOptions(state).filter { it.isAvailable }
+        val option = if (selectionJson == null) {
+            // v2.6.1 stored the displayed label (or typed option ID) but no selection.
+            // Only an unambiguous local match may resume an old draft.
+            options.matchPlayerInput(actionText)
+        } else {
+            val selection = TrpgJson.canonicalize(selectionJson)
+            options.singleOrNull { it.selectionJson() == selection }
+        } ?: throw TrpgRuntimeException("OPTION_UNAVAILABLE")
+        return TrpgPlayerChoice(option, story.actions.getValue(option.actionId).checkDef)
+    }
+}
 
 private suspend fun loadTrpgDomainContext(
     repository: TrpgRuntimeRepository,
@@ -54,14 +69,14 @@ private fun loadTrpgDomainContext(
         .getOrElse { throw TrpgRuntimeException("STORY_DEFINITION_INVALID") }
     val definitionHash = TrpgJson.sha256(canonicalDefinition.toByteArray(StandardCharsets.UTF_8))
     if (!definitionHash.contentEquals(row.definitionHash)) throw TrpgRuntimeException("STORY_HASH_MISMATCH")
-    if (story.storyCardId != save.storyCardId ||
+    if (row.storyCardId != save.storyCardId || row.revision != save.storyRevision ||
+        story.storyCardId != save.storyCardId ||
         story.rulesetId != row.rulesetId ||
         story.rulesetVersion != row.rulesetVersion ||
         story.formulaVersion != row.formulaVersion
     ) {
         throw TrpgRuntimeException("STORY_VERSION_MISMATCH")
     }
-    runCatching { story.requireValid() }.getOrElse { throw TrpgRuntimeException("STORY_DEFINITION_INVALID") }
     val state = decodeDomainValue<SaveStateV1>(save.stateJson, "STATE_INVALID")
     val projection = decodeDomainValue<ProjectionV1>(save.activeProjectionJson, "PROJECTION_INVALID")
     runCatching { state.requireValid(); projection.requireValid() }
@@ -73,26 +88,49 @@ private fun loadTrpgDomainContext(
     ) {
         throw TrpgRuntimeException("PROJECTION_MISMATCH")
     }
-    return TrpgDomainContext(save, state, projection, story)
+    return runCatching { TrpgDomainContext(save, state, projection, story) }
+        .getOrElse { throw TrpgRuntimeException("STORY_DEFINITION_INVALID") }
 }
 
 private inline fun <reified T> decodeDomainValue(value: String, code: String): T =
     runCatching { trpgDomainJson.decodeFromString<T>(value) }
         .getOrElse { throw TrpgRuntimeException(code) }
 
+// submitAction persists a freshly generated UUID before dispatch. Derive the die from that
+// committed input, independent of the lease, retry count or provider-generated tool IDs.
+internal fun persistedD20(turnId: String, checkDefId: String): Int {
+    var block = 0
+    while (true) {
+        val input = TrpgJson.encode(listOf("d20-v1", turnId, checkDefId, block++))
+        for (byte in TrpgJson.sha256(input.encodeToByteArray())) {
+            val n = byte.toInt() and 255
+            if (n < 240) return n % 20 + 1
+        }
+    }
+}
+
 class TrpgNativeToolHost(
     private val repository: TrpgRuntimeRepository,
-    private val random: SecureRandom = SecureRandom(),
+    private val random: SecureRandom? = null,
 ) : TrpgToolHost {
+    private suspend fun loadCurrent(context: TrpgToolCallContext): TrpgDomainContext {
+        val save = repository.getSave(context.saveId) ?: throw TrpgRuntimeException("SAVE_NOT_FOUND")
+        if (save.headSeq != context.baseSeq || save.stateHash.toHex() != context.baseHashHex ||
+            !TrpgDigests.stateHash(save.stateJson).contentEquals(save.stateHash)
+        ) throw TrpgRuntimeException("STATE_DRIFT")
+        return loadTrpgDomainContext(repository, save)
+    }
+
     override suspend fun read(
         call: TrpgValidatedToolCall.Read,
         context: TrpgToolCallContext,
     ): TrpgToolResult {
-        val state = decodeDomainValue<SaveStateV1>(context.publicStateJson, "STATE_INVALID")
-        val save = repository.getSave(context.saveId) ?: return failed("SAVE_NOT_FOUND")
-        val domain = loadTrpgDomainContext(repository, save)
-        if (save.headSeq != context.baseSeq || TrpgDigests.stateHash(save.stateJson).toHex() != context.baseHashHex) {
-            return failed("STATE_DRIFT")
+        val domain = loadCurrent(context)
+        val state = domain.state
+        val options = if (context.selectionJson == null) {
+            domain.reducer.availableOptions(state).filter { it.isAvailable }
+        } else {
+            listOf(domain.resolveChoice(context.actionText, context.selectionJson).option)
         }
         val value = when (call.section) {
             "SCENE" -> mapOf(
@@ -101,17 +139,18 @@ class TrpgNativeToolHost(
                 "activeChapterId" to state.activeChapterId,
                 "chapterTitle" to domain.story.chapters.firstOrNull { it.chapterId == state.activeChapterId }?.title,
                 "publicLore" to domain.story.publicLore,
-                "state" to TrpgPublicStateView.project(context.publicStateJson),
+                "state" to TrpgPublicStateView.project(domain.save.stateJson),
             )
             "AVAILABLE_ACTIONS" -> mapOf(
-                "actions" to DomainWorldReducer(domain.story).availableOptions(state)
-                    .filter { it.isAvailable }
+                "actions" to options
                     .map { option -> mapOf("optionId" to option.optionId, "actionId" to option.actionId, "label" to option.label, "needsCheck" to option.needsCheck) },
             )
             "PENDING_CHECKS" -> mapOf(
-                "checks" to domain.story.actions.values
-                    .filter { action -> action.fromLocationId == null || action.fromLocationId == state.locationId }
-                    .mapNotNull { action -> action.checkDef?.let { mapOf("actionId" to action.actionId, "checkDefId" to it.checkDefId) } },
+                "checks" to options.mapNotNull { option ->
+                    domain.story.actions.getValue(option.actionId).checkDef?.let {
+                        mapOf("actionId" to option.actionId, "checkDefId" to it.checkDefId)
+                    }
+                },
             )
             else -> return failed("SECTION_UNAVAILABLE")
         }
@@ -122,12 +161,9 @@ class TrpgNativeToolHost(
         call: TrpgValidatedToolCall.Propose,
         context: TrpgToolCallContext,
     ): TrpgToolResult {
-        val save = repository.getSave(context.saveId) ?: return failed("SAVE_NOT_FOUND")
-        val domain = loadTrpgDomainContext(repository, save)
-        val options = DomainWorldReducer(domain.story).availableOptions(domain.state)
-        val option = options.firstOrNull {
-            it.isAvailable && (it.optionId == call.optionRef || it.actionId == call.optionRef)
-        } ?: return failed("OPTION_UNAVAILABLE")
+        val choice = loadCurrent(context).resolveChoice(context.actionText, context.selectionJson)
+        if (choice.option.optionId != call.optionRef) return failed("PROPOSAL_MISMATCH")
+        val option = choice.option
         return TrpgToolResult(
             true,
             mapOf(
@@ -142,15 +178,10 @@ class TrpgNativeToolHost(
         call: TrpgValidatedToolCall.Check,
         context: TrpgToolCallContext,
     ): TrpgToolResult {
-        val save = repository.getSave(context.saveId) ?: return failed("SAVE_NOT_FOUND")
-        val domain = loadTrpgDomainContext(repository, save)
-        val action = domain.story.actions.values.firstOrNull { it.checkDef?.checkDefId == call.checkDefId }
-            ?: return failed("CHECK_UNAVAILABLE")
-        val checkDef = action.checkDef ?: return failed("CHECK_UNAVAILABLE")
-        if (checkDef.targetId != call.targetId && call.targetId != null) return failed("TARGET_MISMATCH")
-        if (action.fromLocationId != null && action.fromLocationId != domain.state.locationId) {
-            return failed("CHECK_UNAVAILABLE")
-        }
+        val domain = loadCurrent(context)
+        val choice = domain.resolveChoice(context.actionText, context.selectionJson)
+        val checkDef = choice.check ?: return failed("CHECK_UNAVAILABLE")
+        choice.requireMatches(call, context.turnId)
         val receipt = try {
             TrpgCheckRules.resolve(
                 request = CheckRequestV1(
@@ -159,7 +190,7 @@ class TrpgNativeToolHost(
                     skillRanks = domain.projection.skillRanks,
                     storyRankCap = domain.projection.storyRankCap,
                 ),
-                rawFace = random.nextInt(20) + 1,
+                rawFace = random?.nextInt(20)?.plus(1) ?: persistedD20(context.turnId, call.checkDefId),
                 checkRef = TrpgToolSchema.checkRef(context.turnId, call.checkDefId),
             )
         } catch (_: IllegalArgumentException) {
@@ -183,22 +214,35 @@ class TrpgNativeToolHost(
 class TrpgNativeWorldReducer(
     private val repository: TrpgRuntimeRepository,
 ) : TrpgWorldReducer {
+    override suspend fun resolveChoice(
+        save: TrpgSaveEntity,
+        actionText: String,
+        selectionJson: String?,
+    ): TrpgPlayerChoice = loadTrpgDomainContext(repository, save).resolveChoice(actionText, selectionJson)
+
     override suspend fun reduce(input: TrpgReduceInput): TrpgWorldPlanV1 {
         if (!TrpgDigests.stateHash(input.baseStateJson).contentEquals(input.turn.baseHash) ||
+            input.save.saveId != input.turn.saveId || input.baseHashHex != input.turn.baseHash.toHex() ||
+            !TrpgDigests.stateHash(input.save.stateJson).contentEquals(input.turn.baseHash) ||
             input.baseSeq != input.turn.baseSeq ||
             input.save.headSeq != input.turn.baseSeq
         ) {
             throw TrpgRuntimeException("BASE_STATE_MISMATCH")
         }
         val domain = loadTrpgDomainContext(repository, input.save)
+        val choice = domain.resolveChoice(input.actionText, input.selectionJson)
+        input.toolReceipts.forEach { receipt ->
+            choice.requireMatches(TrpgToolSchema.validate(receipt.toolName, receipt.validatedArgsJson), input.turn.turnId)
+        }
         val proposal = input.toolReceipts.singleOrNull { it.toolName == TrpgValidatedToolCall.TOOL_PROPOSE }
             ?: throw TrpgRuntimeException("PROPOSAL_REQUIRED")
         if (proposal.status != "SUCCEEDED") throw TrpgRuntimeException("PROPOSAL_FAILED")
         val proposalPayload = TrpgJson.parse(proposal.resultJson ?: "{}") as? JsonObject
             ?: throw TrpgRuntimeException("PROPOSAL_INVALID")
-        val actionId = proposalPayload["actionId"]?.jsonPrimitive?.content
-            ?: throw TrpgRuntimeException("PROPOSAL_INVALID")
-        val action = domain.story.actions[actionId] ?: throw TrpgRuntimeException("OPTION_UNAVAILABLE")
+        if (proposalPayload["optionRef"]?.jsonPrimitive?.content != choice.option.optionId ||
+            proposalPayload["actionId"]?.jsonPrimitive?.content != choice.option.actionId
+        ) throw TrpgRuntimeException("PROPOSAL_MISMATCH")
+        val action = domain.story.actions.getValue(choice.option.actionId)
         val checkResults = input.toolReceipts
             .filter { it.toolName == TrpgValidatedToolCall.TOOL_CHECK }
         val rollReceipts = checkResults
@@ -224,7 +268,7 @@ class TrpgNativeWorldReducer(
         if (action.checkDef != null && action.checkDef.checkDefId !in rollReceipts) {
             throw TrpgRuntimeException("CHECK_REQUIRED")
         }
-        val result = DomainWorldReducer(domain.story).advance(
+        val result = domain.reducer.advance(
             baseState = domain.state,
             baseSeq = input.baseSeq,
             baseHash = input.baseHashHex,
@@ -243,7 +287,9 @@ class TrpgNativeWorldReducer(
                 "saveId" to input.save.saveId,
                 "playNo" to plan.playNo,
                 "actionId" to action.actionId,
+                "optionId" to choice.option.optionId,
                 "actionText" to input.actionText,
+                "success" to plan.resolvedAction.checkSucceeded,
                 "degree" to plan.resolvedAction.checkReceipt?.degree?.name,
                 "roll" to plan.resolvedAction.checkReceipt?.canonicalValue(),
                 "changes" to plan.changes.map { mapOf("resource" to it.resource.name, "before" to it.before, "after" to it.after) },

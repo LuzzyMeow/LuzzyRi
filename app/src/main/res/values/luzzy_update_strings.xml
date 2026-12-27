@@ -55,6 +55,6 @@
     <string name="luzzy_update_notification_progress_unknown">Downloaded %1$s</string>
     <string name="luzzy_update_notification_paused">Paused at %1$s</string>
     <string name="luzzy_update_notification_completed">Download complete — tap to install</string>
-    <string name="luzzy_update_notification_failed">Download failed — open the app to retry</string>
+    <string name="luzzy_update_notification_failed">Download failed. Tap Retry to continue.</string>
     <string name="luzzy_update_sheet_segments">Multi-thread: %1$d connections · %2$s</string>
 </resources>

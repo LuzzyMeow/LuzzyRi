@@ -15,6 +15,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdatePolicyTest {
+    @Test
+    fun notificationProgressLeavesRoomForImmediateTerminalUpdates() {
+        var last = -1L
+        val posts = (0L..1900L step 100L).filter { now ->
+            val due = me.rerere.rikkahub.service.notificationProgressDelay(last, now) == 0L
+            if (due) last = now
+            due
+        }
+        assertEquals(listOf(0L, 500L, 1000L, 1500L), posts)
+        assertEquals(100L, me.rerere.rikkahub.service.notificationProgressDelay(last, 1900L))
+    }
+
+    @Test
+    fun installRequiresBothReleaseSizeAndSha256() {
+        val file = java.io.File.createTempFile("update-check", ".part")
+        try {
+            file.writeText("abc")
+            val digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            val valid = UpdateVerification.verify(file, 3, digest.uppercase())
+            assertTrue(valid.ok && valid.sha256Verified && valid.sizeVerified)
+            assertFalse(UpdateVerification.verify(file, 0, digest).ok)
+            assertFalse(UpdateVerification.verify(file, 4, digest).ok)
+            assertFalse(UpdateVerification.verify(file, 3, null).ok)
+            assertFalse(UpdateVerification.verify(file, 3, "not-a-digest").ok)
+            file.writeText("xyz")
+            assertFalse(UpdateVerification.verify(file, 3, digest).ok)
+        } finally {
+            file.delete()
+        }
+    }
+
     private val asset = GitHubReleaseAsset(
         name = "LuzzyRi-2.3.0+204-debug.apk",
         browserDownloadUrl = "https://github.com/LuzzyMeow/LuzzyRi/releases/download/v2.3.0/LuzzyRi-2.3.0+204-debug.apk",

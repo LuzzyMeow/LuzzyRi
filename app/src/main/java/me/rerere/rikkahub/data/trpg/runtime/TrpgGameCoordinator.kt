@@ -10,6 +10,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.trpg.repository.TrpgContentRepository
 import me.rerere.rikkahub.data.trpg.repository.TrpgRuntimeRepository
 import me.rerere.rikkahub.data.trpg.repository.TrpgSaveSummary
+import me.rerere.rikkahub.data.trpg.rules.TrpgWorldReducer as DomainWorldReducer
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.uuid.Uuid
 
@@ -77,7 +78,7 @@ class TrpgGameCoordinator(
         val definition = summary.definition
         val state = runCatching { decodeState(summary.save.stateJson) }.getOrNull()
         val options = if (definition != null && state != null) {
-            runCatching { me.rerere.rikkahub.data.trpg.rules.TrpgWorldReducer(definition).availableOptions(state) }
+            runCatching { DomainWorldReducer(definition).availableOptions(state) }
                 .getOrDefault(emptyList()).filter { it.isAvailable }
         } else emptyList()
         val turns = contentRepository.listCommittedTurns(saveId)
@@ -142,11 +143,14 @@ class TrpgGameCoordinator(
         val summary = contentRepository.getSave(saveId)
             ?: throw TrpgRuntimeException("SAVE_NOT_FOUND")
         val definition = summary.definition ?: throw TrpgRuntimeException("STORY_DEFINITION_INVALID")
-        val action = definition.actions[optionId]
-            ?: definition.actions.values.firstOrNull { it.optionId == optionId }
+        val options = DomainWorldReducer(definition).availableOptions(decodeState(summary.save.stateJson))
+        val option = options.singleOrNull { it.isAvailable && it.optionId == optionId }
             ?: throw TrpgRuntimeException("OPTION_UNAVAILABLE")
+        if (!customText.isNullOrBlank() && options.matchPlayerInput(customText) != option) {
+            throw TrpgRuntimeException("OPTION_UNAVAILABLE")
+        }
         val route = resolveRoute(settings, selectedModelId)
-        val label = customText?.takeIf { it.isNotBlank() } ?: action.text ?: action.actionId
+        val label = customText?.takeIf { it.isNotBlank() } ?: option.label
         // Each user submission is a fresh intent. Reusing the story's option id here would
         // collide with a previous terminal turn for that same option and replay its old error.
         val submissionActionId = "ui_" + Uuid.random().toString().take(24)
@@ -167,6 +171,7 @@ class TrpgGameCoordinator(
                     saveId = saveId,
                     actionId = submissionActionId,
                     actionText = label,
+                    selectionJson = option.selectionJson(),
                     route = route,
                 )
             )
@@ -206,7 +211,7 @@ class TrpgGameCoordinator(
                 phase = "Generating",
                 generating = true,
                 errorCode = null,
-                pendingActionLabel = it.pendingActionLabel ?: draftText,
+                pendingActionLabel = draftText,
             )
         }
         return try {

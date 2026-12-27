@@ -88,6 +88,7 @@ import me.rerere.rikkahub.data.trpg.repository.TrpgSaveSummary
 import me.rerere.rikkahub.data.trpg.runtime.TrpgGameCoordinator
 import me.rerere.rikkahub.data.trpg.runtime.TrpgGameUiState
 import me.rerere.rikkahub.data.trpg.runtime.TrpgRuntimeException
+import me.rerere.rikkahub.data.trpg.runtime.matchPlayerInput
 import me.rerere.rikkahub.ui.components.ai.ChatInput
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -353,17 +354,13 @@ fun TrpgGamePage(saveId: String) {
     }
 
     fun submitCustomInput() {
-        val option = ui.options.firstOrNull()
-        if (option == null || ui.generating || ui.isTerminal || ui.activeTurnId != null) return
+        if (submitting || ui.options.isEmpty() || ui.generating || ui.isTerminal || ui.activeTurnId != null) return
         val text = inputState.getContents()
             .filterIsInstance<UIMessagePart.Text>()
             .joinToString("\n") { it.text }
             .trim()
         if (text.isBlank()) return
-        val matched = ui.options.firstOrNull { option ->
-            option.label.trim().equals(text, ignoreCase = true) ||
-                option.optionId.equals(text, ignoreCase = true)
-        }
+        val matched = ui.options.matchPlayerInput(text)
         if (matched == null) {
             toaster.show(
                 freeActionUnsupported,

@@ -611,6 +611,9 @@ class TrpgContentRepository(
         val publishedRevision = published.revision
         val pc = dao.getPc(pcId) ?: throw TrpgRuntimeException("PC_NOT_FOUND")
         if (pc.archived) throw TrpgRuntimeException("PC_ARCHIVED")
+        // A pre-2.6.2 process could exit between committing a chapter and granting its
+        // reward. Reconcile in play order before freezing the new save's level and watermark.
+        dao.getSavesOfPc(pcId).sortedBy { it.createdAt }.forEach { reconcileRewards(it.saveId, now) }
         val pcRevision = dao.getPcRevision(pcId, pc.headRevision)
             ?: throw TrpgRuntimeException("PC_REVISION_NOT_FOUND")
         val build = decodeBuildOrNull(pcRevision) ?: throw TrpgRuntimeException("PC_BUILD_INVALID")
@@ -846,22 +849,21 @@ class TrpgContentRepository(
         rootLineageId = rootLineageId,
     )
 
-    suspend fun awardForCommit(
+    internal suspend fun awardForCommit(
         saveId: String,
         sequence: Int,
-        publicResultJson: String,
         now: Long,
     ) {
-        val save = dao.getSave(saveId) ?: throw TrpgRuntimeException("SAVE_NOT_FOUND")
-        val root = TrpgJson.parse(publicResultJson) as? kotlinx.serialization.json.JsonObject ?: return
+        val commit = dao.getCommit(saveId, sequence)
+            ?.takeIf { it.kind == "PLAY" }
+            ?: throw TrpgRuntimeException("COMMIT_MISSING")
+        val root = TrpgJson.parse(commit.publicResultJson ?: return) as? kotlinx.serialization.json.JsonObject ?: return
         val obj = root["publicResult"] as? kotlinx.serialization.json.JsonObject ?: root
         val candidates = obj["awardCandidates"] as? kotlinx.serialization.json.JsonArray ?: return
         if (candidates.isEmpty()) return
         database.withTransaction {
+            val save = dao.getSave(saveId) ?: throw TrpgRuntimeException("SAVE_NOT_FOUND")
             val pc = dao.getPc(save.pcId) ?: throw TrpgRuntimeException("PC_NOT_FOUND")
-            val commit = dao.getCommit(saveId, sequence)
-                ?.takeIf { it.kind == "PLAY" }
-                ?: throw TrpgRuntimeException("COMMIT_MISSING")
             var ledger = getPcLedger(pc.pcId)
             val story = dao.getStoryCard(save.storyCardId)
             val namespace = story?.rewardNamespace?.takeIf { it.isNotBlank() }
@@ -878,25 +880,7 @@ class TrpgContentRepository(
                     "$saveId:$sequence:$rewardUnit".toByteArray(StandardCharsets.UTF_8)
                 ).take(24)
                 if (ledger.entries.any { it.opId == opId }) continue
-                val first = ledger.entries.none {
-                    it.entryKind == LedgerEntryKind.GRANT && it.rewardNamespace == namespace && it.rewardUnit == rewardUnit
-                }
-                val replayUsed = ledger.entries.any {
-                    it.entryKind == LedgerEntryKind.GRANT && it.rewardNamespace == namespace &&
-                        it.rewardUnit == rewardUnit &&
-                        it.awardSlot == me.rerere.rikkahub.data.trpg.rules.AwardSlot.REPLAY_1 &&
-                        it.rootLineageId != save.rootLineageId
-                }
-                val slot = when {
-                    first -> me.rerere.rikkahub.data.trpg.rules.AwardSlot.FIRST
-                    !replayUsed &&
-                        ledger.entries.none {
-                            it.entryKind == LedgerEntryKind.GRANT &&
-                                it.rewardNamespace == namespace &&
-                                it.rootLineageId == save.rootLineageId
-                        } -> me.rerere.rikkahub.data.trpg.rules.AwardSlot.REPLAY_1
-                    else -> me.rerere.rikkahub.data.trpg.rules.AwardSlot.ZERO
-                }
+                val slot = TrpgGrowthRules.nextAwardSlot(ledger, namespace, rewardUnit, save.rootLineageId)
                 val difficulty = Difficulty.entries.firstOrNull { it.name == save.difficulty } ?: Difficulty.STANDARD
                 val tierRemaining = (
                     me.rerere.rikkahub.data.trpg.domain.TrpgRules.REWARD_CAP_STORY -
@@ -935,7 +919,8 @@ class TrpgContentRepository(
                         rootLineageId = save.rootLineageId,
                     ),
                 )
-                val accepted = result as? LedgerResult.Accepted ?: continue
+                val accepted = result as? LedgerResult.Accepted
+                    ?: throw TrpgRuntimeException((result as LedgerResult.Rejected).code)
                 insertLedger(
                     pcId = pc.pcId,
                     entry = accepted.entry.copy(sourceActionId = accepted.entry.sourceActionId ?: "commit:${commit.operationId}"),
@@ -952,11 +937,8 @@ class TrpgContentRepository(
     suspend fun reconcileRewards(saveId: String, now: Long = System.currentTimeMillis()) {
         val save = dao.getSave(saveId) ?: throw TrpgRuntimeException("SAVE_NOT_FOUND")
         if (save.headSeq <= 0) return
-        val commits = dao.getCommits(saveId, 1000)
-            .filter { it.kind == "PLAY" && it.publicResultJson != null }
-            .sortedBy { it.sequence }
-        for (commit in commits) {
-            awardForCommit(saveId, commit.sequence, commit.publicResultJson ?: continue, now)
+        for (sequence in dao.rewardCommitSequences(saveId)) {
+            awardForCommit(saveId, sequence, now)
         }
     }
 

@@ -108,10 +108,11 @@ class GitHubReleaseCheckerTest {
     }
 
     @Test
-    fun `skips draft releases and releases without LuzzyRi assets`() {
+    fun `skips drafts, verification prereleases and releases without LuzzyRi assets`() {
         val releases = GitHubReleaseChecker.parseReleases(
             releasesJson(
                 release("v2.1.0.0", assets = arrayOf("app-github-universal-debug.apk" to 100L)),
+                release("v2.6.2-verify", prerelease = true, assets = arrayOf("LuzzyRi-2.6.2.apk" to 100L)),
                 release("v2.2.0.0", draft = true, assets = arrayOf("LuzzyRi-9.9.9-debug.apk" to 100L)),
                 release("v2.3.0.0", assets = arrayOf("LuzzyRi-1.2.1-debug.apk" to 100L)),
             )
@@ -274,6 +275,7 @@ class GitHubReleaseCheckerTest {
         body: String = "notes",
         publishedAt: String = "2024-05-01T10:00:00Z",
         draft: Boolean = false,
+        prerelease: Boolean = false,
         assets: Array<Pair<String, Long>> = emptyArray(),
     ): String {
         val assetJson = assets.joinToString(separator = ",") { (name, size) ->
@@ -292,6 +294,7 @@ class GitHubReleaseCheckerTest {
           "body": "$body",
           "published_at": "$publishedAt",
           "draft": $draft,
+          "prerelease": $prerelease,
           "assets": [$assetJson]
         }
         """.trimIndent()

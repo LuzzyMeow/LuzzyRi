@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.components.update
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.content.ContextCompat
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.components.ui.permission.NotificationPermissionCard
@@ -54,6 +60,7 @@ import me.rerere.ui.toast.ToastType
 fun UpdateDownloadSheet(
     manager: AppUpdateDownloader,
     download: UpdateDownload,
+    startOnOpen: Boolean = true,
     onDismissRequest: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -62,6 +69,13 @@ fun UpdateDownloadSheet(
     val lifecycleOwner = LocalLifecycleOwner.current
     var canInstall by remember { mutableStateOf(manager.canInstall(context)) }
     val notificationPermission = rememberNotificationPermissionState()
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // Start after the platform decision so the very first progress notification is visible.
+        // A denial still permits the user to use the download controls in this sheet.
+        manager.start(download)
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -73,8 +87,17 @@ fun UpdateDownloadSheet(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(download) {
-        manager.start(download)
+    LaunchedEffect(download, startOnOpen) {
+        if (!startOnOpen) return@LaunchedEffect
+        // Android 13+ 需要运行时通知权限，否则前台下载服务无法在通知栏显示进度。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            manager.start(download)
+        }
     }
 
     val install = {

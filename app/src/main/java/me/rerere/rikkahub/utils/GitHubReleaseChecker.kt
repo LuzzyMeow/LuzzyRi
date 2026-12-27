@@ -272,7 +272,7 @@ class GitHubReleaseChecker(
         ): AppUpdate? {
             var best: AppUpdate? = null
             for (release in releases) {
-                if (release.draft) continue
+                if (release.draft || release.prerelease) continue
                 for (asset in release.assets) {
                     val version = ReleaseMetadata.extractVersionName(asset.name) ?: continue
                     if (ReleaseMetadata.safeAssetFileName(asset.name) == null) continue

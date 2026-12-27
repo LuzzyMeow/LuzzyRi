@@ -52,6 +52,7 @@ data class TrpgRequestManifestV1(
     val wireBytesHashHex: String,
     val messageCount: Int,
     val toolNames: List<String>,
+    val publicResultDigestHex: String? = null,
 ) {
     fun canonicalMap(): Map<String, Any?> = mapOf(
         "schemaVersion" to schemaVersion,
@@ -84,7 +85,7 @@ data class TrpgRequestManifestV1(
         "wireBytesHashHex" to wireBytesHashHex,
         "messageCount" to messageCount,
         "toolNames" to toolNames,
-    )
+    ) + (publicResultDigestHex?.let { mapOf("publicResultDigestHex" to it) } ?: emptyMap())
 
     fun canonicalJson(): String = TrpgJson.encode(canonicalMap())
 
@@ -299,6 +300,7 @@ data class TrpgToolCallContext(
     val baseHashHex: String,
     val actionText: String,
     val publicStateJson: String,
+    val selectionJson: String? = null,
 )
 
 data class TrpgToolResult(

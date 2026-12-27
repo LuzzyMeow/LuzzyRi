@@ -7,6 +7,14 @@ import java.security.MessageDigest
  * 下载完成后的本地校验。只流式读取文件，不把 APK 读入内存。
  */
 object UpdateVerification {
+    private val digestPattern = Regex("[0-9a-fA-F]{64}")
+
+    fun metadataError(expectedSize: Long, expectedSha256: String?): String? = when {
+        expectedSize <= 0L -> "发布信息缺少有效的文件大小，无法校验安装包"
+        !digestPattern.matches(expectedSha256.orEmpty().trim()) -> "发布信息缺少有效的 SHA-256，无法校验安装包"
+        else -> null
+    }
+
     data class Result(
         val ok: Boolean,
         val sizeVerified: Boolean,
@@ -18,9 +26,9 @@ object UpdateVerification {
         if (!file.isFile) {
             return Result(false, false, false, "安装包不存在")
         }
+        metadataError(expectedSize, expectedSha256)?.let { return Result(false, false, false, it) }
         val actualSize = file.length()
-        val hasExpectedSize = expectedSize > 0L
-        if (hasExpectedSize && actualSize != expectedSize) {
+        if (actualSize != expectedSize) {
             return Result(
                 ok = false,
                 sizeVerified = false,
@@ -28,19 +36,13 @@ object UpdateVerification {
                 failure = "文件大小不一致（期望 ${UpdateFormatters.byteSize(expectedSize)}，实际 ${UpdateFormatters.byteSize(actualSize)}）",
             )
         }
-        val expected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
-        if (expected == null) {
-            if (!hasExpectedSize) {
-                return Result(false, false, false, "发布信息缺少文件大小与 SHA-256，无法校验")
-            }
-            return Result(true, sizeVerified = true, sha256Verified = false)
-        }
+        val expected = expectedSha256.orEmpty().trim()
         val actual = sha256(file)
-            ?: return Result(false, hasExpectedSize, false, "无法读取安装包进行 SHA-256 校验")
+            ?: return Result(false, true, false, "无法读取安装包进行 SHA-256 校验")
         if (!actual.equals(expected, ignoreCase = true)) {
-            return Result(false, hasExpectedSize, false, "SHA-256 不一致")
+            return Result(false, true, false, "SHA-256 不一致")
         }
-        return Result(true, sizeVerified = hasExpectedSize, sha256Verified = true)
+        return Result(true, sizeVerified = true, sha256Verified = true)
     }
 
     fun sha256(file: File): String? = runCatching {

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.trpg.domain
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -129,6 +131,13 @@ data class TypedEffectV1(
 }
 
 @Serializable
+data class ActionGateV1(
+    val chapterId: String? = null,
+    val condition: ConditionV1? = null,
+)
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
 data class ActionIntentV1(
     val schemaVersion: Int = 1,
     val actionId: String,
@@ -139,6 +148,8 @@ data class ActionIntentV1(
     val fromLocationId: String? = null,
     val toLocationId: String? = null,
     val checkDef: CheckDefV1? = null,
+    // Published v1 definitions predate gates. Even with encodeDefaults, omit a missing gate.
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val gate: ActionGateV1? = null,
 ) {
     init {
         require(schemaVersion == 1) { "unsupported action schema" }
@@ -199,6 +210,7 @@ data class ChapterDefV1(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class EndingDefV1(
     val endingId: String,
@@ -207,6 +219,7 @@ data class EndingDefV1(
     val rewardUnit: String? = null,
     val outcome: ChapterOutcome = ChapterOutcome.COMPLETED,
     val isVictory: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val chapterId: String? = null,
 ) {
     init { requireId(endingId, "endingId"); rewardUnit?.let { requireId(it, "rewardUnit") } }
 }
@@ -232,7 +245,7 @@ data class StoryDefinitionV1(
     val statusDefs: Map<String, String> = emptyMap(),
     val credits: String = "",
 ) : CanonicalValue {
-    fun requireValid() {
+    fun requireValid(forPlayback: Boolean = false) {
         require(schemaVersion == 1) { "unsupported story schema" }
         require(rulesetId == TrpgRules.RULESET_ID && rulesetVersion == TrpgRules.RULESET_VERSION) { "unsupported story ruleset" }
         require(formulaVersion == TrpgRules.FORMULA_VERSION) { "unsupported story formula" }
@@ -249,10 +262,16 @@ data class StoryDefinitionV1(
         require(events.size <= TrpgRules.MAX_EVENTS) { "too many events" }
         require(events.map { it.eventId }.toSet().size == events.size) { "duplicate event id" }
         require(endings.map { it.endingId }.toSet().size == endings.size) { "duplicate ending id" }
+        require(endings.all { ending -> ending.chapterId == null || chapters.any { it.chapterId == ending.chapterId } }) {
+            "ending references an unknown chapter"
+        }
         require(actions.all { (id, action) -> id == action.actionId }) { "action registry key mismatch" }
-        require(actions.values.mapNotNull { it.optionId }.toSet().size == actions.values.count { it.optionId != null }) {
+        require(actions.values.map { it.optionId ?: it.actionId }.toSet().size == actions.size) {
             "duplicate option id"
         }
+        require(actions.values.all { action ->
+            action.gate?.chapterId == null || chapters.any { it.chapterId == action.gate.chapterId }
+        }) { "action references an unknown chapter" }
         require(actions.values.all { action ->
             (action.fromLocationId == null || action.fromLocationId in locations) &&
                 (action.toLocationId == null || action.toLocationId in locations)
@@ -283,7 +302,10 @@ data class StoryDefinitionV1(
         val reachableBefore = reachable(initialChapterId)
         val graphHasCycle = chapters.any { chapter ->
             reachable(chapter.chapterId).any { other ->
-                other != chapter.chapterId && chapters.firstOrNull { it.chapterId == other }?.successors?.contains(chapter.chapterId) == true
+                // Old published cards could contain a self-edge. The reducer skips finished
+                // chapters, so retaining one during playback cannot replay a closed chapter.
+                (!forPlayback || other != chapter.chapterId) &&
+                    chapters.firstOrNull { it.chapterId == other }?.successors?.contains(chapter.chapterId) == true
             }
         }
         require(!graphHasCycle) { "story chapters must not cycle back to a previous chapter" }
@@ -299,6 +321,21 @@ data class StoryDefinitionV1(
     }
 
     override fun canonicalValue(): Any? = storyCanonicalJson.encodeToJsonElement(this).toCanonicalValue()
+
+    // Older copies of the template (including renamed drafts) lack gate metadata.
+    // Match the actual mechanics, never a card ID. Keep the revision and pinned actions intact.
+    internal fun actionGates(): Map<String, ActionGateV1?> {
+        if (actions.values.none { it.gate != null }) {
+            val template = starter()
+            if (initialChapterId == template.initialChapterId && initialLocationId == template.initialLocationId &&
+                chapters == template.chapters && events == template.events && endings == template.endings &&
+                actions == template.actions.mapValues { it.value.copy(gate = null) }
+            ) {
+                return template.actions.mapValues { it.value.gate }
+            }
+        }
+        return actions.mapValues { it.value.gate }
+    }
 
     private fun JsonElement.toCanonicalValue(): Any? = when (this) {
         JsonNull -> null
@@ -375,6 +412,7 @@ data class StoryDefinitionV1(
                     actionId = "read-letter",
                     optionId = "read-letter",
                     text = "读信",
+                    gate = ActionGateV1("chapter-arrival", ConditionV1(flag = "clue-understood", flagEquals = false)),
                     checkDef = CheckDefV1(
                         checkDefId = "read-letter-check",
                         attribute = TrpgAttribute.INT,
@@ -389,6 +427,7 @@ data class StoryDefinitionV1(
                     actionId = "walk-alley",
                     optionId = "walk-alley",
                     text = "走进巷子",
+                    gate = ActionGateV1("chapter-arrival"),
                     fromLocationId = "harbor",
                     effects = listOf(
                         TypedEffectV1(op = TypedEffectOp.FLAG_SET, flagId = "alley-entered", flagValue = true),
@@ -400,6 +439,7 @@ data class StoryDefinitionV1(
                     actionId = "return-harbor",
                     optionId = "return-harbor",
                     text = "返回旧港",
+                    gate = ActionGateV1("chapter-arrival"),
                     fromLocationId = "archive",
                     toLocationId = "harbor",
                     effects = listOf(TypedEffectV1(op = TypedEffectOp.MOVE, locationId = "harbor")),
@@ -414,6 +454,14 @@ data class StoryDefinitionV1(
                     actionId = "leave-harbor",
                     optionId = "leave-harbor",
                     text = "前往灯塔",
+                    gate = ActionGateV1(
+                        chapterId = "chapter-arrival",
+                        condition = ConditionV1(
+                            flag = "alley-entered",
+                            hasClue = "cipher-note",
+                            all = listOf(ConditionV1(flag = "clue-understood")),
+                        ),
+                    ),
                     fromLocationId = "harbor",
                     toLocationId = "lighthouse",
                     effects = listOf(TypedEffectV1(op = TypedEffectOp.MOVE, locationId = "lighthouse")),
@@ -422,6 +470,7 @@ data class StoryDefinitionV1(
                     actionId = "use-flare",
                     optionId = "use-flare",
                     text = "点燃旧灯",
+                    gate = ActionGateV1("chapter-arrival"),
                     fromLocationId = "lighthouse",
                     toLocationId = "lighthouse",
                     effects = listOf(
@@ -433,6 +482,7 @@ data class StoryDefinitionV1(
                     actionId = "return-at-dawn",
                     optionId = "return-at-dawn",
                     text = "等到黎明",
+                    gate = ActionGateV1("chapter-lighthouse"),
                     fromLocationId = "lighthouse",
                     effects = listOf(TypedEffectV1(op = TypedEffectOp.FLAG_SET, flagId = "dawn-returned", flagValue = true)),
                 ),

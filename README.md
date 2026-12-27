@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.6.1-566b76?style=for-the-badge" alt="版本 2.6.1">
-  <img src="https://img.shields.io/badge/build-212-788d85?style=for-the-badge" alt="构建 212">
+  <img src="https://img.shields.io/badge/version-2.6.2-566b76?style=for-the-badge" alt="版本 2.6.2">
+  <img src="https://img.shields.io/badge/build-213-788d85?style=for-the-badge" alt="构建 213">
   <img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 8.0 及以上">
   <img src="https://img.shields.io/badge/Jetpack-Compose-4285f4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose">
   <img src="https://img.shields.io/badge/license-MITNC--1.0-477e9b?style=for-the-badge" alt="MITNC-1.0">
@@ -27,18 +27,17 @@
 
 ---
 
-## LuzzyRi 2.6.1 · 雾港全链跑团与高速更新下载
+## LuzzyRi 2.6.2 · 雾港来信
 
-LuzzyRi 是一款以本地数据管理为重点的 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆与 NORMAL 角色记忆，创建多角色群聊，并使用世界书、Skill、工作区、子代理、Craft、画图和 B 站只读工具。
+LuzzyRi 是一款 Android AI 应用。你可以连接兼容服务商聊天，导入角色卡，管理 RP 会话记忆和普通角色记忆，创建多角色群聊，或从侧边栏 Menu 进入单人跑团。
 
-**2.6.1（构建 212）** 把 TRPG 从内部主链做成完整可玩的游戏链：故事卡库与编辑器、持久角色成长/洗点、多存档与分支、完整主线与结局、冒险手记与本档记忆，并把游戏页真正迁移到聊天页同款 UI。应用内更新下载升级为多线程分段加速、断点续传与通知栏后台进度/暂停/取消；同时恢复旧版签名，修复覆盖安装签名不一致。完整变化与验收边界见 [CHANGELOG.md](CHANGELOG.md) 和 [v2.6.1 发布说明](docs/releases/luzzyri-2.6.1.md)。
+**第一次来雾港**，从故事库选《雾港来信》，选择或新建一名角色，再创建存档。打开冒险手记查看地图、属性、背包和线索。读信需要通过本地 D20 检定，失败会消耗一回合，你可以重试。带着线索探索巷子，回到旧港后再去灯塔。故事卡编辑器支持保存草稿和发布新修订，旧存档继续使用开局时的剧本。
 
-### 2.6.1 更新要点
+**回来接着玩**，可以从存档继续未完成的回合，也可以从当前进度分支。章节结算和成长奖励在同一笔数据库事务里写入，分支共享来源，无法反复领取同一项奖励。独立重玩的奖励按章节分别计算，仍受成长上限约束。
 
-- **TRPG 完整游戏链**：故事库/编辑器/发布、持久角色与成长/洗点、新建/分支/删除存档、行动检定与章节/结局推进、冒险手记八页签、本档记忆与中断续跑。
-- **直接迁移聊天页 UI**：游戏页复用聊天页抽屉、背景、顶栏、消息气泡与输入框；行动选项沿用建议回复胶囊；TRPG 与绘图工作室收进侧边 Menu。
-- **高速后台更新**：HTTP Range 4–8 线程分段下载、逐段镜像轮换、断点续传；前台服务通知栏显示进度/速度与暂停/取消。
-- **兼容与签名修复**：宽松兼容网关 usage 与工具增量；恢复旧版签名 `814076…10a1`，CI 仅产出候选包，正式 Release 使用本地旧签名 APK。
+**更新应用**，点击立即更新后允许系统通知。支持分段的镜像可并行下载，切到其他应用后展开通知即可暂停、继续或取消。暂停保留断点，取消会移除临时文件。下载完成后点通知，查看文件大小和 SHA-256 校验结果并选择安装。关闭通知权限后仍可在应用内操作。
+
+详情见 [2.6.2 发布说明](docs/releases/luzzyri-2.6.2.md) 与 [测试记录](docs/trpg/v2.6.2-verification.md)。
 
 ### 2.6.0 基线
 
@@ -134,11 +133,9 @@ NORMAL 会话默认按需发现和加载其他启用工具，首轮先向模型�
 
 ## 下载
 
-当前发布包为 `LuzzyRi-2.6.1.apk`，versionCode 为 `212`，发布页为 [GitHub Releases v2.6.1](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.6.1)。最终 APK 文件大小、SHA-256 与签名指纹以 [v2.6.1 发布说明](docs/releases/luzzyri-2.6.1.md) 中的发布校验值为准。
+从 [GitHub Releases v2.6.2](https://github.com/LuzzyMeow/LuzzyRi/releases/tag/v2.6.2) 下载 `LuzzyRi-2.6.2.apk`（构建 213）。发布包沿用 v2.6.1 的签名，可直接覆盖安装。若旧版应用内下载中断，可用浏览器下载同一 APK。请保留原应用和本地数据。
 
-验证命令为 `:app:testGithubDebugUnitTest :ai:testDebugUnitTest :app:assembleGithubDebug --no-daemon --no-configuration-cache --console=plain`；本次测试数字、APK 元信息与摘要见上述发布说明及 `docs/trpg/v2.6.1-complete-chain.md`。不生成 release APK 或 AAB。
-
-本版重点验证：完整 TRPG 主线至结局、中断续跑、角色成长/洗点、故事修订发布、分支/删除、冒险手记与记忆、全量单测、旧版签名与 v2.5.3→2.6.1 覆盖安装数据保留。真实镜像带宽基准、低 API/TalkBack、长期 SLO 与发布后旧版自动更新复验等未验证项见发布说明中的 `NOT_RUN`。
+本地构建使用 JDK 21，运行 `./gradlew :app:assembleGithubDebug --no-daemon --no-configuration-cache`，交付通用 APK。校验值和测试范围见 [发布说明](docs/releases/luzzyri-2.6.2.md)。
 
 ## 数据、导入与安全
 

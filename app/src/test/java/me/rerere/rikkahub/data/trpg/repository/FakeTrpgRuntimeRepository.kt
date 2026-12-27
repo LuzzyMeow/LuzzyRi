@@ -31,6 +31,8 @@ class FakeTrpgRuntimeRepository : TrpgRuntimeRepository {
     val turns = linkedMapOf<String, TrpgTurnEntity>()
     val steps = linkedMapOf<Pair<String, Int>, TrpgTurnStepEntity>()
     val tools = linkedMapOf<String, TrpgToolExecutionEntity>()
+    var beforeCheckSettlement: ((String) -> Unit)? = null
+    var beforeCommit: (() -> Unit)? = null
     val attempts = linkedMapOf<Triple<String, Int, Int>, TrpgProviderAttemptEntity>()
     val commits = linkedMapOf<Pair<String, Int>, TrpgCommitEntity>()
     val snapshots = linkedMapOf<Pair<String, Int>, TrpgStateSnapshotEntity>()
@@ -144,6 +146,9 @@ class FakeTrpgRuntimeRepository : TrpgRuntimeRepository {
     }
 
     override suspend fun getCommit(saveId: String, sequence: Int): TrpgCommitEntity? = commits[saveId to sequence]
+
+    override suspend fun getRecentCommits(saveId: String, limit: Int): List<TrpgCommitEntity> =
+        commits.values.filter { it.saveId == saveId }.sortedByDescending { it.sequence }.take(limit)
 
     override suspend fun getCommitByTurn(saveId: String, turnId: String): TrpgCommitEntity? =
         commits.values.firstOrNull { it.saveId == saveId && it.turnId == turnId }
@@ -481,6 +486,7 @@ class FakeTrpgRuntimeRepository : TrpgRuntimeRepository {
         val digest = TrpgJson.sha256(canonical.toByteArray(StandardCharsets.UTF_8))
         if (!digest.contentEquals(resultDigest)) throw TrpgRuntimeException("TOOL_RESULT_DIGEST_MISMATCH")
         val existing = tools[callKey] ?: throw TrpgRuntimeException("TOOL_NOT_FOUND")
+        if (existing.toolName == "trpg_check") beforeCheckSettlement?.invoke(canonical)
         if (existing.status in setOf("SUCCEEDED", "FAILED")) {
             if (existing.resultJson == canonical && existing.resultDigest?.contentEquals(digest) == true) {
                 return existing
@@ -507,6 +513,7 @@ class FakeTrpgRuntimeRepository : TrpgRuntimeRepository {
         now: Long,
     ): TrpgCommitEntity {
         requireLease(lease)
+        beforeCommit?.invoke()
         val turn = turns[turnId] ?: throw TrpgRuntimeException("TURN_NOT_FOUND")
         if (turn.phase == "COMMITTED") {
             return commits.values.first { it.saveId == saveId && it.turnId == turnId }

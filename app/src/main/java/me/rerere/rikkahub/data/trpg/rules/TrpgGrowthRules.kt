@@ -65,6 +65,19 @@ data class MechanicsFingerprintV1(
 )
 
 object TrpgGrowthRules {
+    /** Branches share a lineage. A zero grant never consumes either paying slot. */
+    fun nextAwardSlot(state: PcLedgerStateV1, namespace: String, unit: String, lineage: String): AwardSlot {
+        val paid = state.entries.filter {
+            it.entryKind == LedgerEntryKind.GRANT && it.rewardNamespace == namespace &&
+                it.rewardUnit == unit && it.currencyDeltaUnits > 0
+        }
+        return when {
+            paid.none { it.awardSlot == AwardSlot.FIRST } -> AwardSlot.FIRST
+            paid.any { it.rootLineageId == lineage || it.awardSlot == AwardSlot.REPLAY_1 } -> AwardSlot.ZERO
+            else -> AwardSlot.REPLAY_1
+        }
+    }
+
     fun levelFor(earnedUnits: Int): Int =
         TrpgRules.LEVEL_CAP.coerceAtMost(1 + earnedUnits.coerceAtLeast(0) / 24)
 

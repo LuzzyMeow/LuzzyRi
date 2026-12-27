@@ -7,6 +7,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrpgGrowthRulesTest {
+    @Test
+    fun onlyPositiveAwardsConsumeSlotsForThisUnitAndLineage() {
+        val first = source().copy(
+            rewardNamespace = "harbor", rewardUnit = "chapter2", currencyDeltaUnits = 8,
+            awardSlot = AwardSlot.FIRST,
+        )
+        val other = first.copy(rewardUnit = "chapter1", rootLineageId = "save-2")
+        val zero = first.copy(currencyDeltaUnits = 0, awardSlot = AwardSlot.ZERO, rootLineageId = "save-2")
+        val ledger = PcLedgerStateV1("pc-1", listOf(other, zero))
+        fun slot(state: PcLedgerStateV1, lineage: String) =
+            TrpgGrowthRules.nextAwardSlot(state, "harbor", "chapter2", lineage)
+        assertEquals(AwardSlot.FIRST, slot(ledger, "save-2"))
+        val paid = ledger.copy(entries = ledger.entries + first)
+        assertEquals(AwardSlot.ZERO, slot(paid, "save-1"))
+        assertEquals(AwardSlot.REPLAY_1, slot(paid, "save-2"))
+        val replay = first.copy(rootLineageId = "save-2", awardSlot = AwardSlot.REPLAY_1, currencyDeltaUnits = 2)
+        assertEquals(AwardSlot.ZERO, slot(paid.copy(entries = paid.entries + replay), "save-3"))
+    }
+
     private fun source(slot: AwardSlot = AwardSlot.ZERO) = LedgerEntryV1(
         pcId = "pc-1",
         seq = 0,

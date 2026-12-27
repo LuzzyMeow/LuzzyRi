@@ -4,7 +4,6 @@ import kotlinx.serialization.Serializable
 import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 
 /**
@@ -75,13 +74,17 @@ object UpdateSegmentPlan {
     fun mergeSegments(completed: List<UpdateSegmentState>, totalBytes: Long): Boolean {
         if (totalBytes <= 0L || completed.isEmpty()) return false
         var expected = 0L
-        for (segment in completed.sortedBy { it.index }) {
+        for ((index, segment) in completed.withIndex()) {
+            if (segment.index != index || segment.position !in segment.start..(segment.endInclusive + 1L)) return false
             if (segment.start != expected) return false
             if (segment.endInclusive < segment.start) return false
             expected = segment.endInclusive + 1L
         }
         return expected == totalBytes
     }
+
+    fun isComplete(segments: List<UpdateSegmentState>, totalBytes: Long): Boolean =
+        mergeSegments(segments, totalBytes) && segments.all { it.complete }
 
     fun downloadedBytes(segments: List<UpdateSegmentState>): Long = segments.sumOf { it.downloaded }
 }
@@ -135,27 +138,30 @@ class UpdateProgressAggregator(
     private val totalBytes: Long,
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
-    private val bytes = AtomicLong(initialBytes)
+    private var bytes = initialBytes
     private val speed = DownloadSpeedEstimator()
 
     init {
         speed.reset(clock(), initialBytes)
     }
 
+    @Synchronized
     fun add(count: Int) {
         if (count <= 0) return
-        val now = bytes.addAndGet(count.toLong())
-        speed.onSample(clock(), now)
+        bytes += count
+        speed.onSample(clock(), bytes)
     }
 
+    @Synchronized
     fun resetTo(value: Long) {
-        bytes.set(value)
+        bytes = value
         speed.reset(clock(), value)
     }
 
+    @Synchronized
     fun snapshot(): Pair<Long, Long> {
         val now = clock()
-        return bytes.get() to speed.bytesPerSecond(now)
+        return bytes to speed.bytesPerSecond(now)
     }
 
     fun total(): Long = totalBytes

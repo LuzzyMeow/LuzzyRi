@@ -9,7 +9,13 @@ data class ResolvedActionV1(
     val optionId: String? = null,
     val text: String = "",
     val checkReceipt: RollReceiptV1? = null,
-)
+) {
+    val checkSucceeded: Boolean? get() = when (checkReceipt?.degree) {
+        CheckDegree.CRITICAL_SUCCESS, CheckDegree.EXCEPTIONAL_SUCCESS, CheckDegree.SUCCESS -> true
+        CheckDegree.FAILURE, CheckDegree.MAJOR_FAILURE, CheckDegree.CRITICAL_FAILURE -> false
+        null -> null
+    }
+}
 
 @Serializable
 data class PublicResourceChange(
@@ -107,8 +113,10 @@ class TrpgWorldReducer(
     private val registry: TrpgRegistry = TrpgRegistry.standard,
 ) {
     init {
-        story.requireValid()
+        story.requireValid(forPlayback = true)
     }
+
+    private val gates = story.actionGates()
 
     fun initialState(projection: ProjectionV1): SaveStateV1 {
         val firstChapter = story.chapters.firstOrNull { it.chapterId == story.initialChapterId }
@@ -130,17 +138,41 @@ class TrpgWorldReducer(
 
     fun availableOptions(state: SaveStateV1): List<PublicOption> {
         if (state.terminal != null) return emptyList()
-        return story.actions.values.filter { it.optionId != null || it.actionId.isNotBlank() }.map { action ->
-            val available = (action.fromLocationId == null || action.fromLocationId == state.locationId) &&
-                (action.toLocationId == null || isNeighbor(state.locationId, action.toLocationId))
+        return story.actions.values.map { action ->
             PublicOption(
                 optionId = action.optionId ?: action.actionId,
                 actionId = action.actionId,
                 label = action.text ?: action.actionId,
                 needsCheck = action.checkDef != null,
-                isAvailable = available,
+                isAvailable = isAvailable(state, action),
             )
         }
+    }
+
+    private fun isAvailable(state: SaveStateV1, action: ActionIntentV1): Boolean {
+        if (state.terminal != null || state.locationId !in story.locations) return false
+        val chapterId = state.activeChapterId ?: return false
+        if (story.chapters.none { it.chapterId == chapterId } ||
+            state.chapterOutcomes.singleOrNull { it.outcome == ChapterOutcome.ACTIVE }?.chapterId != chapterId
+        ) return false
+        val gate = gates[action.actionId]
+        if (gate?.chapterId != null && gate.chapterId != chapterId) return false
+        if (gate?.condition?.matches(state) == false) return false
+        if (action.fromLocationId != null && action.fromLocationId != state.locationId) return false
+        if (action.toLocationId != null && !isNeighbor(state.locationId, action.toLocationId)) return false
+        var location = state.locationId
+        for (effect in action.effects) {
+            when (effect.op) {
+                TypedEffectOp.CHAPTER_SIGNAL -> if (effect.chapterId != chapterId) return false
+                TypedEffectOp.MOVE -> {
+                    val target = effect.locationId ?: return false
+                    if (target !in story.locations || !isNeighbor(location, target)) return false
+                    location = target
+                }
+                else -> Unit
+            }
+        }
+        return true
     }
 
     private fun isNeighbor(from: String, to: String): Boolean {
@@ -167,12 +199,10 @@ class TrpgWorldReducer(
             val pinnedAction = story.actions[action.actionId]
                 ?: error("FAILED_RULE:UNKNOWN_ACTION")
             if (pinnedAction != action) error("FAILED_RULE:ACTION_NOT_PINNED")
-            if (baseState.activeChapterId == null) error("FAILED_RULE:NO_ACTIVE_CHAPTER")
-            if (action.toLocationId != null && !isNeighbor(baseState.locationId, action.toLocationId)) {
-                error("FAILED_RULE:LOCATION_NOT_ADJACENT")
-            }
+            if (!isAvailable(baseState, pinnedAction)) error("FAILED_RULE:OPTION_UNAVAILABLE")
             val activeChapter = story.chapters.firstOrNull { it.chapterId == baseState.activeChapterId }
                 ?: error("FAILED_RULE:UNKNOWN_ACTIVE_CHAPTER")
+            if (receipts.keys.any { it != action.checkDef?.checkDefId }) error("FAILED_RULE:CHECK_UNEXPECTED")
             val resolvedCheck = action.checkDef?.let { def ->
                 receipts[def.checkDefId] ?: error("FAILED_RULE:CHECK_RECEIPT_MISSING")
             }
@@ -192,23 +222,29 @@ class TrpgWorldReducer(
                 }
             }
 
+            val resolved = ResolvedActionV1(action.actionId, action.optionId, action.text.orEmpty(), resolvedCheck)
             var state = baseState.copy(playNo = baseState.playNo + action.costPlay)
             val facts = mutableListOf<String>()
-            action.effects.forEach { effect ->
-                state = applyEffect(state, effect, projection)
-            }
             facts += "行动：${action.text ?: action.actionId}"
             if (resolvedCheck != null) {
-                facts += "检定：${resolvedCheck.degree}（d20=${resolvedCheck.rawFace}，总值 ${resolvedCheck.total}，DC ${resolvedCheck.dc}）"
+                val degree = when (resolvedCheck.degree) {
+                    CheckDegree.CRITICAL_SUCCESS -> "大成功"
+                    CheckDegree.EXCEPTIONAL_SUCCESS -> "卓越成功"
+                    CheckDegree.SUCCESS -> "成功"
+                    CheckDegree.FAILURE -> "失败"
+                    CheckDegree.MAJOR_FAILURE -> "严重失败"
+                    CheckDegree.CRITICAL_FAILURE -> "大失败"
+                }
+                facts += "检定：$degree（d20=${resolvedCheck.rawFace}，总值 ${resolvedCheck.total}，DC ${resolvedCheck.dc}）"
             }
-            // 本轮获得的状态：T+1 开始参与，T+N 检定后移除。
-            state = state.copy(
-                statuses = state.statuses.map { status ->
-                    if (status.appliedOnPlayNo == state.playNo && status.expireAfterPlayNo == state.playNo) {
-                        status
-                    } else status
-                },
-            )
+            // Failed attempts still spend the turn. No action effects (including signals) are granted.
+            if (resolved.checkSucceeded == false) {
+                facts += "检定未通过，本次行动未生效。"
+            } else {
+                action.effects.forEach { effect ->
+                    state = applyEffect(state, effect, projection)
+                }
+            }
             state = state.copy(
                 statuses = state.statuses.filterNot { it.expiresAfterCheckOn(state.playNo) },
             )
@@ -227,14 +263,14 @@ class TrpgWorldReducer(
                 state = defeat(state, ChapterOutcome.FAILED)
                 facts += "理智归零，雾吞没了方向"
             } else {
-                val mainSignal = action.effects.filter { it.op == TypedEffectOp.CHAPTER_SIGNAL }
-                    .firstOrNull { it.chapterId == state.activeChapterId }
-                    ?.chapterSignal
+                val mainSignal = state.chapterOutcomes.single { it.chapterId == activeChapter.chapterId }
+                    .outcome.takeUnless { it == ChapterOutcome.ACTIVE }
                 val conditionSuccess = activeChapter.completionConditions.isNotEmpty() &&
-                    activeChapter.completionConditions.all { it.matches(state) } &&
-                    activeChapter.failConditions.none { it.matches(state) }
+                    activeChapter.completionConditions.all { it.matches(state) }
                 val outcome = when {
                     activeChapter.failConditions.any { it.matches(state) } -> ChapterOutcome.FAILED
+                    mainSignal == ChapterOutcome.COMPLETED && activeChapter.completionConditions.isNotEmpty() &&
+                        !conditionSuccess -> error("FAILED_RULE:CHAPTER_INCOMPLETE")
                     mainSignal != null -> mainSignal
                     conditionSuccess -> ChapterOutcome.COMPLETED
                     else -> null
@@ -252,7 +288,7 @@ class TrpgWorldReducer(
                 }
             }
 
-            val ending = endingFor(state)
+            val ending = endingFor(state, activeChapter)
             var closedChapter: String? = null
             var openedChapter: String? = null
             if (ending != null && state.terminal == null) {
@@ -309,7 +345,7 @@ class TrpgWorldReducer(
                 baseSeq = baseSeq,
                 baseHash = baseHash,
                 playNo = state.playNo,
-                resolvedAction = ResolvedActionV1(action.actionId, action.optionId, action.text.orEmpty(), resolvedCheck),
+                resolvedAction = resolved,
                 before = baseState,
                 afterState = state,
                 afterHash = CanonicalJson.domainHash("LZY/TRPG/STATE/v1", state.canonicalValue()),
@@ -509,17 +545,22 @@ class TrpgWorldReducer(
         )
     }
 
-    private fun endingFor(state: SaveStateV1): EndingDefV1? =
-        story.endings.filter { ending ->
-            if (ending.isVictory && (state.hp == 0 || state.san == 0)) return@filter false
-            ending.condition.matches(state)
-        }.sortedWith(compareByDescending<EndingDefV1> { it.priority }.thenBy { it.endingId })
-            .firstOrNull { ending ->
-                val activeOutcome = state.chapterOutcomes.firstOrNull { it.chapterId == state.activeChapterId }?.outcome
-                ending.isVictory && activeOutcome != ChapterOutcome.ACTIVE && activeOutcome != null ||
-                    !ending.isVictory && activeOutcome != ChapterOutcome.ACTIVE && activeOutcome != null ||
-                    state.hp == 0 || state.san == 0
+    private fun endingFor(state: SaveStateV1, chapter: ChapterDefV1): EndingDefV1? {
+        val outcome = state.chapterOutcomes.single { it.chapterId == chapter.chapterId }.outcome
+        val failed = outcome == ChapterOutcome.FAILED
+        if (!failed && (outcome !in setOf(ChapterOutcome.COMPLETED, ChapterOutcome.PARTIAL) ||
+                outcome !in chapter.requiredSignals)
+        ) return null
+        return story.endings.filter { ending ->
+            // Legacy Harbor saves may already carry the dawn flag. Only the ending driven
+            // by that gated action is restricted; custom cards may end before their last node.
+            val requiredChapter = ending.chapterId ?: gates["return-at-dawn"]?.chapterId?.takeIf {
+                ending.endingId == "dawn-return" && ending.condition == ConditionV1(flag = "dawn-returned")
             }
+            (requiredChapter == null || requiredChapter == chapter.chapterId) &&
+                (!failed || !ending.isVictory) && ending.condition.matches(state)
+        }.sortedWith(compareByDescending<EndingDefV1> { it.priority }.thenBy { it.endingId }).firstOrNull()
+    }
 
     private fun awardCandidates(state: SaveStateV1, closedChapter: String?): List<AwardCandidateV1> {
         val result = mutableListOf<AwardCandidateV1>()

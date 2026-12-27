@@ -158,7 +158,7 @@ fun TrpgInventoryPanel(state: SaveStateV1, story: StoryDefinitionV1?) {
         }
         state.equipment.forEach { equipment ->
             TrpgSectionCard(
-                "$equipment.templateId · ${equipment.slot}",
+                "${story?.items?.get(equipment.templateId) ?: equipment.templateId} · ${equipment.slot}",
                 if (equipment.equipped) "已装备（${equipment.instanceId}）" else "未装备（${equipment.instanceId}）",
             )
         }

@@ -5,6 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class UpdateSegmentProtocolTest {
     @Test
@@ -111,5 +115,34 @@ class UpdateSegmentProtocolTest {
         assertEquals(500L, bytes)
         assertEquals(1000L, aggregator.total())
         assertTrue(speed > 0L)
+    }
+
+    @Test
+    fun speedEstimatorIsSafeUnderConcurrentSegmentWorkers() {
+        val estimator = DownloadSpeedEstimator()
+        estimator.reset(0L, 0L)
+        val threads = 8
+        val pool = Executors.newFixedThreadPool(threads)
+        val start = CountDownLatch(1)
+        val failed = AtomicBoolean(false)
+        repeat(threads) { worker ->
+            pool.execute {
+                try {
+                    start.await()
+                    var bytes = worker * 1_000L
+                    for (step in 1..20_000) {
+                        bytes += 1L
+                        estimator.onSample(step.toLong(), bytes)
+                        estimator.bytesPerSecond(step.toLong())
+                    }
+                } catch (_: Throwable) {
+                    failed.set(true)
+                }
+            }
+        }
+        start.countDown()
+        pool.shutdown()
+        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS))
+        assertFalse(failed.get())
     }
 }

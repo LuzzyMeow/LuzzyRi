@@ -56,6 +56,14 @@ interface TrpgStorageDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT) suspend fun insertCommit(row: TrpgCommitEntity)
     @Query("SELECT * FROM trpg_commit WHERE save_id = :saveId AND seq = :sequence") suspend fun getCommit(saveId: String, sequence: Int): TrpgCommitEntity?
+    // Return only sequence numbers. Large saves must not load every state snapshot into memory.
+    @Query("""
+        SELECT seq FROM trpg_commit WHERE save_id = :saveId AND kind = 'PLAY'
+        AND instr(public_result_json, '"awardCandidates"') > 0
+        AND instr(public_result_json, '"awardCandidates":[]') = 0
+        ORDER BY seq
+    """)
+    suspend fun rewardCommitSequences(saveId: String): List<Int>
     @Query("SELECT * FROM trpg_commit WHERE save_id = :saveId ORDER BY seq DESC LIMIT :limit") suspend fun getCommits(saveId: String, limit: Int): List<TrpgCommitEntity>
     @Query("SELECT * FROM trpg_commit WHERE save_id = :saveId AND seq < :beforeSeq ORDER BY seq DESC LIMIT :limit") suspend fun getCommitsBefore(saveId: String, beforeSeq: Int, limit: Int): List<TrpgCommitEntity>
     @Query("SELECT EXISTS(SELECT 1 FROM trpg_commit WHERE save_id = :saveId AND kind = 'PLAY' AND seq < :beforeSeq)") suspend fun hasPlayCommitBefore(saveId: String, beforeSeq: Int): Boolean
